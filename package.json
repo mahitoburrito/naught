@@ -21,7 +21,8 @@
     "canvas"
   ],
   "bin": {
-    "openui-desktop": "./bin/openui-desktop"
+    "openui-desktop": "./bin/openui-desktop",
+    "openui-md": "./bin/openui-md.js"
   },
   "files": [
     "bin/",

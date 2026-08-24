@@ -1394,6 +1394,53 @@ apiRoutes.get("/files/read", (c) => {
   }
 });
 
+// Local tools (agents, scripts) can push a markdown file into the viewer.
+// The client has no server-push channel, so requests queue here and the
+// window drains them on a 1s poll alongside the status poll.
+const MD_OPEN_QUEUE_MAX = 20;
+const MD_OPEN_TTL_MS = 60_000;
+let markdownOpenQueue: { path: string; requestedAt: number }[] = [];
+
+apiRoutes.post("/files/open-markdown", async (c) => {
+  let body: any;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "JSON body required" }, 400);
+  }
+  const rawPath = typeof body?.path === "string" ? body.path.trim() : "";
+  if (!rawPath) return c.json({ error: "path required" }, 400);
+
+  const filePath = expandPath(rawPath);
+  if (!isMarkdownPath(filePath)) {
+    return c.json({ error: "Only markdown files can be opened" }, 400);
+  }
+  if (!existsSync(filePath)) {
+    return c.json({ error: "File not found", path: filePath }, 404);
+  }
+  const stat = statSync(filePath);
+  if (!stat.isFile()) {
+    return c.json({ error: "Not a file" }, 400);
+  }
+  if (stat.size > MD_MAX_BYTES) {
+    return c.json({ error: `File too large (>${MD_MAX_BYTES} bytes)` }, 400);
+  }
+
+  const now = Date.now();
+  markdownOpenQueue = markdownOpenQueue
+    .filter((item) => now - item.requestedAt < MD_OPEN_TTL_MS && item.path !== filePath)
+    .slice(-(MD_OPEN_QUEUE_MAX - 1));
+  markdownOpenQueue.push({ path: filePath, requestedAt: now });
+  return c.json({ ok: true, path: filePath });
+});
+
+apiRoutes.get("/files/open-markdown/pending", (c) => {
+  const now = Date.now();
+  const pending = markdownOpenQueue.filter((item) => now - item.requestedAt < MD_OPEN_TTL_MS);
+  markdownOpenQueue = [];
+  return c.json({ pending });
+});
+
 // ============ Git Diff ============
 // Reviewing what an agent just wrote: `git diff` on a repo, per-file.
 

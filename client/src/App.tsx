@@ -299,6 +299,30 @@ function AppContent() {
     return () => clearInterval(interval);
   }, [updateSession]);
 
+  // Drain markdown-open requests queued by local tools (POST /api/files/open-markdown).
+  // The server can't push to this window, so this polls like the status loop above.
+  useEffect(() => {
+    const drainMarkdownOpens = async () => {
+      try {
+        const res = await fetch("/api/files/open-markdown/pending");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!Array.isArray(data.pending) || data.pending.length === 0) return;
+        const store = useStore.getState();
+        for (const item of data.pending) {
+          if (item && typeof item.path === "string") store.addMarkdownFile(item.path);
+        }
+        store.setViewMode("markdown");
+      } catch (e) {
+        // Ignore errors
+      }
+    };
+
+    drainMarkdownOpens();
+    const interval = setInterval(drainMarkdownOpens, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
   // Poll repo change summaries so each agent card can show a source-control badge.
   useEffect(() => {
     const pollChangeSummaries = async () => {
