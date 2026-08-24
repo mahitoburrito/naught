@@ -1110,6 +1110,28 @@ apiRoutes.post("/title-generation/config", async (c) => {
   return c.json(loadTitleGenerationConfig());
 });
 
+// Re-run title generation for every session still wearing an auto-generated
+// name — the recovery path after the title provider was broken and sessions
+// accumulated fallback names. User-renamed sessions are never touched.
+// Scheduling is staggered so a large backlog doesn't spawn one CLI per
+// session simultaneously.
+apiRoutes.post("/title-generation/regenerate", (c) => {
+  const REGENERATE_STAGGER_MS = 4000;
+  let scheduled = 0;
+  for (const [sessionId, session] of sessions) {
+    if (session.customName && session.customName !== session.generatedTitle) continue;
+    const history = session.titlePromptHistory ?? [];
+    const lastPrompt = history[history.length - 1];
+    if (!lastPrompt) continue;
+    setTimeout(
+      () => scheduleSessionTitleGeneration(sessionId, lastPrompt),
+      scheduled * REGENERATE_STAGGER_MS,
+    );
+    scheduled++;
+  }
+  return c.json({ scheduled });
+});
+
 // Browse directories for file picker
 apiRoutes.get("/browse", (c) => {
   let path = c.req.query("path") || getLaunchCwd();

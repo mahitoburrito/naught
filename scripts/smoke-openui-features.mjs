@@ -160,6 +160,45 @@ async function main() {
     await assert(summary.commitMessage.includes("tracked.txt"), "summary did not include tracked file");
     await assert(summary.commitMessage.includes("untracked.txt"), "summary did not include untracked file");
 
+    // Local tools push markdown files into the viewer through a polled queue.
+    const mdDir = await mkdtemp(join(tmpdir(), "openui-md-"));
+    repos.push(mdDir);
+    const mdFile = join(mdDir, "notes.md");
+    await writeFile(mdFile, "# smoke\n");
+    const mdQueued = await api("/api/files/open-markdown", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: mdFile }),
+    });
+    await assert(mdQueued.ok && mdQueued.path === mdFile, "markdown open should accept a valid md path");
+    const mdPending = await api("/api/files/open-markdown/pending");
+    await assert(
+      Array.isArray(mdPending.pending) && mdPending.pending.some((item) => item.path === mdFile),
+      "markdown open queue should hold the requested file",
+    );
+    const mdDrained = await api("/api/files/open-markdown/pending");
+    await assert(mdDrained.pending.length === 0, "markdown open queue should drain on read");
+    const mdRejectedType = await fetch(`${BASE_URL}/api/files/open-markdown`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: join(mdDir, "notes.txt") }),
+    });
+    await assert(mdRejectedType.status === 400, "non-markdown paths should be rejected");
+    const mdRejectedMissing = await fetch(`${BASE_URL}/api/files/open-markdown`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: join(mdDir, "missing.md") }),
+    });
+    await assert(mdRejectedMissing.status === 404, "missing markdown files should 404");
+
+    const titleConfig = await api("/api/title-generation/config");
+    await assert(
+      typeof titleConfig.claudeAvailable === "boolean",
+      "title config should report claude CLI availability",
+    );
+    const regen = await api("/api/title-generation/regenerate", { method: "POST" });
+    await assert(typeof regen.scheduled === "number", "title regeneration should report a scheduled count");
+
     await api("/api/diff/discard", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

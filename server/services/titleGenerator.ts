@@ -1,13 +1,21 @@
+import { execFile } from "child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
-import { homedir } from "os";
+import { homedir, tmpdir } from "os";
+import { promisify } from "util";
+
+const execFileAsync = promisify(execFile);
+const QUIET = !!process.env.OPENUI_QUIET;
+const logError = QUIET ? (..._args: any[]) => {} : console.error.bind(console);
 
 const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_MODEL = "gemini-2.5-flash";
+const CLAUDE_TITLE_MODEL_DEFAULT = "haiku";
+const CLAUDE_TITLE_TIMEOUT_MS = 30_000;
 const TITLE_MAX_INPUT_CHARS = 5000;
 const TITLE_MAX_WORDS = 12;
 const TITLE_MAX_CHARS = 140;
-const GEMINI_TITLE_SYSTEM_PROMPT = [
+const TITLE_SYSTEM_PROMPT = [
   "Name an OpenUI desktop agent session from the user's prompt history over time.",
   "Return only a useful descriptive session title. Use as many words as needed, but stay under 12 words and 140 characters.",
   "Prefer a concrete product plus feature, bug plus surface, or objective plus repo.",
@@ -120,6 +128,7 @@ function updateEnvValue(key: string, value: string): void {
 export function loadTitleGenerationConfig(): {
   hasApiKey: boolean;
   model: string;
+  claudeAvailable: boolean;
 } {
   const env = loadEnvFile();
   const apiKey =
@@ -130,7 +139,25 @@ export function loadTitleGenerationConfig(): {
   return {
     hasApiKey: !!apiKey,
     model: env.GEMINI_TITLE_MODEL || process.env.GEMINI_TITLE_MODEL || DEFAULT_MODEL,
+    claudeAvailable: isClaudeTitleAvailable(),
   };
+}
+
+// Claude Code names its own sessions with a small-model call; when Gemini is
+// not configured (or its key stopped working) we do the same through the
+// installed claude CLI so chats never fall back to keyword-mush titles.
+function resolveClaudeBinary(): string | null {
+  const candidates = [
+    process.env.OPENUI_CLAUDE_BIN,
+    join(homedir(), ".local", "bin", "claude"),
+    "/opt/homebrew/bin/claude",
+    "/usr/local/bin/claude",
+  ].filter((candidate): candidate is string => Boolean(candidate));
+  return candidates.find((candidate) => existsSync(candidate)) || null;
+}
+
+export function isClaudeTitleAvailable(): boolean {
+  return !!resolveClaudeBinary();
 }
 
 export function saveTitleGenerationApiKey(apiKey: string): void {
@@ -419,10 +446,6 @@ export async function generateSessionTitle({
   const commandTitle = slashCommandSessionTitle(safePromptHistory);
   if (commandTitle) return commandTitle;
   const fallback = fallbackSessionTitleFromHistory(prompt, safePromptHistory);
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) return fallback;
-
-  const model = getGeminiModel();
   if (safePromptHistory.length === 0) return fallback;
 
   const context = [
@@ -433,6 +456,31 @@ export async function generateSessionTitle({
   ]
     .filter(Boolean)
     .join("\n");
+
+  const geminiTitle = await generateTitleWithGemini(context, safePromptHistory);
+  if (geminiTitle) return geminiTitle;
+
+  const claudeTitle = await generateTitleWithClaude(context, safePromptHistory);
+  if (claudeTitle) return claudeTitle;
+
+  return fallback;
+}
+
+function titleUserContent(context: string, safePromptHistory: string[]): string {
+  return [
+    context,
+    "User prompts, oldest to newest:",
+    ...safePromptHistory.map((item, index) => `${index + 1}. ${item}`),
+  ].filter(Boolean).join("\n");
+}
+
+async function generateTitleWithGemini(
+  context: string,
+  safePromptHistory: string[],
+): Promise<string | null> {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) return null;
+  const model = getGeminiModel();
 
   try {
     const bearer = isBearerCredential(apiKey);
@@ -448,22 +496,14 @@ export async function generateSessionTitle({
           systemInstruction: {
             parts: [
               {
-                text: GEMINI_TITLE_SYSTEM_PROMPT,
+                text: TITLE_SYSTEM_PROMPT,
               },
             ],
           },
           contents: [
             {
               role: "user",
-              parts: [
-                {
-                  text: [
-                    context,
-                    "User prompts, oldest to newest:",
-                    ...safePromptHistory.map((item, index) => `${index + 1}. ${item}`),
-                  ].filter(Boolean).join("\n"),
-                },
-              ],
+              parts: [{ text: titleUserContent(context, safePromptHistory) }],
             },
           ],
           generationConfig: {
@@ -474,7 +514,10 @@ export async function generateSessionTitle({
       },
     );
 
-    if (!res.ok) return fallback;
+    if (!res.ok) {
+      logError(`[PRBE_ERROR_titleGemini] [title] Gemini ${model} returned ${res.status}; trying the next provider`);
+      return null;
+    }
     const data = (await res.json()) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
     };
@@ -482,10 +525,46 @@ export async function generateSessionTitle({
       data?.candidates?.[0]?.content?.parts
         ?.map((part: { text?: string }) => part.text || "")
         .join(" ") || "";
-    const title = normalizeTitle(raw);
-    return title || fallback;
-  } catch {
-    return fallback;
+    return normalizeTitle(raw) || null;
+  } catch (error: any) {
+    logError(`[PRBE_ERROR_titleGemini] [title] Gemini request failed: ${error?.message || error}`);
+    return null;
+  }
+}
+
+async function generateTitleWithClaude(
+  context: string,
+  safePromptHistory: string[],
+): Promise<string | null> {
+  const binary = resolveClaudeBinary();
+  if (!binary) return null;
+  const model = process.env.OPENUI_CLAUDE_TITLE_MODEL || CLAUDE_TITLE_MODEL_DEFAULT;
+  const prompt = [
+    TITLE_SYSTEM_PROMPT,
+    "",
+    titleUserContent(context, safePromptHistory),
+  ].join("\n");
+
+  try {
+    // cwd is a temp dir so headless title calls never pollute a real
+    // project's Claude Code session history.
+    const { stdout } = await execFileAsync(
+      binary,
+      // strict-mcp-config skips MCP server startup — a title call needs no
+      // tools and this cuts CLI latency roughly 3x.
+      ["-p", prompt, "--model", model, "--output-format", "text", "--strict-mcp-config"],
+      {
+        cwd: tmpdir(),
+        env: process.env,
+        encoding: "utf8",
+        timeout: CLAUDE_TITLE_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+      },
+    );
+    return normalizeTitle(stdout) || null;
+  } catch (error: any) {
+    logError(`[PRBE_ERROR_titleClaude] [title] claude CLI title failed: ${(error?.message || String(error)).split("\n")[0]}`);
+    return null;
   }
 }
 
@@ -558,7 +637,10 @@ export async function generateTitleSortGroups(items: TitleSortInput[]): Promise<
       },
     );
 
-    if (!res.ok) return null;
+    if (!res.ok) {
+      logError(`[PRBE_ERROR_titleSort] [title] Gemini sort returned ${res.status}`);
+      return null;
+    }
     const data = (await res.json()) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
     };

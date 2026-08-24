@@ -41,6 +41,7 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:client && npm run build:electron",
     "test:features": "npm run build && node scripts/smoke-openui-features.mjs",
+    "test:titles": "npm run build:electron && node scripts/test-title-generator.mjs",
     "start": "node bin/openui-desktop.js",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
