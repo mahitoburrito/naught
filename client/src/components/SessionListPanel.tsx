@@ -572,10 +572,18 @@ export function SessionListPanel() {
                         </span>
                       </div>
                       <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[9px] text-zinc-600">
-                        <span
-                          className="h-1.5 w-1.5 flex-shrink-0 rounded-full"
-                          style={{ backgroundColor: statusColor }}
-                        />
+                        <span className="relative flex h-1.5 w-1.5 flex-shrink-0">
+                          {session.status === "waiting_input" && (
+                            <span
+                              className="absolute inset-0 rounded-full opacity-40 motion-safe:animate-ping"
+                              style={{ backgroundColor: statusColor, animationDuration: "1.2s" }}
+                            />
+                          )}
+                          <span
+                            className="relative h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: statusColor }}
+                          />
+                        </span>
                         <span>{statusLabel[session.status]}</span>
                           {session.gitBranch && (
                             <span className="flex min-w-0 items-center gap-0.5">

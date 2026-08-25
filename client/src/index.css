@@ -289,6 +289,26 @@ select:focus-visible {
   box-shadow: 0 0 0 1px oklch(72% 0.055 250 / 0.3), 0 18px 44px oklch(3% 0.006 255 / 0.34), inset 0 1px 0 oklch(98% 0.004 255 / 0.07);
 }
 
+/* Session waiting on the user: breathing amber glow until they respond */
+.agent-node-card.needs-input {
+  box-shadow: 0 0 0 1px oklch(75% 0.11 75 / 0.35), 0 0 18px oklch(75% 0.13 75 / 0.22), 0 12px 34px oklch(3% 0.006 255 / 0.24), inset 0 1px 0 oklch(98% 0.004 255 / 0.035);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-node-card.needs-input {
+    animation: openui-input-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes openui-input-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px oklch(75% 0.11 75 / 0.28), 0 0 10px oklch(75% 0.13 75 / 0.14), 0 12px 34px oklch(3% 0.006 255 / 0.24), inset 0 1px 0 oklch(98% 0.004 255 / 0.035);
+  }
+  50% {
+    box-shadow: 0 0 0 1.5px oklch(78% 0.13 75 / 0.55), 0 0 26px oklch(78% 0.15 75 / 0.38), 0 12px 34px oklch(3% 0.006 255 / 0.24), inset 0 1px 0 oklch(98% 0.004 255 / 0.035);
+  }
+}
+
 /* Electron draggable titlebar region */
 .titlebar-drag {
   -webkit-app-region: drag;

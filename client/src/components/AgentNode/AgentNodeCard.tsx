@@ -87,7 +87,7 @@ export function AgentNodeCard({
     <div
       className={`agent-node-card group relative w-[224px] cursor-pointer overflow-hidden rounded-[9px] border transition-[transform,border-color,box-shadow,background-color] duration-150 hover:-translate-y-px ${
         selected ? "is-selected" : ""
-      }`}
+      } ${status === "waiting_input" ? "needs-input" : ""}`}
       style={{
         borderColor: needsAttention
           ? `${statusInfo.color}78`
@@ -116,10 +116,13 @@ export function AgentNodeCard({
               )}
               {status !== "creating" && (
                 <span className="relative flex h-1.5 w-1.5 flex-shrink-0">
-                  {isActive && (
+                  {(isActive || status === "waiting_input") && (
                     <span
                       className="absolute inset-0 rounded-full opacity-40 motion-safe:animate-ping"
-                      style={{ backgroundColor: statusInfo.color, animationDuration: "1.8s" }}
+                      style={{
+                        backgroundColor: statusInfo.color,
+                        animationDuration: status === "waiting_input" ? "1.2s" : "1.8s",
+                      }}
                     />
                   )}
                   <span
