@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useStore, type AgentStatus } from "../stores/useStore";
 import {
@@ -55,6 +55,13 @@ export function FocusMode() {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [researchPanelOpen, setResearchPanelOpen] = useState(false);
   const [researchTarget, setResearchTarget] = useState<{ run?: string; metric?: string }>({});
+  // Closing the research panel is a user decision; agent tool activity must
+  // not be able to undo it. Only a manual reopen clears the dismissal.
+  const researchPanelDismissedRef = useRef(false);
+  const closeResearchPanel = useCallback(() => {
+    researchPanelDismissedRef.current = true;
+    setResearchPanelOpen(false);
+  }, []);
   const backdrop = getFocusBackdrop(focusBackdrop);
 
   const focusedSessions = useMemo(
@@ -111,6 +118,7 @@ export function FocusMode() {
     const openResearchPanel = (event: Event) => {
       const detail = (event as CustomEvent<{ run?: string; metric?: string }>).detail || {};
       setResearchTarget(detail);
+      if (researchPanelDismissedRef.current) return;
       setResearchPanelOpen(true);
       setAppearanceOpen(false);
       setSessionPickerOpen(false);
@@ -271,7 +279,7 @@ export function FocusMode() {
         embedded
         requestedRun={researchTarget.run}
         requestedMetric={researchTarget.metric}
-        onClose={() => setResearchPanelOpen(false)}
+        onClose={closeResearchPanel}
       />
     </ResizableSplit>
   ) : sessionBody;
@@ -443,7 +451,12 @@ export function FocusMode() {
             onClick={() => {
               setAppearanceOpen(false);
               setSessionPickerOpen(false);
-              setResearchPanelOpen((open) => !open);
+              if (researchPanelOpen) {
+                closeResearchPanel();
+              } else {
+                researchPanelDismissedRef.current = false;
+                setResearchPanelOpen(true);
+              }
             }}
             title="Probe model training"
             iconSize={14}
