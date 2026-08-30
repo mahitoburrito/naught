@@ -46,7 +46,9 @@
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
     "prepublishOnly": "npm run build",
-    "postinstall": "cd client && npm install"
+    "postinstall": "cd client && npm install",
+    "dist:mac": "npm run build && electron-builder --mac dmg zip",
+    "verify:mac": "bash scripts/verify-macos-release.sh"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.8",
@@ -84,7 +86,11 @@
       "target": [
         "dmg",
         "zip"
-      ]
+      ],
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.inherit.plist",
+      "notarize": true
     },
     "linux": {
       "target": [
