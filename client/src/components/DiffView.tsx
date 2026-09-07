@@ -1,3 +1,4 @@
+import { useCodeTheme } from "../theme/useColorScheme";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { motion } from "framer-motion";
 import {
@@ -122,7 +123,6 @@ export function DiffView() {
     setDiffLayout,
     diffWrap,
     setDiffWrap,
-    diffTheme,
     setDiffTheme,
     diffAutoOpen,
     setDiffAutoOpen,
@@ -151,6 +151,7 @@ export function DiffView() {
   const diffScrollRef = useRef<HTMLDivElement>(null);
   const diffReqId = useRef(0);
 
+  const diffTheme = useCodeTheme();
   const highlight = useHighlighter(diffTheme);
   const diffSurface = DIFF_THEME_SURFACES[diffTheme];
   const diffSurfaceStyle = {

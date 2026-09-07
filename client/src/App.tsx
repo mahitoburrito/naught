@@ -1,3 +1,4 @@
+import { useApplyColorScheme, useColorScheme } from "./theme/useColorScheme";
 import { useEffect, useCallback, useRef, useState, type CSSProperties } from "react";
 import {
   ReactFlow,
@@ -164,7 +165,8 @@ function AppContent() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   // The canvas is one neutral pane of glass. It should never turn into an
   // opaque theme-colored sheet that hides the macOS window below it.
-  const workspace = getWorkspaceBackground("graphite");
+  const colorScheme = useColorScheme();
+  const workspace = getWorkspaceBackground(colorScheme === "light" ? "paper" : "graphite");
   const canvasAtmosphere =
     "linear-gradient(180deg, oklch(98% 0.004 255 / 0.025), oklch(10% 0.006 255 / 0.07))";
   const positionUpdateTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -601,7 +603,7 @@ function AppContent() {
         isFullscreen ? "workspace-shell-fullscreen" : ""
       }`}
       style={{
-        background: canvasAtmosphere,
+        background: colorScheme === "light" ? "var(--workspace-bg)" : canvasAtmosphere,
         "--workspace-bg": workspace.canvas,
         "--workspace-bg-dark": workspace.canvasDark,
         "--workspace-atmosphere": canvasAtmosphere,
@@ -708,6 +710,7 @@ function AppContent() {
 }
 
 function App() {
+  useApplyColorScheme();
   return (
     <ReactFlowProvider>
       <AppContent />

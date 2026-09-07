@@ -453,7 +453,7 @@ export function BrowserView() {
       // Short tween instead of a spring: the native WebContentsView follows
       // via onUpdate, and a spring's overshoot makes it visibly rubber-band.
       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-      className="absolute bottom-0 right-0 top-0 z-30 flex flex-col overflow-hidden border-l border-white/[0.075] bg-[oklch(0.125_0.007_255)] shadow-[-18px_0_48px_oklch(0.03_0.005_255/.24)]"
+      className="absolute bottom-0 right-0 top-0 z-30 flex flex-col overflow-hidden border-l border-white/[0.075] bg-[var(--focus-charcoal)] shadow-[-18px_0_48px_oklch(0.03_0.005_255/.24)]"
       style={{ width: browserPanelWidth }}
       onUpdate={syncNativeBounds}
       onAnimationComplete={scheduleNativeBoundsSync}
@@ -469,7 +469,7 @@ export function BrowserView() {
       </div>
 
       {/* Top bar */}
-      <div className="relative z-30 flex h-12 min-w-0 flex-shrink-0 items-center gap-1.5 border-b border-white/[0.065] bg-[oklch(0.145_0.008_255)] px-2.5">
+      <div className="relative z-30 flex h-12 min-w-0 flex-shrink-0 items-center gap-1.5 border-b border-white/[0.065] bg-[var(--focus-charcoal)] px-2.5">
         <MicroButton
           interaction="nudge-left"
           onClick={goBack}
@@ -561,7 +561,7 @@ export function BrowserView() {
         <div
           id="openui-browser-suggestions"
           role="listbox"
-          className="relative z-30 max-h-44 flex-shrink-0 overflow-y-auto border-b border-white/[0.065] bg-[oklch(0.135_0.007_255)] px-2 py-1.5"
+          className="relative z-30 max-h-44 flex-shrink-0 overflow-y-auto border-b border-white/[0.065] bg-[var(--focus-charcoal)] px-2 py-1.5"
           onPointerDown={(event) => event.preventDefault()}
         >
           {browserSuggestions.slice(0, 5).map((entry) => (

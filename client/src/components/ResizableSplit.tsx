@@ -171,8 +171,8 @@ function Pane({
       style={{
         flex: `${flex} ${flex} 0`,
         ...(isRow
-          ? { borderRight: hasHandle ? "1px solid #2a2a2a" : undefined }
-          : { borderBottom: hasHandle ? "1px solid #2a2a2a" : undefined }),
+          ? { borderRight: hasHandle ? "1px solid var(--line-soft)" : undefined }
+          : { borderBottom: hasHandle ? "1px solid var(--line-soft)" : undefined }),
       }}
     >
       {children}

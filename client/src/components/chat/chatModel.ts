@@ -1,0 +1,68 @@
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "tool" | "system";
+  text?: string;
+  toolName?: string;
+  toolSummary?: string;
+  toolInput?: string;
+  toolOutput?: string;
+  toolStatus?: "running" | "complete" | "error" | "interrupted";
+  startup?: {
+    agentName?: string;
+    version?: string;
+    model?: string;
+    effort?: string;
+    cwd?: string;
+    permissionMode?: string;
+    notices: string[];
+  };
+  timestamp?: string;
+  optimistic?: boolean;
+  delivery?: "sending" | "accepted" | "uncertain" | "failed";
+}
+
+export interface ChatResponse {
+  available: boolean;
+  state: "connecting" | "ready" | "unsupported" | "unavailable";
+  messages: ChatMessage[];
+  working?: boolean;
+  startupPrompt?: {
+    id: string;
+    title: string;
+    detail: string;
+    confirmLabel: string;
+    cancelLabel: string;
+  } | null;
+}
+
+
+export interface PendingMessage extends ChatMessage {
+  existingUserIds: string[];
+}
+
+// Match one new transcript entry to one sent message. Old identical prompts
+// must not swallow a new optimistic message.
+export function reconcilePending(pending: PendingMessage[], messages: ChatMessage[]): PendingMessage[] {
+  const used = new Set<string>();
+  const remaining = pending.filter((item) => {
+    if (item.delivery === "failed") return true;
+    const match = messages.find((message) => message.role === "user"
+      && message.text?.trim() === item.text?.trim()
+      && !item.existingUserIds.includes(message.id) && !used.has(message.id));
+    if (!match) return true;
+    used.add(match.id);
+    return false;
+  });
+  return remaining.map((item) => ({ ...item, existingUserIds: [...new Set([...item.existingUserIds, ...used])] }));
+}
+
+export function formatToolValue(value: string | undefined): string {
+  if (!value) return "";
+  try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
+}
+
+export function friendlyToolName(name = "Tool"): string {
+  const label = ({ exec: "Run code", exec_command: "Run command", js: "Desktop action", write_stdin: "Check command", apply_patch: "Edit files" } as Record<string, string>)[name];
+  if (label) return label;
+  return name.replace(/^mcp__/, "").replace(/__/g, " · ").replace(/[_-]+/g, " ");
+}

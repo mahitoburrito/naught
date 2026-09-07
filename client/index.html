@@ -4,7 +4,15 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        const mode = JSON.parse(localStorage.getItem("openui-desktop-ui-state") || "{}").appearanceMode;
+        const theme = mode === "light" || mode === "dark" ? mode : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      } catch { document.documentElement.style.colorScheme = "light dark"; }
+    </script>
     <title>OpenUI - AI Agent Canvas</title>
     <style>
       html,
@@ -13,8 +21,8 @@
         margin: 0;
         width: 100%;
         min-height: 100%;
-        background: oklch(8.5% 0.004 260);
-        color: oklch(97% 0.004 42);
+        background: Canvas;
+        color: CanvasText;
       }
 
       body {

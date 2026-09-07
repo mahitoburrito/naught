@@ -1,3 +1,4 @@
+import type { AppearanceMode } from "../theme/useColorScheme";
 import { create } from "zustand";
 import { Node } from "@xyflow/react";
 import {
@@ -247,6 +248,8 @@ interface AppState {
   setBrowserAutoOpened: (auto: boolean) => void;
 
   // Appearance
+  appearanceMode: AppearanceMode;
+  setAppearanceMode: (mode: AppearanceMode) => void;
   workspaceBackground: WorkspaceBackgroundId;
   setWorkspaceBackground: (background: WorkspaceBackgroundId) => void;
   focusBackdrop: FocusBackdropId;
@@ -302,6 +305,7 @@ function loadPersistedUIState(): Partial<AppState> {
         diffAutoOpen: parsed.diffAutoOpen ?? true,
         diffLayout: parsed.diffLayout ?? "unified",
         diffWrap: parsed.diffWrap ?? false,
+        appearanceMode: ["light", "dark", "system"].includes(parsed.appearanceMode) ? parsed.appearanceMode : "system",
         diffTheme: parsed.diffTheme ?? "github-dark",
         browserUrl: parsed.browserUrl ?? "",
         // Only restore an open browser dock when there is a URL to show —
@@ -553,6 +557,8 @@ export const useStore = create<AppState>((set) => ({
   setBrowserAutoOpened: (auto) => set({ browserAutoOpened: auto }),
 
   // Appearance
+  appearanceMode: (persisted.appearanceMode as AppearanceMode) ?? "system",
+  setAppearanceMode: (mode) => set({ appearanceMode: mode }),
   workspaceBackground:
     (persisted.workspaceBackground as WorkspaceBackgroundId) ??
     DEFAULT_APPEARANCE.workspaceBackground,
@@ -675,6 +681,7 @@ useStore.subscribe((state) => {
         browserUrl: state.browserUrl,
         browserPanelOpen: state.browserPanelOpen,
         browserPanelWidth: state.browserPanelWidth,
+        appearanceMode: state.appearanceMode,
         workspaceBackground: state.workspaceBackground,
         focusBackdrop: state.focusBackdrop,
         terminalTheme: state.terminalTheme,

@@ -1,3 +1,4 @@
+import { useColorScheme } from "../../theme/useColorScheme";
 import { useEffect, useMemo, useRef } from "react";
 import { BarChart, LineChart } from "echarts/charts";
 import {
@@ -49,6 +50,7 @@ function shortKey(key: string): string {
 }
 
 export function TrainingChart({ points, selectedKeys, loading = false }: TrainingChartProps) {
+  const isLight = useColorScheme() === "light";
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<EChartsType | null>(null);
 
@@ -73,9 +75,9 @@ export function TrainingChart({ points, selectedKeys, loading = false }: Trainin
       animationDuration: 420,
       animationEasing: "cubicOut",
       backgroundColor: "transparent",
-      color: COLORS,
+      color: isLight ? ["#245bc4", "#ad501a", "#147448", "#8d368e"] : COLORS,
       textStyle: {
-        color: "oklch(76% 0.008 255)",
+        color: isLight ? "#54565c" : "oklch(76% 0.008 255)",
         fontFamily: '"Helvetica Neue", Helvetica, Arial, sans-serif',
       },
       tooltip: {
@@ -83,11 +85,11 @@ export function TrainingChart({ points, selectedKeys, loading = false }: Trainin
         renderMode: "richText",
         confine: true,
         axisPointer: { type: "line", lineStyle: { color: "oklch(72% 0.03 255 / .28)" } },
-        backgroundColor: "oklch(14% 0.008 255 / .96)",
-        borderColor: "oklch(92% 0.006 255 / .12)",
+        backgroundColor: isLight ? "#ffffff" : "oklch(14% 0.008 255 / .96)",
+        borderColor: isLight ? "#dedee3" : "oklch(92% 0.006 255 / .12)",
         borderWidth: 1,
         padding: [9, 11],
-        textStyle: { color: "oklch(92% 0.005 255)", fontSize: 11 },
+        textStyle: { color: isLight ? "#202124" : "oklch(92% 0.005 255)", fontSize: 11 },
         formatter: (raw: unknown) => {
           const items = Array.isArray(raw) ? raw : [raw];
           return items.map((item: any) => {
@@ -106,14 +108,14 @@ export function TrainingChart({ points, selectedKeys, loading = false }: Trainin
         xAxis: {
           type: "category",
           data: groups.map((group) => shortKey(group.key)),
-          axisLine: { lineStyle: { color: "oklch(92% 0.006 255 / .10)" } },
+          axisLine: { lineStyle: { color: isLight ? "#dedee3" : "oklch(92% 0.006 255 / .10)" } },
           axisTick: { show: false },
-          axisLabel: { color: "oklch(60% 0.009 255)", fontSize: 10 },
+          axisLabel: { color: isLight ? "#666971" : "oklch(60% 0.009 255)", fontSize: 10 },
         },
         yAxis: {
           type: "value",
-          splitLine: { lineStyle: { color: "oklch(92% 0.006 255 / .055)" } },
-          axisLabel: { color: "oklch(55% 0.009 255)", fontSize: 10 },
+          splitLine: { lineStyle: { color: isLight ? "#eeeeef" : "oklch(92% 0.006 255 / .055)" } },
+          axisLabel: { color: isLight ? "#666971" : "oklch(55% 0.009 255)", fontSize: 10 },
         },
         series: [{
           type: "bar",
@@ -132,17 +134,17 @@ export function TrainingChart({ points, selectedKeys, loading = false }: Trainin
       xAxis: {
         type: hasStepAxis ? "value" : "time",
         name: hasStepAxis ? "step" : "time",
-        nameTextStyle: { color: "oklch(48% 0.008 255)", fontSize: 10 },
-        axisLine: { lineStyle: { color: "oklch(92% 0.006 255 / .10)" } },
+        nameTextStyle: { color: isLight ? "#666971" : "oklch(48% 0.008 255)", fontSize: 10 },
+        axisLine: { lineStyle: { color: isLight ? "#dedee3" : "oklch(92% 0.006 255 / .10)" } },
         axisTick: { show: false },
         splitLine: { show: false },
-        axisLabel: { color: "oklch(55% 0.009 255)", fontSize: 10 },
+        axisLabel: { color: isLight ? "#666971" : "oklch(55% 0.009 255)", fontSize: 10 },
       },
       yAxis: {
         type: "value",
         scale: true,
-        splitLine: { lineStyle: { color: "oklch(92% 0.006 255 / .055)" } },
-        axisLabel: { color: "oklch(55% 0.009 255)", fontSize: 10 },
+        splitLine: { lineStyle: { color: isLight ? "#eeeeef" : "oklch(92% 0.006 255 / .055)" } },
+        axisLabel: { color: isLight ? "#666971" : "oklch(55% 0.009 255)", fontSize: 10 },
       },
       dataZoom: [{ type: "inside", filterMode: "none" }],
       series: groups.map((group, index) => ({
@@ -176,7 +178,7 @@ export function TrainingChart({ points, selectedKeys, loading = false }: Trainin
         ]),
       })),
     };
-  }, [points, selectedKeys]);
+  }, [points, selectedKeys, isLight]);
 
   useEffect(() => {
     if (!containerRef.current) return;

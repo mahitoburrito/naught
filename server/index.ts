@@ -159,8 +159,9 @@ export async function startServer(): Promise<number> {
           const msg = JSON.parse(message.toString());
           switch (msg.type) {
             case "chat-input": {
+              const requestId = typeof msg.requestId === "string" ? msg.requestId.slice(0, 100) : undefined;
               const text = typeof msg.data === "string"
-                ? msg.data.replace(/\r\n?/g, "\n").replace(/\0/g, "").trim().slice(0, 12_000)
+                ? msg.data.replace(/\r\n?/g, "\n").replace(/\0/g, "").trim()
                 : "";
               const agentId = session.agentId.toLowerCase();
               const transcriptReady = agentId.includes("codex")
@@ -173,10 +174,11 @@ export async function startServer(): Promise<number> {
               // input prompt is ready even when there is no transcript yet.
               const promptReady = transcriptReady || isAgentInputPromptReady(session);
 
-              if (!text || !session.pty || !promptReady) {
+              if (!text || text.length > 12_000 || !session.pty || !promptReady) {
                 ws.send(JSON.stringify({
                   type: "chat-input-error",
-                  message: !promptReady ? "Agent is still starting" : "Session is unavailable",
+                  requestId,
+                  message: text.length > 12_000 ? "Message exceeds 12,000 characters" : !promptReady ? "Agent is still starting" : "Session is unavailable",
                 }));
                 break;
               }
@@ -185,18 +187,25 @@ export async function startServer(): Promise<number> {
               const terminalText = text.includes("\n")
                 ? `\x1b[200~${text}\x1b[201~`
                 : text;
-              targetPty.write(terminalText);
+              try {
+                targetPty.write(terminalText);
+              } catch {
+                ws.send(JSON.stringify({ type: "chat-input-error", requestId, message: "Could not send to the terminal" }));
+                break;
+              }
               session.lastInputTime = Date.now();
 
               // Keep Return separate from the text. Sending both in one PTY
               // packet makes Codex and Claude treat the message as a paste with
               // a trailing newline instead of a submitted prompt.
               setTimeout(() => {
-                if (session.pty !== targetPty) return;
-                targetPty.write("\r");
-                scheduleSessionTitleGeneration(sessionId, text);
-                if (ws.readyState === 1) {
-                  ws.send(JSON.stringify({ type: "chat-input-accepted" }));
+                try {
+                  if (session.pty !== targetPty) throw new Error("Session ended before submission");
+                  targetPty.write("\r");
+                  if (ws.readyState === 1) ws.send(JSON.stringify({ type: "chat-input-accepted", requestId }));
+                  scheduleSessionTitleGeneration(sessionId, text);
+                } catch {
+                  if (ws.readyState === 1) ws.send(JSON.stringify({ type: "chat-input-error", requestId, message: "Submission failed. Check Terminal before retrying." }));
                 }
               }, 80);
               break;

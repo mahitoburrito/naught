@@ -7,20 +7,22 @@ export default {
   theme: {
     extend: {
       colors: {
+        zinc: Object.fromEntries([50,100,200,300,400,500,600,700,800,900,950].map((shade) => [shade, `rgb(var(--zinc-${shade}) / <alpha-value>)`])),
+        white: 'rgb(var(--contrast-rgb) / <alpha-value>)',
         'canvas': {
-          DEFAULT: 'oklch(14.5% 0.006 255)',
-          dark: 'oklch(12% 0.006 255)',
-          light: 'oklch(17% 0.007 255)',
-          lighter: 'oklch(20% 0.008 255)'
+          DEFAULT: 'var(--workspace-bg)',
+          dark: 'var(--workspace-bg-dark)',
+          light: 'var(--surface)',
+          lighter: 'var(--surface-active)'
         },
         'surface': {
-          DEFAULT: 'oklch(17% 0.007 255)',
-          hover: 'oklch(19.5% 0.008 255)',
-          active: 'oklch(22.5% 0.009 255)'
+          DEFAULT: 'var(--surface)',
+          hover: 'var(--surface-hover)',
+          active: 'var(--surface-active)'
         },
         'border': {
-          DEFAULT: 'oklch(29% 0.009 255)',
-          light: 'oklch(34% 0.01 255)'
+          DEFAULT: 'var(--workspace-border)',
+          light: 'var(--line-strong)'
         },
         'accent': {
           DEFAULT: 'oklch(67% 0.13 250)',

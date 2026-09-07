@@ -1,3 +1,4 @@
+import { useColorScheme } from "../theme/useColorScheme";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -368,12 +369,15 @@ export function Terminal({
   color,
   nodeId,
   cwd,
-  glass = false,
+  glass: requestedGlass = false,
   onOpenFile,
   onReady,
 }: TerminalProps) {
   const updateSession = useStore((state) => state.updateSession);
-  const terminalThemeId = useStore((state) => state.terminalTheme);
+  const preferredTerminalTheme = useStore((state) => state.terminalTheme);
+  const isLight = useColorScheme() === "light";
+  const terminalThemeId = isLight ? "paper" : preferredTerminalTheme;
+  const glass = requestedGlass && !isLight;
   const terminalFontFamilyId = useStore((state) => state.terminalFontFamily);
   const terminalFontSize = useStore((state) => state.terminalFontSize);
   const containerRef = useRef<HTMLDivElement>(null);

@@ -1,4 +1,8 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ToolActivity, groupMessages } from "./chat/ToolActivity";
+import { useChatTransport } from "./chat/useChatTransport";
+import { ToolCallCard } from "./chat/ToolCallCard";
+import type { ChatMessage, ChatResponse } from "./chat/chatModel";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { AgentIcon } from "./AgentIcon";
 import { Codicon } from "./Codicon";
 import { HighlightedMarkdown } from "./HighlightedMarkdown";
@@ -14,42 +18,6 @@ interface SessionChatProps {
   agentName: string;
   agentColor: string;
   showHeader?: boolean;
-}
-
-interface ChatMessage {
-  id: string;
-  role: "user" | "assistant" | "tool" | "system";
-  text?: string;
-  toolName?: string;
-  toolSummary?: string;
-  toolInput?: string;
-  toolOutput?: string;
-  toolStatus?: "running" | "complete" | "error";
-  startup?: {
-    agentName?: string;
-    version?: string;
-    model?: string;
-    effort?: string;
-    cwd?: string;
-    permissionMode?: string;
-    notices: string[];
-  };
-  timestamp?: string;
-  optimistic?: boolean;
-}
-
-interface ChatResponse {
-  available: boolean;
-  state: "connecting" | "ready" | "unsupported" | "unavailable";
-  messages: ChatMessage[];
-  working?: boolean;
-  startupPrompt?: {
-    id: string;
-    title: string;
-    detail: string;
-    confirmLabel: string;
-    cancelLabel: string;
-  } | null;
 }
 
 function isProbeResearchTool(message: ChatMessage): boolean {
@@ -73,7 +41,11 @@ function probeResearchTarget(message: ChatMessage): { run?: string; metric?: str
   return { run, metric };
 }
 
-export function SessionChat({
+export function SessionChat(props: SessionChatProps) {
+  return <SessionConversation key={props.sessionId} {...props} />;
+}
+
+function SessionConversation({
   sessionId,
   directory,
   statusLabel,
@@ -83,137 +55,68 @@ export function SessionChat({
   agentColor,
   showHeader = true,
 }: SessionChatProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
-  const [chatState, setChatState] = useState<ChatResponse["state"]>("connecting");
-  const [draft, setDraft] = useState("");
-  const [connected, setConnected] = useState(false);
-  const [transcriptWorking, setTranscriptWorking] = useState<boolean | null>(null);
-  const [sendError, setSendError] = useState("");
-  const [startupPrompt, setStartupPrompt] = useState<ChatResponse["startupPrompt"]>(null);
-  const socketRef = useRef<WebSocket | null>(null);
-  const pendingInputsRef = useRef<string[]>([]);
-  const refreshMessagesRef = useRef<() => void>(() => {});
-  const endRef = useRef<HTMLDivElement>(null);
+  const transport = useChatTransport(sessionId);
+  const { messages, pending: optimisticMessages, state: chatState, connected, working: transcriptWorking, startupPrompt, error: sendError } = transport;
+  const draftKey = `openui-chat-draft:${sessionId}`;
+  const [draft, setDraft] = useState(() => {
+    try { return sessionStorage.getItem(draftKey) || ""; } catch { return ""; }
+  });
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const followingRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
   const linkHistoryHydratedRef = useRef(false);
   const processedAssistantMessagesRef = useRef<Set<string>>(new Set());
   const processedProbeMessagesRef = useRef<Set<string>>(new Set());
   const openBrowserUrl = useStore((state) => state.openBrowserUrl);
 
   useEffect(() => {
-    let disposed = false;
-    let inFlight = false;
-
-    const loadMessages = async () => {
-      if (disposed || inFlight) return;
-      inFlight = true;
-      try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error("Messages unavailable");
-        const data = (await response.json()) as ChatResponse;
-        if (disposed) return;
-        const nextMessages = Array.isArray(data.messages) ? data.messages : [];
-
-        // The first ready transcript is history, not a new reply. Mark its
-        // assistant messages as seen so opening Chat never launches old links.
-        if (data.state === "ready" && !linkHistoryHydratedRef.current) {
-          for (const message of nextMessages) {
-            if (message.role === "assistant") {
-              processedAssistantMessagesRef.current.add(message.id);
-            }
-          }
-          linkHistoryHydratedRef.current = true;
-        }
-
-        setMessages(nextMessages);
-        setChatState(data.state || "connecting");
-        setTranscriptWorking(typeof data.working === "boolean" ? data.working : null);
-        setStartupPrompt(data.startupPrompt || null);
-
-        const confirmedUserText = new Set(
-          nextMessages
-            .filter((message) => message.role === "user" && message.text)
-            .map((message) => message.text!.trim()),
-        );
-        setOptimisticMessages((current) =>
-          current.filter((message) => !confirmedUserText.has(message.text?.trim() || "")),
-        );
-      } catch {
-        if (!disposed) setChatState("unavailable");
-      } finally {
-        inFlight = false;
-      }
-    };
-
-    setMessages([]);
-    setOptimisticMessages([]);
-    setChatState("connecting");
-    setTranscriptWorking(null);
-    setSendError("");
-    setStartupPrompt(null);
-    pendingInputsRef.current = [];
-    linkHistoryHydratedRef.current = false;
-    processedAssistantMessagesRef.current = new Set();
-    processedProbeMessagesRef.current = new Set();
-    refreshMessagesRef.current = () => void loadMessages();
-    void loadMessages();
-    const interval = window.setInterval(loadMessages, 1400);
-
-    return () => {
-      disposed = true;
-      refreshMessagesRef.current = () => {};
-      window.clearInterval(interval);
-    };
-  }, [sessionId]);
+    try { if (draft) sessionStorage.setItem(draftKey, draft); else sessionStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
+  }, [draftKey, draft]);
 
   useEffect(() => {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${protocol}//${window.location.host}/ws?sessionId=${sessionId}`);
-    socketRef.current = socket;
+    if (chatState !== "ready" || linkHistoryHydratedRef.current) return;
+    for (const message of messages) {
+      if (message.role === "assistant") processedAssistantMessagesRef.current.add(message.id);
+      if (message.role === "tool") processedProbeMessagesRef.current.add(message.id);
+    }
+    linkHistoryHydratedRef.current = true;
+  }, [chatState, messages]);
 
-    socket.onopen = () => setConnected(true);
-    socket.onclose = () => setConnected(false);
-    socket.onerror = () => setConnected(false);
-    socket.onmessage = (event) => {
-      try {
-        const message = JSON.parse(event.data);
-        if (message.type === "chat-input-error") {
-          const failedText = pendingInputsRef.current.shift() || "";
-          if (failedText) {
-            setDraft((current) => current || failedText);
-            setOptimisticMessages((current) =>
-              current.filter((item) => item.text?.trim() !== failedText.trim()),
-            );
-          }
-          setSendError(message.message || "Message was not sent");
-          return;
-        }
-        if (message.type === "chat-input-accepted") {
-          pendingInputsRef.current.shift();
-          setSendError("");
-        }
-      } catch {
-        // Terminal output is rendered by the terminal pane.
-      }
-      refreshMessagesRef.current();
-    };
+  useLayoutEffect(() => {
+    const input = textareaRef.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+  }, [draft]);
 
-    return () => {
-      socketRef.current = null;
-      socket.close();
-    };
-  }, [sessionId]);
+  const jumpToLatest = () => {
+    followingRef.current = true;
+    setShowJump(false);
+    const scroll = scrollRef.current;
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+  };
+
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+    const observer = new ResizeObserver(() => {
+      if (followingRef.current) jumpToLatest();
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
 
   const visibleMessages = useMemo(
     () => [...messages, ...optimisticMessages],
     [messages, optimisticMessages],
   );
+  const messageGroups = useMemo(() => groupMessages(visibleMessages), [visibleMessages]);
   const sessionUnavailable = ["offline", "disconnected", "error"].some((state) =>
     statusLabel.toLowerCase().includes(state),
   );
-  const canSend = connected && chatState === "ready" && !sessionUnavailable && !startupPrompt;
+  const canSend = connected && chatState === "ready" && !sessionUnavailable && !startupPrompt && !transport.sending;
   const hasRunningTool = visibleMessages.some(
     (message) => message.role === "tool" && message.toolStatus === "running",
   );
@@ -227,8 +130,8 @@ export function SessionChat({
   // answer lands. A finished assistant message is stronger evidence: once it
   // exists, hide the spinner unless the transcript itself says work continues.
   const isAgentThinking = connected && (
-    hasRunningTool ||
     transcriptWorking === true ||
+    (transcriptWorking === null && hasRunningTool && statusSaysWorking) ||
     (transcriptWorking === null && statusSaysWorking && waitingForAssistant)
   );
 
@@ -277,44 +180,29 @@ export function SessionChat({
     [openBrowserUrl],
   );
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [isAgentThinking, visibleMessages.length]);
-
   const send = (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
-    const socket = socketRef.current;
-    if (!text || !canSend || !socket || socket.readyState !== WebSocket.OPEN) return;
-
-    socket.send(JSON.stringify({ type: "chat-input", data: text }));
-    pendingInputsRef.current.push(text);
-    setSendError("");
-    setOptimisticMessages((current) => [
-      ...current,
-      {
-        id: `optimistic-${Date.now()}`,
-        role: "user",
-        text,
-        timestamp: new Date().toISOString(),
-        optimistic: true,
-      },
-    ]);
-    setDraft("");
+    if (!text || text.length > 12_000 || !canSend) return;
+    if (transport.send(text)) { setDraft(""); jumpToLatest(); textareaRef.current?.focus(); }
   };
 
-  const answerStartupPrompt = (data: "\r" | "\x1b") => {
-    const socket = socketRef.current;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: "input", data }));
-    setStartupPrompt(null);
-    setChatState("connecting");
-  };
+  const answerStartupPrompt = transport.answerStartup;
+  const connectionLabel = sessionUnavailable ? "Session offline · history is still available"
+    : !connected ? "Reconnecting… Your draft is saved."
+    : chatState === "unsupported" ? "Chat is not supported for this agent. Use Terminal."
+    : chatState === "unavailable" ? "Could not refresh messages. Retrying…"
+    : chatState === "connecting" ? "Connecting to the conversation…" : "";
 
   return (
-    <section className="focus-chat-surface flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-8 sm:px-8">
-        <article className="mx-auto w-full max-w-[820px]" aria-label={`${agentName} conversation`}>
+    <section className="focus-chat-surface chat-conversation relative flex h-full min-h-0 flex-col overflow-hidden">
+      <div ref={scrollRef} className="chat-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-8 sm:px-8" onScroll={() => {
+        const scroll = scrollRef.current;
+        if (!scroll) return;
+        followingRef.current = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 72;
+        setShowJump(!followingRef.current);
+      }}>
+        <article ref={contentRef} className="mx-auto w-full max-w-[760px]" aria-label={`${agentName} conversation`}>
           {showHeader && (
             <header className="mb-8 flex items-center gap-3 border-b border-white/[0.055] pb-5">
               <span className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-white/[0.07] bg-white/[0.035]">
@@ -344,7 +232,7 @@ export function SessionChat({
           )}
 
           {visibleMessages.length > 0 || isAgentThinking || startupPrompt ? (
-            <div className="space-y-7" role="log" aria-live="polite">
+            <div className="chat-message-list" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions">
               {startupPrompt && (
                 <StartupPromptCard
                   prompt={startupPrompt}
@@ -352,15 +240,19 @@ export function SessionChat({
                   onCancel={() => answerStartupPrompt("\x1b")}
                 />
               )}
-              {visibleMessages.map((message) => (
+              {messageGroups.map((group) => group[0].role === "tool" ? (
+                <ToolActivity key={group[0].id} messages={group} onOpenLink={openChatLink} onInspect={() => { followingRef.current = false; }} />
+              ) : group.map((message) => (
                 <ConversationMessage
                   key={message.id}
                   message={message}
                   agentId={agentId}
                   agentColor={agentColor}
                   onOpenLink={openChatLink}
+                  onInspect={() => { followingRef.current = false; }}
+                  onEdit={() => { setDraft(message.text || ""); transport.dismissPending(message.id); textareaRef.current?.focus(); }}
                 />
-              ))}
+              )))}
               {isAgentThinking && (
                 <ThinkingIndicator
                   agentId={agentId}
@@ -372,54 +264,29 @@ export function SessionChat({
           ) : (
             <EmptyConversation agentName={agentName} agentId={agentId} agentColor={agentColor} state={chatState} />
           )}
-          <div ref={endRef} />
+
         </article>
       </div>
 
-      <form
-        onSubmit={send}
-        className="flex-shrink-0 border-t border-white/[0.045] bg-[var(--focus-charcoal)] px-4 pb-4 pt-4 sm:px-7"
-      >
-        <div className="mx-auto w-full max-w-[720px] rounded-[10px] border border-white/[0.085] bg-[var(--focus-charcoal-raised)] p-2 shadow-[0_12px_34px_oklch(0.03_0.005_255/.2)] transition-[border-color,box-shadow] duration-150 focus-within:border-white/[0.16] focus-within:shadow-[0_14px_38px_oklch(0.03_0.005_255/.26)]">
-          <textarea
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            disabled={!canSend}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
-              }
-            }}
-            rows={2}
-            placeholder={canSend ? `Message ${agentName}…` : `Starting ${agentName}…`}
-            className="max-h-32 min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-[13px] leading-5 text-zinc-200 placeholder-zinc-600 focus:outline-none disabled:cursor-wait disabled:opacity-60"
-          />
-          <div className="mt-1 flex items-center justify-between">
-            <div className="flex min-w-0 items-center gap-2 text-[10px] text-zinc-600">
-              <button
-                type="button"
-                className="workspace-icon-button flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[6px] text-zinc-500 hover:text-zinc-200"
-                aria-label="Add context"
-                title="Add context"
-              >
-                <Codicon name="add" size={15} />
-              </button>
-              <span className={sendError ? "truncate text-red-400" : "truncate"} title={sendError || directory}>
-                {sendError || directory}
-              </span>
-            </div>
-            <button
-              type="submit"
-              disabled={!draft.trim() || !canSend}
-              className="workspace-icon-button flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[6px] bg-zinc-200 text-canvas-dark hover:bg-zinc-100 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-500"
-              aria-label="Send message"
-            >
-              <Codicon name="arrow-up" size={13} />
-            </button>
+      <div className="chat-composer-region">
+      {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
+      <form onSubmit={send} className="chat-composer-wrap">
+        {connectionLabel && <div className="chat-connection" role="status">{connectionLabel}{chatState === "unavailable" && <button type="button" onClick={transport.retry}>Retry now</button>}</div>}
+        <div className="chat-composer">
+          <textarea ref={textareaRef} aria-label={`Message ${agentName}`} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault(); event.currentTarget.form?.requestSubmit();
+            }
+          }} rows={2} placeholder={`Message ${agentName}…`} />
+          <div className="chat-composer-footer">
+            <span className="chat-directory" title={directory}><Codicon name="folder" size={13} />{directory.split(/[\\/]/).filter(Boolean).pop() || directory}</span>
+            <span className="chat-composer-hint">Shift + Enter for a new line</span>
+            <button type="submit" className="chat-send" disabled={!draft.trim() || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
           </div>
         </div>
+        {(sendError || draft.trim().length > 12_000) && <p className="chat-send-error" role="alert">{draft.trim().length > 12_000 ? "Message is too long. Please use 12,000 characters or fewer." : sendError}</p>}
       </form>
+      </div>
     </section>
   );
 }
@@ -500,24 +367,29 @@ function ConversationMessage({
   agentId,
   agentColor,
   onOpenLink,
+  onEdit,
+  onInspect,
 }: {
   message: ChatMessage;
   agentId: string;
   agentColor: string;
   onOpenLink: (url: string) => void;
+  onEdit: () => void;
+  onInspect: () => void;
 }) {
   if (message.role === "user") {
     return (
-      <div className="flex justify-end">
-        <div className="max-w-[min(78%,64ch)] rounded-[12px] border border-white/[0.075] bg-white/[0.055] px-4 py-3 text-[13.5px] leading-6 text-zinc-200 shadow-sm">
+      <div className="chat-user-row flex justify-end">
+        <div className="chat-user-bubble">
           <p className="m-0 whitespace-pre-wrap break-words">{message.text}</p>
+          {message.delivery && <span className="chat-delivery">{message.delivery === "sending" ? "Sending…" : message.delivery === "accepted" ? "Sent · syncing…" : message.delivery === "failed" ? "Not sent" : "Send not confirmed"}{message.delivery === "failed" && <button type="button" onClick={onEdit}>Edit and retry</button>}</span>}
         </div>
       </div>
     );
   }
 
   if (message.role === "tool") {
-    return <ToolCallMessage message={message} />;
+    return <ToolCallCard message={message} onOpenLink={onOpenLink} onInspect={onInspect} />;
   }
 
   if (message.role === "system" && message.startup) {
@@ -530,50 +402,6 @@ function ConversationMessage({
         <AgentIcon agentId={agentId} iconId={agentId} className="h-[17px] w-[17px]" style={{ color: agentColor }} />
       </span>
       <MessageMarkdown text={message.text || ""} onOpenLink={onOpenLink} />
-    </div>
-  );
-}
-
-function ToolCallMessage({ message }: { message: ChatMessage }) {
-  const [expanded, setExpanded] = useState(false);
-  const statusIcon = message.toolStatus === "error" ? "error" : message.toolStatus === "running" ? "loading" : "check";
-  const statusLabel = message.toolStatus === "error" ? "Failed" : message.toolStatus === "running" ? "Running" : "Done";
-  const hasDetails = Boolean(message.toolInput || message.toolOutput);
-
-  return (
-    <div className="ml-10 max-w-[72ch] border-y border-white/[0.045] text-[11px] text-zinc-500">
-      <button
-        type="button"
-        onClick={() => hasDetails && setExpanded((open) => !open)}
-        className={`flex w-full items-center gap-2.5 py-2 text-left ${hasDetails ? "cursor-pointer hover:text-zinc-300" : "cursor-default"}`}
-        aria-expanded={hasDetails ? expanded : undefined}
-      >
-        <Codicon name={toolIcon(message.toolName)} size={14} className="text-zinc-500" />
-        <strong className="font-medium text-zinc-400">{message.toolName || "Tool"}</strong>
-        {message.toolSummary && <span className="min-w-0 flex-1 truncate text-zinc-600">{message.toolSummary}</span>}
-        <span className={`ml-auto flex flex-shrink-0 items-center gap-1 ${message.toolStatus === "error" ? "text-red-400" : "text-zinc-600"}`}>
-          <Codicon name={statusIcon} size={12} className={message.toolStatus === "running" ? "codicon-modifier-spin" : ""} />
-          {statusLabel}
-        </span>
-        {hasDetails && (
-          <Codicon name={expanded ? "chevron-up" : "chevron-down"} size={12} className="flex-shrink-0 text-zinc-600" />
-        )}
-      </button>
-      {expanded && (
-        <div className="mb-2 overflow-hidden rounded-[8px] border border-white/[0.055] bg-[oklch(0.095_0.004_255)]">
-          {message.toolInput && <ToolDetail label="Input" value={message.toolInput} />}
-          {message.toolOutput && <ToolDetail label="Output" value={message.toolOutput} bordered={Boolean(message.toolInput)} />}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ToolDetail({ label, value, bordered = false }: { label: string; value: string; bordered?: boolean }) {
-  return (
-    <div className={bordered ? "border-t border-white/[0.055]" : ""}>
-      <div className="px-3 pb-1 pt-2 text-[9px] font-medium uppercase tracking-[0.1em] text-zinc-600">{label}</div>
-      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 pb-3 font-mono text-[10.5px] leading-5 text-zinc-400">{value}</pre>
     </div>
   );
 }
@@ -643,9 +471,10 @@ function EmptyConversation({
   agentColor: string;
   state: ChatResponse["state"];
 }) {
-  const copy = state === "ready"
-    ? `Start a conversation with ${agentName}.`
-    : "Conversation is connecting. Terminal is still available.";
+  const copy = state === "ready" ? `What would you like to work on with ${agentName}?`
+    : state === "unsupported" ? "This agent uses Terminal. Chat is not available."
+    : state === "unavailable" ? "Messages could not load. Retrying…"
+    : "Connecting to your conversation…";
 
   return (
     <div className="flex min-h-[42vh] items-center justify-center">
@@ -657,16 +486,4 @@ function EmptyConversation({
       </div>
     </div>
   );
-}
-
-function toolIcon(name: string | undefined) {
-  const normalized = name?.toLowerCase() || "";
-  if (normalized === "bash") return "terminal";
-  if (normalized.includes("read")) return "file-code";
-  if (normalized.includes("edit")) return "edit";
-  if (normalized.includes("write")) return "new-file";
-  if (normalized.includes("grep") || normalized.includes("search")) return "search";
-  if (normalized.includes("web")) return "globe";
-  if (normalized.includes("task")) return "server-process";
-  return "tools";
 }

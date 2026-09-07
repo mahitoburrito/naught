@@ -145,7 +145,7 @@ export function Sidebar() {
                 showHeader={false}
               />
             ) : (
-              <div className="h-full min-h-0 bg-[oklch(0.09_0.004_255)]">
+              <div className="h-full min-h-0 bg-[var(--focus-charcoal-deep)]">
                 <Terminal
                   key={`preview-${session.sessionId}`}
                   sessionId={session.sessionId}

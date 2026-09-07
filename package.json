@@ -48,7 +48,8 @@
     "prepublishOnly": "npm run build",
     "postinstall": "cd client && npm install",
     "dist:mac": "npm run build && electron-builder --mac dmg zip",
-    "verify:mac": "bash scripts/verify-macos-release.sh"
+    "verify:mac": "bash scripts/verify-macos-release.sh",
+    "test:chat": "npm run build:electron && node --test scripts/test-chat-transcript.mjs && npm --prefix client run test:chat"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.8",

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { useStore } from "../stores/useStore";
+import { useCodeTheme } from "../theme/useColorScheme";
 import { highlightCodeBlock } from "./diff/useHighlighter";
 import { normalizeWebUrl } from "../utils/webLinks";
 
@@ -17,13 +17,14 @@ function renderMarkdown(text: string): string {
 }
 
 export function HighlightedMarkdown({ text, className = "", onOpenLink }: HighlightedMarkdownProps) {
-  const codeTheme = useStore((state) => state.diffTheme);
+  const codeTheme = useCodeTheme();
   const baseHtml = useMemo(() => renderMarkdown(text), [text]);
-  const [html, setHtml] = useState(baseHtml);
+  const [rendered, setRendered] = useState({ baseHtml, codeTheme, html: baseHtml });
+  const html = rendered.baseHtml === baseHtml && rendered.codeTheme === codeTheme ? rendered.html : baseHtml;
 
   useEffect(() => {
     let cancelled = false;
-    setHtml(baseHtml);
+    setRendered({ baseHtml, codeTheme, html: baseHtml });
 
     const documentFragment = new DOMParser().parseFromString(baseHtml, "text/html");
     const codeBlocks = Array.from(documentFragment.querySelectorAll("pre > code"));
@@ -52,11 +53,9 @@ export function HighlightedMarkdown({ text, className = "", onOpenLink }: Highli
       })
     ).then(() => {
       if (cancelled) return;
-      setHtml(
-        DOMPurify.sanitize(documentFragment.body.innerHTML, {
-          ADD_ATTR: ["target", "style", "tabindex"],
-        })
-      );
+      setRendered({ baseHtml, codeTheme, html: DOMPurify.sanitize(documentFragment.body.innerHTML, {
+        ADD_ATTR: ["target", "style", "tabindex"],
+      }) });
     });
 
     return () => {

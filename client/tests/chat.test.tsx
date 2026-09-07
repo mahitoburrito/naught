@@ -1,0 +1,178 @@
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { ToolActivity } from "../src/components/chat/ToolActivity";
+import { ToolCallCard } from "../src/components/chat/ToolCallCard";
+import { reconcilePending } from "../src/components/chat/chatModel";
+import { useChatTransport } from "../src/components/chat/useChatTransport";
+import { SessionChat } from "../src/components/SessionChat";
+import { useApplyColorScheme, useCodeTheme } from "../src/theme/useColorScheme";
+import { useStore } from "../src/stores/useStore";
+
+vi.mock("../src/components/HighlightedMarkdown", () => ({ HighlightedMarkdown: ({ text }: { text: string }) => <div>{text}</div> }));
+
+class Socket {
+  static OPEN = 1; static CLOSED = 3; static CONNECTING = 0;
+  static instances: Socket[] = [];
+  readyState = 0;
+  sent: string[] = [];
+  onopen?: () => void; onclose?: () => void; onerror?: () => void; onmessage?: (event: { data: string }) => void;
+  constructor(public url: string) { Socket.instances.push(this); }
+  open() { this.readyState = 1; this.onopen?.(); }
+  close() { this.readyState = 3; this.onclose?.(); }
+  send(value: string) { this.sent.push(value); }
+  receive(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
+}
+const ready = (messages: unknown[] = []) => ({ ok: true, json: async () => ({ state: "ready", messages, working: false }) });
+async function flush() { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); }
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  Socket.instances = [];
+  vi.stubGlobal("WebSocket", Socket);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready()));
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  sessionStorage.clear();
+  useStore.setState({ appearanceMode: "system", diffTheme: "github-dark" });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("tool details", () => {
+  it("opens even when a tool has no details yet; keeps its tab when results arrive", () => {
+    const message = { id: "a", role: "tool" as const, toolName: "Bash", toolStatus: "running" as const };
+    const { rerender } = render(<ToolCallCard message={message} onOpenLink={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Bash/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Output" }));
+    expect(screen.getByText("Waiting for the result…")).toBeTruthy();
+    rerender(<ToolCallCard message={{ ...message, toolStatus: "complete", toolOutput: "All checks passed" }} onOpenLink={vi.fn()} />);
+    expect(screen.getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("All checks passed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Bash/ }));
+    expect(screen.queryByRole("tabpanel")).toBeNull();
+  });
+  it("supports keyboard tabs, clickable output links, and copy failure", async () => {
+    const open = vi.fn();
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
+    render(<ToolCallCard message={{ id: "a", role: "tool", toolName: "search", toolInput: '{"q":"test"}', toolOutput: "https://example.com/results" }} onOpenLink={open} />);
+    fireEvent.click(screen.getByRole("button", { name: /search/ }));
+    fireEvent.click(screen.getByRole("button", { name: "https://example.com/results" }));
+    expect(open).toHaveBeenCalledWith("https://example.com/results");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Output" }), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Input" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy tool input" }));
+    await flush();
+    expect(screen.getByRole("status").textContent).toContain("Could not copy");
+  });
+  it("renders untrusted tool text without executing HTML", () => {
+    render(<ToolCallCard message={{ id: "x", role: "tool", toolOutput: '<img src=x onerror="alert(1)">' }} onOpenLink={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Tool/ }));
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByRole("tabpanel").textContent).toContain("<img");
+  });
+});
+
+it("matches repeated prompts one-to-one and ignores old identical prompts", () => {
+  const pending = ["p1", "p2"].map((id) => ({ id, role: "user" as const, text: "continue", existingUserIds: ["old"] }));
+  const old = { id: "old", role: "user" as const, text: "continue" };
+  expect(reconcilePending(pending, [old])).toHaveLength(2);
+  const afterFirst = reconcilePending(pending, [old, { ...old, id: "new" }]);
+  expect(afterFirst.map((item) => item.id)).toEqual(["p2"]);
+  expect(reconcilePending(afterFirst, [old, { ...old, id: "new" }])).toHaveLength(1);
+  expect(reconcilePending(afterFirst, [old, { ...old, id: "new" }, { ...old, id: "new2" }])).toHaveLength(0);
+});
+
+describe("chat connection", () => {
+  it("keeps transcript on failures and reconnects without resending", async () => {
+    vi.mocked(fetch).mockResolvedValue(ready([{ id: "old", role: "assistant", text: "Saved answer" }]) as Response);
+    const { result } = renderHook(() => useChatTransport("session a"));
+    await flush();
+    const socket = Socket.instances[0];
+    act(() => socket.open());
+    act(() => { expect(result.current.send("hello")).toBe(true); });
+    act(() => socket.close());
+    expect(result.current.pending[0].delivery).toBe("uncertain");
+    vi.mocked(fetch).mockRejectedValue(new Error("offline"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(Socket.instances.length).toBe(2);
+    expect(Socket.instances[1].sent).toEqual([]);
+    expect(result.current.messages[0].text).toBe("Saved answer");
+    expect(result.current.state).toBe("unavailable");
+    expect(socket.url).toContain("session%20a");
+  });
+  it("allows only one unacknowledged send and correlates replies", async () => {
+    const { result } = renderHook(() => useChatTransport("s"));
+    await flush(); act(() => Socket.instances[0].open());
+    act(() => { expect(result.current.send("one")).toBe(true); expect(result.current.send("two")).toBe(false); });
+    const socket = Socket.instances[0];
+    const requestId = JSON.parse(socket.sent[0]).requestId;
+    act(() => socket.receive({ type: "chat-input-accepted", requestId: "other" }));
+    expect(result.current.sending).toBe(true);
+    act(() => socket.receive({ type: "chat-input-accepted", requestId }));
+    expect(result.current.sending).toBe(false);
+    expect(result.current.pending[0].delivery).toBe("accepted");
+  });
+  it("reports send timeout without replaying the message", async () => {
+    const { result } = renderHook(() => useChatTransport("s"));
+    await flush(); act(() => Socket.instances[0].open());
+    act(() => { result.current.send("one"); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(8100); });
+    expect(result.current.sending).toBe(false);
+    expect(result.current.pending[0].delivery).toBe("uncertain");
+    expect(Socket.instances[0].sent).toHaveLength(1);
+  });
+  it("aborts in-flight loads and stops reconnecting after unmount", async () => {
+    const { unmount } = renderHook(() => useChatTransport("s"));
+    const signal = vi.mocked(fetch).mock.calls[0][1]?.signal;
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(Socket.instances).toHaveLength(1);
+  });
+});
+
+const props = { directory: "/project", statusLabel: "Idle", statusColor: "green", agentId: "codex", agentName: "Codex", agentColor: "blue" };
+it("keeps drafts separate between sessions and supports composing text", async () => {
+  const { rerender } = render(<SessionChat {...props} sessionId="a" />);
+  await flush(); act(() => Socket.instances[0].open());
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "draft a" } });
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", isComposing: true, keyCode: 229 });
+  expect(Socket.instances[0].sent).toHaveLength(0);
+  rerender(<SessionChat {...props} sessionId="b" />);
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "draft b" } });
+  rerender(<SessionChat {...props} sessionId="a" />);
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("draft a");
+});
+
+it("keeps code and app light even with a saved dark code theme", () => {
+  useStore.setState({ appearanceMode: "light", diffTheme: "dracula" });
+  const { result } = renderHook(() => { useApplyColorScheme(); return useCodeTheme(); });
+  expect(document.documentElement.dataset.theme).toBe("light");
+  expect(result.current).toBe("github-light");
+  act(() => useStore.setState({ appearanceMode: "dark" }));
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(result.current).toBe("dracula");
+});
+
+it("keeps opened tool details stable as a group grows", () => {
+  const message = { id: "a", role: "tool" as const, toolName: "Read", toolOutput: "file contents", toolStatus: "complete" as const };
+  const inspect = vi.fn();
+  const { rerender } = render(<ToolActivity messages={[message]} onOpenLink={vi.fn()} onInspect={inspect} />);
+  fireEvent.click(screen.getByRole("button", { name: "Used 1 tool" }));
+  fireEvent.click(screen.getByRole("button", { name: "Read Done" }));
+  rerender(<ToolActivity messages={[message, { ...message, id: "b", toolName: "Write" }]} onOpenLink={vi.fn()} onInspect={inspect} />);
+  expect(screen.getByRole("button", { name: "Used 2 tools" }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("tabpanel").textContent).toContain("file contents");
+  expect(inspect).toHaveBeenCalledTimes(2);
+});
+
+it("preserves unconfirmed sends when chat is closed and reopened", async () => {
+  const first = renderHook(() => useChatTransport("preserved"));
+  await flush(); act(() => Socket.instances[0].open());
+  act(() => { first.result.current.send("my message"); });
+  first.unmount();
+  const second = renderHook(() => useChatTransport("preserved"));
+  expect(second.result.current.pending[0].text).toBe("my message");
+  expect(second.result.current.pending[0].delivery).toBe("uncertain");
+});

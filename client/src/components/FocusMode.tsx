@@ -1,3 +1,4 @@
+import { useColorScheme, type AppearanceMode } from "../theme/useColorScheme";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useStore, type AgentStatus } from "../stores/useStore";
@@ -29,6 +30,9 @@ const statusConfig: Record<AgentStatus, { label: string; color: string }> = {
 type WorkspaceView = "chat" | "terminal" | "split";
 
 export function FocusMode() {
+  const colorScheme = useColorScheme();
+  const appearanceMode = useStore((state) => state.appearanceMode);
+  const setAppearanceMode = useStore((state) => state.setAppearanceMode);
   const {
     viewMode,
     setViewMode,
@@ -171,7 +175,7 @@ export function FocusMode() {
     const title = info.customName || info.agentName;
 
     const terminal = (
-      <div className="relative h-full min-h-0 overflow-hidden bg-[oklch(0.105_0.005_260/.34)]">
+      <div className="relative h-full min-h-0 overflow-hidden bg-[var(--focus-charcoal)]">
         <Terminal
           key={`focus-${info.sessionId}`}
           sessionId={info.sessionId}
@@ -291,7 +295,7 @@ export function FocusMode() {
       exit={{ opacity: 0 }}
       transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
       className="focus-glass-stage absolute inset-0 z-30 flex flex-col overflow-hidden"
-      style={{ background: backdrop.background }}
+      style={{ background: colorScheme === "light" ? "var(--focus-charcoal)" : backdrop.background }}
     >
       <div className="focus-charcoal-header absolute inset-x-0 top-0 z-[70] h-12" aria-hidden="true" />
       <div className="titlebar-drag pointer-events-none absolute inset-x-0 top-0 z-[75] flex h-12 items-center px-3">
@@ -408,7 +412,7 @@ export function FocusMode() {
         </div>
 
         <div className="workspace-command-zone titlebar-no-drag pointer-events-auto relative ml-auto flex h-12 items-center justify-end pl-10">
-        <nav className="workspace-command-dock focus-charcoal-control relative flex items-center gap-0.5 rounded-[11px] p-1" aria-label="Focus tools">
+        <nav className="focus-charcoal-control relative flex items-center gap-0.5 rounded-[11px] p-1" aria-label="Focus tools">
           <WorkspaceIconButton
             icon="zoom-out"
             label="Canvas"
@@ -505,6 +509,12 @@ export function FocusMode() {
                   transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
                   className="workspace-glass-menu absolute right-0 top-10 z-[90] w-64 rounded-[10px] p-3"
                 >
+                  <label className="block text-xs text-zinc-400">Appearance
+                    <select aria-label="Appearance mode" value={appearanceMode} onChange={(event) => setAppearanceMode(event.target.value as AppearanceMode)} className="my-2 w-full rounded-lg border border-border bg-surface px-2 py-2 text-zinc-100">
+                      <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+                    </select>
+                  </label>
+                  {colorScheme === "light" ? <p className="mt-1 text-xs text-zinc-500">Chat, code, and Terminal use light colors.</p> : <>
                   <div className="text-[9px] font-medium uppercase tracking-[0.1em] text-zinc-600">Backdrop</div>
                   <div className="mt-2 flex items-center gap-2">
                     {FOCUS_BACKDROPS.map((option) => (
@@ -539,6 +549,7 @@ export function FocusMode() {
                       </button>
                     ))}
                   </div>
+                  </>}
                 </motion.div>
               )}
             </AnimatePresence>
