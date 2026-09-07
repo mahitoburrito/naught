@@ -1,0 +1,79 @@
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { multiplayerNodes, SHARED_AREA_ID, useMultiplayerUI, type MultiplayerCanvasSession } from "../src/components/MultiplayerCanvas";
+import { useStore } from "../src/stores/useStore";
+import Multiplayer from "../src/Multiplayer";
+
+vi.mock("@xterm/xterm", () => ({ Terminal: class { options = {}; parser = { registerOscHandler: () => ({ dispose() {} }) }; loadAddon() {} open() {} onData() { return { dispose() {} }; } dispose() {} } }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+const privateSession = (id = "private"): MultiplayerCanvasSession => ({ id, name: "My notes", agent: "codex", ownerId: "ash", ownerName: "Ash", permission: "owner", sharedWith: {}, area: "private" });
+
+describe("shared canvas area", () => {
+  it("keeps private and local cards out of Shared until an explicit grant, then returns a revoked card to private", () => {
+    const local = { id: "local", type: "agent", position: { x: 45, y: 83 }, data: { label: "Existing card" } };
+    const before = JSON.stringify(local);
+    const mine = privateSession();
+    const first = multiplayerNodes([mine], [local]);
+    expect(first.find(node => node.id === mine.id)?.parentId).toBeUndefined();
+    const shared = { ...mine, area: "shared" as const, sharedWith: { mahit: "view" } };
+    const sent = multiplayerNodes([shared], [local, ...first]);
+    expect(sent.find(node => node.id === mine.id)?.parentId).toBe(SHARED_AREA_ID);
+    expect(sent.find(node => node.id === SHARED_AREA_ID)?.data.count).toBe(1);
+    const revoked = multiplayerNodes([mine], [local, ...sent]);
+    expect(revoked.find(node => node.id === mine.id)?.parentId).toBeUndefined();
+    expect(revoked.find(node => node.id === SHARED_AREA_ID)?.data.count).toBe(0);
+    expect(JSON.stringify(local)).toBe(before);
+  });
+  it("does not reuse private coordinates in Shared and does not change access when cards move", () => {
+    const session = { ...privateSession(), area: "shared" as const, sharedWith: { mahit: "view" } };
+    const migrated = multiplayerNodes([session], [], { private: { x: 40000, y: 50000 } }, { private: "private" });
+    expect(migrated.find(node => node.id === session.id)?.position).toEqual({ x: 32, y: 112 });
+    const moved = migrated.map(node => node.id === session.id ? { ...node, position: { x: 200, y: 200 } } : node);
+    const refreshed = multiplayerNodes([session], moved);
+    expect(refreshed.find(node => node.id === session.id)?.position).toEqual({ x: 200, y: 200 });
+    expect(refreshed.find(node => node.id === session.id)?.data.session.sharedWith).toEqual({ mahit: "view" });
+  });
+});
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("WebSocket", class { static OPEN = 1; close() {} });
+  useStore.setState({ nodes: [], sessions: new Map(), viewMode: "canvas" });
+  useMultiplayerUI.setState({ open: false, inboxOpen: false, activeId: null, name: null, unread: 0, area: "private" });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+async function flush() { await act(async () => { for (let n = 0; n < 10; n++) await Promise.resolve(); }); }
+
+it("shows a saved handoff alert, opens that shared session, and drops it when access ends", async () => {
+  const sent = { ...privateSession("sent"), name: "Fix login", ownerId: "mahit", ownerName: "Mahit", permission: "view" as const, area: "shared" as const, handoff: "Review the button" };
+  let visible = [sent];
+  let inbox = [{ id: "notification", sessionId: "sent", sessionName: "Fix login", senderName: "Mahit", kind: "shared", message: "Review the button", createdAt: 1, readAt: undefined as number | undefined, area: "shared" }];
+  const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14, instructions: "", model: "" }, publicOrigin: "", layout: {} };
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options?: RequestInit) => {
+    let body: unknown = {};
+    if (path.endsWith("/status")) body = { needsSetup: false };
+    if (path.endsWith("/me")) body = me;
+    if (path.endsWith("/sessions")) body = visible;
+    if (path.endsWith("/members")) body = [me.user];
+    if (path.endsWith("/health")) body = { ready: true };
+    if (path.endsWith("/notifications")) body = inbox;
+    if (path.endsWith("/notifications/notification") && options?.method === "PATCH") inbox = inbox.map(item => ({ ...item, readAt: 2 }));
+    return { ok: true, json: async () => structuredClone(body) };
+  }));
+  render(<Multiplayer embedded />); await flush();
+  expect(screen.getByText("Mahit sent you a session")).toBeTruthy();
+  expect(useMultiplayerUI.getState().unread).toBe(1);
+  expect(useMultiplayerUI.getState().area).toBe("private", "alerts do not move the canvas by themselves");
+  fireEvent.click(screen.getByRole("button", { name: "Open", exact: true })); await flush();
+  expect(useMultiplayerUI.getState().area).toBe("shared");
+  expect(useMultiplayerUI.getState().activeId).toBe("sent");
+  expect(screen.getByText("Review the button")).toBeTruthy();
+  expect(useMultiplayerUI.getState().unread).toBe(0);
+  visible = []; inbox = [];
+  await act(async () => vi.advanceTimersByTime(2500)); await flush();
+  expect(screen.queryByText("Fix login")).toBeNull();
+  expect(screen.queryByText("Review the button")).toBeNull();
+  expect(useStore.getState().nodes.some(node => node.id === "sent")).toBe(false);
+});

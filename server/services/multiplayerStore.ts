@@ -17,6 +17,7 @@ export interface MultiplayerUser {
   disabled?: boolean;
   preferences: MultiplayerPreferences;
   layout?: Record<string, { x: number; y: number }>;
+  layoutAreas?: Record<string, "private" | "shared">;
 }
 interface Login { userId: string; expiresAt: number }
 interface Invite { userId: string; expiresAt: number }
@@ -28,6 +29,18 @@ export interface SessionGrant {
   agent: "claude" | "codex";
   sharedWith: Record<string, "view" | "control">;
   paused?: boolean;
+  handoff?: string;
+  handoffKey?: string;
+}
+export interface SessionNotification {
+  id: string;
+  userId: string;
+  senderId: string;
+  sessionId: string;
+  kind: "shared" | "created";
+  message: string;
+  createdAt: number;
+  readAt?: number;
 }
 export const AUTOMATION_SCOPES = ["read", "create", "share", "control", "manage", "settings"] as const;
 export type AutomationScope = typeof AUTOMATION_SCOPES[number];
@@ -40,6 +53,7 @@ interface State {
   grants: Record<string, SessionGrant>;
   publicOrigin?: string;
   automation?: Record<string, AutomationToken>;
+  notifications?: SessionNotification[];
 }
 export class MultiplayerError extends Error {
   constructor(message: string, readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503 = 400) { super(message); }
@@ -205,6 +219,29 @@ export class MultiplayerStore {
   canControl(user: MultiplayerUser, sessionId: string) {
     const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
     return !!grant && (grant.userId === user.id || grant.sharedWith[user.id] === "control");
+  }
+  area(sessionId: string): "private" | "shared" {
+    const grant = this.state.grants[sessionId];
+    return grant && Object.keys(grant.sharedWith).some(id => !this.user(id)?.disabled) ? "shared" : "private";
+  }
+  notify(userId: string, senderId: string, sessionId: string, kind: SessionNotification["kind"], message = "") {
+    this.state.notifications ||= [];
+    // One unread card per handoff. Retrying the same send does not ring twice.
+    const existing = this.state.notifications.find(item => item.userId === userId && item.sessionId === sessionId && item.senderId === senderId && item.kind === kind && item.message === message && !item.readAt);
+    if (existing) return existing;
+    const notification: SessionNotification = { id: randomUUID(), userId, senderId, sessionId, kind, message, createdAt: Date.now() };
+    const previous = this.state.notifications.filter(item => item.userId === userId).slice(-99);
+    this.state.notifications = [...this.state.notifications.filter(item => item.userId !== userId), ...previous, notification];
+    return notification;
+  }
+  notifications(user: MultiplayerUser) {
+    // Resolve titles only after access checks. Revoked sessions disappear from inboxes too.
+    return (this.state.notifications || []).filter(item => item.userId === user.id && this.canAccess(user, item.sessionId)).map(({ userId: _userId, ...item }) => ({
+      ...item, sessionName: this.state.grants[item.sessionId].name, senderName: this.user(item.senderId)?.name || "Teammate", area: this.area(item.sessionId),
+    })).sort((a, b) => b.createdAt - a.createdAt);
+  }
+  removeNotifications(sessionId: string, userId?: string) {
+    this.state.notifications = (this.state.notifications || []).filter(item => item.sessionId !== sessionId || (!!userId && item.userId !== userId));
   }
   grant(sessionId: string, userId: string, createdBy: string, name: string, agent: "claude" | "codex") {
     this.state.grants[sessionId] = { userId, createdBy, createdAt: Date.now(), name, agent, sharedWith: {} };

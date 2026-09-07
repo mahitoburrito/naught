@@ -8,11 +8,29 @@ The browser at `/multiplayer` uses the same card component and canvas controls.
 This build starts from the current desktop branch (`d91a862`) plus all eight
 working-tree edits in `chat-desktop-light`. The chat, focus view, session list,
 stylesheet, native card component and Electron window are preserved exactly.
-The desktop integration adds a People button, one canvas node type and the
-multiplayer panel; it does not replace those existing UI files.
+The desktop integration adds a People button, a Shared area and its session cards,
+and the multiplayer panel; it does not replace those existing UI files.
 
 Example: Ash opens a Claude session for Mahit. Mahit owns it. Ash cannot see it
 until Mahit shares it back.
+
+## My canvas and Shared
+
+New sessions stay on **My canvas**, private to their owner. **Shared** moves the
+view to a separate outlined area on the same canvas. Only explicitly shared
+sessions go there; each person still sees only sessions they can access. Moving
+a card never changes its access. Removing the last share returns it to private.
+Existing local cards keep their positions and current desktop styling.
+
+**Send / Share → Send to shared workspace** shares that one session and adds an
+OpenUI inbox alert for the chosen person. It starts with watch access; control is
+an explicit choice. Online users get a toast on the next refresh (within about
+2.5 seconds). Offline users see the saved alert when they next sign in. Opening
+an alert goes to that card and marks it read. Revoking access removes both the
+card and its inbox entries. No email or Slack message is sent.
+
+Example: “send this to Mahit” puts the chosen session in Shared and adds “Ash
+sent you a session” to Mahit's inbox. His other private cards stay hidden.
 
 ## Run from source
 
@@ -76,7 +94,10 @@ account service and containers on a separately administered host.
 Watch shares screen/history, which may contain secrets. Control shares all files
 and any credentials stored **inside that session**. Use a separate or scoped
 agent/repository login there. Existing unrestricted local terminals cannot be
-shared directly; start a private multiplayer workspace instead.
+shared directly. The send tool can instead create a fresh isolated handoff with
+only an explicit task note. It does not copy the local transcript, files,
+credentials, or personal instructions. The note appears in the session pane and
+in `HANDOFF.md` for the new agent. Log in to the agent inside its sandbox.
 
 ## Agent tools
 
@@ -103,6 +124,9 @@ The companion stdio MCP server is `openui-multiplayer-mcp`. It exposes:
 
 | Tool | Purpose |
 | --- | --- |
+| `openui_context` | Current OpenUI session identity; no guessing |
+| `openui_send_session` | Send one session or a local task note to a named person, Shared, and their inbox |
+| `openui_inbox` | Your session alerts, filtered by current access |
 | `session_list` | Visible sessions only |
 | `member_list` | Member IDs and usernames |
 | `session_create` | Private session for yourself or a teammate |
@@ -112,6 +136,24 @@ The companion stdio MCP server is `openui-multiplayer-mcp`. It exposes:
 | `session_delete` | Explicitly confirmed deletion |
 | `preferences_get` / `preferences_set` | Your own settings |
 | `canvas_layout` | Your own card positions |
+
+The MCP initialization instructions map “send this to Mahit” to OpenUI sharing,
+not another messaging app. Local agents inherit `OPENUI_SESSION_ID` from OpenUI;
+`openui_context` reads that binding, and `openui_send_session` uses it when the ID
+is omitted. If there is no binding, the agent must ask which session to send.
+An explicit isolated session ID must come from `session_list` and belong to you.
+The Send switch is required; local handoffs also require Open. Retrying the same
+handoff reuses its sandbox and unread alert. Keep account tools on each person's
+own computer: agents inside shared sandboxes do not receive account-wide keys.
+
+Example local-agent call after the user asks to send the task:
+
+```json
+{"with":"mahit","name":"Fix login","message":"The login button needs a loading state."}
+```
+
+Use `openui_send_session` with those arguments. Add `"permission":"control"`
+only when the user asks to let Mahit work in the shared terminal.
 
 ## Verification
 

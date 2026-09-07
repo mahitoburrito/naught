@@ -11,7 +11,7 @@ lines.on("line", async line => {
     if (line.length > 32768) throw new Error("Request too large");
     request = JSON.parse(line);
     if (request.id === undefined) return;
-    if (request.method === "initialize") { respond(request.id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "openui-multiplayer", version: "1.0.0" } }); return; }
+    if (request.method === "initialize") { respond(request.id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "openui-multiplayer", version: "1.1.0" }, instructions: "You are connected to OpenUI. When the user says 'send this to Mahit' or 'share this session', use openui_context then openui_send_session. This means the OpenUI Shared canvas and the recipient's OpenUI inbox, not Slack or email. Never share by default. Only an owner may share. A local session sends a short explicit task note to an isolated shared workspace; never copy laptop files, credentials or unrelated conversations. If current session context is missing, ask which session instead of guessing." }); return; }
     if (request.method === "ping") { respond(request.id, {}); return; }
     if (request.method === "tools/list") { respond(request.id, { tools }); return; }
     if (request.method !== "tools/call") throw new Error("Unknown method");

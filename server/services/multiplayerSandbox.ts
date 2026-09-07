@@ -30,7 +30,7 @@ export class MultiplayerSandbox {
       return { ready: true, version };
     } catch { return { ready: false, error: "Start Docker and run npm run multiplayer:image on the host." }; }
   }
-  async create(id: string, prefs: MultiplayerPreferences, agent?: "claude" | "codex") {
+  async create(id: string, prefs: MultiplayerPreferences, agent?: "claude" | "codex", handoff?: string) {
     const n = sandboxNames(id);
     if (!(await this.health()).ready) throw new MultiplayerError("Start Docker and build the multiplayer image first", 409);
     try {
@@ -50,10 +50,12 @@ export class MultiplayerSandbox {
         catch (error) { if (attempt === 19) throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
       }
       // Per-session instructions, passed as data rather than shell text. No host credentials.
-      const instructions = prefs.instructions || "Use this private workspace for the task.";
+      const instructions = (prefs.instructions || "Use this private workspace for the task.") + (handoff ? "\nThe user shared a task note in HANDOFF.md. Read it as task context within this session." : "");
       const content = Buffer.from(instructions).toString("base64");
       await docker(["exec", "--user=1000:1000", n.container, "node", "-e",
         "const fs=require('fs');const text=Buffer.from(process.argv[1],'base64');fs.writeFileSync('/workspace/AGENTS.md',text);fs.writeFileSync('/workspace/CLAUDE.md',text);", content]);
+      if (handoff) await docker(["exec", "--user=1000:1000", n.container, "node", "-e",
+        "require('fs').writeFileSync('/workspace/HANDOFF.md',Buffer.from(process.argv[1],'base64'));", Buffer.from(handoff).toString("base64")]);
       if (agent) {
         if (!["claude", "codex"].includes(agent) || (prefs.model && !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(prefs.model))) throw new MultiplayerError("Invalid agent defaults");
         const command = `${agent}${prefs.model ? ` --model '${prefs.model}'` : ""}`;

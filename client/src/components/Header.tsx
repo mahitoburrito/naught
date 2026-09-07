@@ -97,7 +97,7 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
 
       <div className="workspace-command-zone titlebar-no-drag pointer-events-auto ml-auto flex h-12 items-center justify-end pl-8">
       <div className="workspace-glass flex items-center gap-0.5 rounded-[10px] p-1">
-        <WorkspaceIconButton icon="organization" label="People & shared sessions" onClick={multiplayer.show} title={multiplayer.name ? `${multiplayer.name} · ${multiplayer.count} shared-workspace sessions` : "People & shared sessions"} />
+        <WorkspaceIconButton icon="organization" label="People & shared sessions" onClick={multiplayer.show} title={multiplayer.name ? `${multiplayer.name} · ${multiplayer.count} visible sessions` : "People & shared sessions"} badge={multiplayer.unread ? <span className="mp-header-badge">{multiplayer.unread}</span> : null} />
         <WorkspaceIconButton
           icon="graph-line"
           label="Model training"

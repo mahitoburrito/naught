@@ -1,5 +1,5 @@
 import Multiplayer from "./Multiplayer";
-import { MultiplayerNode, saveMultiplayerLayout } from "./components/MultiplayerCanvas";
+import { MultiplayerNode, MultiplayerAreaNode, MultiplayerCanvasNavigation, saveMultiplayerLayout } from "./components/MultiplayerCanvas";
 import { DeleteSessionsDialog } from "./components/DeleteSessionsDialog";
 import { useApplyColorScheme, useColorScheme } from "./theme/useColorScheme";
 import { useEffect, useCallback, useRef, useState, type CSSProperties } from "react";
@@ -38,6 +38,7 @@ import { Codicon } from "./components/Codicon";
 
 const nodeTypes = {
   multiplayer: MultiplayerNode,
+  multiplayerArea: MultiplayerAreaNode,
   agent: AgentNode,
   category: CategoryNode,
 };
@@ -613,6 +614,7 @@ function AppContent() {
               snapGrid={[24, 24]}
               style={{ background: "transparent" }}
             >
+              <MultiplayerCanvasNavigation />
             </ReactFlow>
 
             {/* Empty state */}

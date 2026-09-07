@@ -2,11 +2,22 @@
 const { readFileSync, lstatSync } = require("node:fs");
 const { join } = require("node:path");
 const { homedir } = require("node:os");
+const { createHash } = require("node:crypto");
 
 const string = description => ({ type: "string", description });
 const tool = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: "object", properties, required, additionalProperties: false } });
 const sessionId = string("The exact visible session ID returned by session_list.");
 const tools = [
+  tool("openui_context", "Identify the current OpenUI session so 'this session' is unambiguous. Use before sending a session when its ID is not given. Never guess from another session's title."),
+  tool("openui_send_session", "In OpenUI, 'send this to Mahit', 'share this session', or 'put this in our shared workspace' means THIS tool, not Slack or email. Shares only the chosen session with the named person, puts it in the Shared area on both canvases, and adds an OpenUI notification. Sessions remain private until the user asks. Omit sessionId to use the current OpenUI session. For a local laptop session, supply a short task note and name: only that note goes into a fresh isolated shared session; no laptop files, credentials, live terminal or full transcript are copied. Watch is the default; choose control only if the user asks to let them work in it.", {
+    sessionId: string("Optional exact session ID; defaults to the current OpenUI session from openui_context."),
+    with: string("Exact teammate username or member ID, e.g. mahit"),
+    permission: { type: "string", enum: ["view", "control"], default: "view" },
+    message: string("A short handoff note. Required for a local session. Include only task context the user wants to send; never credentials."),
+    name: string("Title for the shared handoff; required for a local session."),
+    agent: { type: "string", enum: ["claude", "codex"], default: "codex" },
+  }, ["with"]),
+  tool("openui_inbox", "Read your OpenUI session notifications. Includes only sessions you can still access; use their sessionId to open them."),
   tool("session_list", "List only your sessions and those explicitly shared with you."),
   tool("member_list", "List workspace people without exposing their private sessions or preferences."),
   tool("session_create", "Create a private isolated agent workspace for yourself or a teammate. Creating for a teammate gives you no access until they share it back.", { name: string("Session title"), agent: { type: "string", enum: ["claude", "codex"] }, for: string("Optional exact username or member ID") }, ["name", "agent"]),
@@ -32,6 +43,14 @@ function identity() {
 }
 async function call(name, args = {}) {
   if (!tools.some(tool => tool.name === name)) throw new Error("Unknown multiplayer tool");
+  const currentId = process.env.OPENUI_MULTIPLAYER_SESSION_ID || process.env.OPENUI_SESSION_ID;
+  if (name === "openui_context") return {
+    app: "OpenUI", currentSessionId: currentId || null,
+    kind: currentId ? currentId.startsWith("mp-") ? "isolated" : "local" : "unknown",
+    sendTool: "openui_send_session",
+    instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Local sessions send only an explicit task note to a fresh sandbox. If currentSessionId is null, ask which session; never guess or use the most recent one.",
+  };
+  if (name === "openui_send_session" && !args.sessionId && !currentId) throw new Error("No current OpenUI session. Ask which session to send, then supply its exact ID from session_list.");
   const auth = identity();
   async function request(path, method = "GET", body) {
     const response = await fetch(`${auth.origin}/api/multiplayer${path}`, { method, headers: { Authorization: `Bearer ${auth.token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000), redirect: "error" });
@@ -47,6 +66,17 @@ async function call(name, args = {}) {
   const id = args.sessionId;
   if (name.startsWith("session_") && !["session_list", "session_create"].includes(name) && !/^mp-[a-f0-9-]{36}$/.test(id || "")) throw new Error("Choose a visible session ID");
   switch (name) {
+    case "openui_inbox": return request("/notifications");
+    case "openui_send_session": {
+      const sourceId = args.sessionId || currentId;
+      const userId = await member(args.with);
+      const permission = args.permission ?? "view";
+      if (/^mp-[a-f0-9-]{36}$/.test(sourceId)) return request(`/sessions/${sourceId}/send`, "POST", { userId, permission, message: args.message ?? "" });
+      if (sourceId !== currentId || !currentId) throw new Error("Only the current local session can create a handoff. Use openui_context to check it.");
+      if (!args.message?.trim() || !args.name?.trim()) throw new Error("Give the local session a short name and task note. Only that note will be copied; the laptop terminal stays private.");
+      const handoffKey = createHash("sha256").update(JSON.stringify([sourceId, userId, args.name, args.message, args.agent ?? "codex", permission])).digest("hex");
+      return request("/handoffs", "POST", { userId, permission, name: args.name, message: args.message, agent: args.agent ?? "codex", handoffKey });
+    }
     case "session_list": return request("/sessions");
     case "member_list": return request("/members");
     case "session_create": return request("/sessions", "POST", { name: args.name, agent: args.agent, userId: args.for ? await member(args.for) : undefined });

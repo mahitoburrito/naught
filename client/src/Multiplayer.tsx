@@ -3,13 +3,14 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./multiplayer.css";
-import { MultiplayerCanvas, multiplayerNodes, useMultiplayerUI } from "./components/MultiplayerCanvas";
+import { MultiplayerCanvas, multiplayerNodes, useMultiplayerUI, isMultiplayerNode, sessionArea, type MultiplayerCanvasSession, type CanvasArea } from "./components/MultiplayerCanvas";
 import { useStore } from "./stores/useStore";
 
 type User = { id: string; name: string; username: string; role: string; joined: boolean };
 type Preferences = { theme: "dark" | "light"; fontSize: number; instructions: string; model: string };
-type Session = { id: string; name: string; agent: string; ownerId: string; ownerName: string; permission: "owner" | "view" | "control"; sharedWith?: Record<string, string>; paused?: boolean };
-type Me = { user: User; preferences: Preferences; publicOrigin: string; layout?: Record<string, { x: number; y: number }> };
+type Session = MultiplayerCanvasSession;
+type Me = { user: User; preferences: Preferences; publicOrigin: string; layout?: Record<string, { x: number; y: number }>; layoutAreas?: Record<string, CanvasArea> };
+type SessionNotification = { id: string; sessionId: string; sessionName: string; senderName: string; kind: "shared" | "created"; message: string; createdAt: number; readAt?: number; area: CanvasArea };
 const incomingLink = new URLSearchParams(location.hash.slice(1));
 async function api(path: string, method = "GET", body?: unknown) {
   const res = await fetch(`/api/multiplayer${path}`, { method, headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -89,7 +90,12 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
   const [members, setMembers] = useState<User[]>([]);
   const selectedId = ui.activeId;
   const setSelectedId = ui.select;
-  const [panel, setPanel] = useState<"new" | "settings" | "share" | "team" | "tools" | null>(null);
+  const [panel, setPanel] = useState<"new" | "settings" | "share" | "team" | "tools" | "inbox" | null>(null);
+  const [notifications, setNotifications] = useState<SessionNotification[]>([]);
+  const [incoming, setIncoming] = useState<SessionNotification | null>(null);
+  const seenNotifications = useRef(new Set<string>());
+  const accountId = useRef<string | null>(null);
+  accountId.current = me?.user.id || null;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -99,8 +105,16 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
   const [health, setHealth] = useState<{ ready: boolean; error?: string } | null>(null);
   const selected = sessions.find(item => item.id === selectedId);
   async function refresh() {
-    const [nextSessions, nextMembers] = await Promise.all([api("/sessions"), api("/members")]);
+    const userId = accountId.current;
+    const [nextSessions, nextMembers, nextNotifications] = await Promise.all([api("/sessions"), api("/members"), api("/notifications")]);
+    if (!userId || accountId.current !== userId) return;
     setSessions(nextSessions); setMembers(nextMembers);
+    const activeId = useMultiplayerUI.getState().activeId;
+    if (activeId && !nextSessions.some((item: Session) => item.id === activeId)) setSelectedId(null);
+    setNotifications(nextNotifications);
+    const fresh = (nextNotifications as SessionNotification[]).find(item => !item.readAt && !seenNotifications.current.has(item.id));
+    for (const item of nextNotifications) seenNotifications.current.add(item.id);
+    setIncoming(previous => fresh || (previous && nextNotifications.some((item: SessionNotification) => item.id === previous.id && !item.readAt) ? previous : null));
   }
   useEffect(() => {
     if (incomingLink.size) history.replaceState(null, "", location.pathname);
@@ -113,22 +127,31 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
     }), api("/me").then(setMe).catch(() => {})]).catch(e => setError(e.message)).finally(() => setLoading(false));
   }, [embedded]);
   useEffect(() => { if (embedded && ui.open && me) { setPanel("team"); useMultiplayerUI.setState({ open: false }); } }, [embedded, ui.open, me]);
+  useEffect(() => { if (ui.inboxOpen && me) { setPanel("inbox"); useMultiplayerUI.setState({ inboxOpen: false }); } }, [ui.inboxOpen, me]);
+  useEffect(() => { useMultiplayerUI.setState({ unread: notifications.filter(item => !item.readAt).length }); }, [notifications]);
   useEffect(() => {
     useMultiplayerUI.setState({ name: me?.user.name || null, count: sessions.length });
     if (!embedded) return;
     const state = useStore.getState();
-    const localNodes = state.nodes.filter(node => node.type !== "multiplayer");
-    const remoteNodes = me ? multiplayerNodes(sessions, state.nodes, me.layout) : [];
-    const previous = state.nodes.filter(node => node.type === "multiplayer");
+    const localNodes = state.nodes.filter(node => !isMultiplayerNode(node));
+    const remoteNodes = me ? multiplayerNodes(sessions, state.nodes, me.layout, me.layoutAreas) : [];
+    const previous = state.nodes.filter(isMultiplayerNode);
     if (JSON.stringify(previous) !== JSON.stringify(remoteNodes)) state.setNodes([...localNodes, ...remoteNodes]);
   }, [embedded, me, sessions]);
   useEffect(() => {
+    seenNotifications.current.clear(); setNotifications([]); setIncoming(null);
     if (!me) return;
     void refresh().catch(e => setError(e.message));
     void api("/health").then(setHealth).catch(() => {});
     const timer = setInterval(() => { void refresh().catch(e => { if (e.status === 401) { setMe(null); setSessions([]); setSelectedId(null); setPanel(null); } }); }, 2500);
     return () => clearInterval(timer);
   }, [me?.user.id]);
+  useEffect(() => {
+    const id = incomingLink.get("session");
+    const session = sessions.find(item => item.id === id);
+    if (!session) return;
+    incomingLink.delete("session"); setSelectedId(session.id); ui.navigate(sessionArea(session));
+  }, [sessions]);
   useEffect(() => { if (panel === "tools" && me) void api("/automation").then(items => setToolScopes(items[0]?.scopes || [])).catch(e => setError(e.message)); }, [panel, me?.user.id]);
   useEffect(() => { if (panel === "team" && me) void api("/me").then(setMe).catch(e => setError(e.message)); }, [panel, me?.user.id]);
   async function action(fn: () => Promise<void>) {
@@ -136,12 +159,18 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
     try { await fn(); } catch (e: any) { setError(e.message); } finally { setBusy(false); }
   }
   function form(e: FormEvent<HTMLFormElement>) { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); }
+  async function openNotification(item: SessionNotification) {
+    await api(`/notifications/${item.id}`, "PATCH");
+    useStore.getState().setSidebarOpen(false); useStore.getState().setViewMode("canvas");
+    setSelectedId(item.sessionId); ui.navigate(item.area); setPanel(null); setIncoming(null); await refresh();
+  }
   const registration = !!(link.setup || link.invite);
   const title = link.setup ? "Set up your workspace" : link.invite ? "Join your workspace" : "Welcome back";
   return <div className={`mp ${embedded ? "mp-embedded" : ""} ${me?.preferences.theme === "light" ? "mp-light" : ""}`}>
     {!embedded && <header className="mp-header"><a href="/multiplayer" className="mp-logo">openui <span>multiplayer</span></a><span className="mp-private">Private by default</span>{me && <div className="mp-actions"><span>{me.user.name}</span><button onClick={() => setPanel("settings")}>My settings</button><button onClick={() => void action(async () => { await api("/logout", "POST"); setMe(null); setSessions([]); setSelectedId(null); setPanel(null); })}>Sign out</button></div>}</header>}
     {error && <div role="alert" className="mp-alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
     {notice && <div role="status" className="mp-notice">{notice}</div>}
+    {me && incoming && <div className="mp-handoff-toast" role="status"><div><strong>{incoming.senderName} {incoming.kind === "created" ? "opened a session for you" : "sent you a session"}</strong><span>{incoming.sessionName}</span></div><button onClick={() => void action(() => openNotification(incoming))}>Open</button><button aria-label="Dismiss session alert" onClick={() => setIncoming(null)}>×</button></div>}
     {loading ? (!embedded && <div className="mp-empty">Opening workspace…</div>) : !me ? ((!embedded || ui.open) && <main className="mp-login">
       {embedded && <button className="mp-close" onClick={() => useMultiplayerUI.setState({ open: false })} aria-label="Close multiplayer">×</button>}
       <p className="mp-eyebrow">A place to work together</p><h1>{title}</h1><p>Your sessions stay yours. Share one when you choose.</p>
@@ -155,12 +184,13 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
     </main>) : <div className="mp-body">
       {!embedded && <div className="mp-canvas-main">
         <div className="mp-canvas-toolbar"><span>Your canvas · {sessions.length} visible sessions</span><div className="mp-actions"><button onClick={() => setPanel("team")}>People & tools</button><button className="mp-primary" onClick={() => setPanel("new")}>New session</button></div></div>
-        <MultiplayerCanvas sessions={sessions} layout={me.layout || {}} />
-        {!sessions.length && <div className="mp-canvas-empty"><h2>No agents yet</h2><p>Create a private session for you or a teammate.</p><button className="mp-primary" onClick={() => setPanel("new")}>Create agent</button></div>}
+        <MultiplayerCanvas sessions={sessions} layout={me.layout || {}} layoutAreas={me.layoutAreas} />
+        {!sessions.length && ui.area === "private" && <div className="mp-canvas-empty"><h2>No agents yet</h2><p>Create a private session for you or a teammate.</p><button className="mp-primary" onClick={() => setPanel("new")}>Create agent</button></div>}
       </div>}
-      {selected && <main className="mp-session-pane"><div className="mp-workspace-title"><div><p className="mp-eyebrow">{selected.permission === "owner" ? "Your workspace" : `Shared by ${selected.ownerName}`}</p><h1>{selected.name}</h1></div><div className="mp-actions">{selected.permission === "owner" && <><button disabled={busy} onClick={() => void action(async () => { await api(`/sessions/${selected.id}`, "PATCH", { paused: !selected.paused }); await refresh(); })}>{selected.paused ? "Resume" : "Pause"}</button><button onClick={() => setPanel("share")}>Share</button></>}<button onClick={() => setSelectedId(null)} aria-label="Close session">×</button></div></div><SessionTerminal key={selected.id} session={selected} me={me} /></main>}
-      {panel && <div className="mp-overlay" onClick={() => setPanel(null)}><section role="dialog" aria-modal="true" aria-label={panel === "tools" ? "Agent tools" : panel === "settings" ? "My settings" : panel === "share" ? "Share session" : panel === "team" ? "People and invites" : "New session"} className="mp-dialog" onClick={e => e.stopPropagation()}><button className="mp-close" onClick={() => setPanel(null)} aria-label="Close dialog">×</button>
-        {panel === "new" && <><p className="mp-eyebrow">A fresh, private workspace</p><h2>Open a session</h2><p>The owner gets a separate workspace with their own files.</p>{health && !health.ready && <p className="mp-alert">{health.error}</p>}<form onSubmit={e => { const values = form(e); void action(async () => { const result = await api("/sessions", "POST", values); await refresh(); setPanel(null); if (result.canAccess) setSelectedId(result.id); else setNotice("Session opened for your teammate. Only they can see it until they share it back."); }); }}>
+      {selected && <main className="mp-session-pane"><div className="mp-workspace-title"><div><p className="mp-eyebrow">{sessionArea(selected) === "private" ? "Private · Only you" : selected.permission === "owner" ? "Shared by you" : `Shared by ${selected.ownerName}`}</p><h1>{selected.name}</h1></div><div className="mp-actions">{selected.permission === "owner" && <><button disabled={busy} onClick={() => void action(async () => { await api(`/sessions/${selected.id}`, "PATCH", { paused: !selected.paused }); await refresh(); })}>{selected.paused ? "Resume" : "Pause"}</button><button onClick={() => setPanel("share")}>Send / Share</button></>}<button onClick={() => setSelectedId(null)} aria-label="Close session">×</button></div></div>{selected.handoff && <details className="mp-handoff-note" open><summary>Task note</summary><p>{selected.handoff}</p></details>}<SessionTerminal key={selected.id} session={selected} me={me} /></main>}
+      {panel && <div className={`mp-overlay ${panel === "share" ? "mp-send-overlay" : ""}`} onClick={() => setPanel(null)}><section role="dialog" aria-modal="true" aria-label={panel === "inbox" ? "Shared inbox" : panel === "tools" ? "Agent tools" : panel === "settings" ? "My settings" : panel === "share" ? "Share session" : panel === "team" ? "People and invites" : "New session"} className={`mp-dialog ${panel === "share" ? "mp-share-dialog" : ""}`} onClick={e => e.stopPropagation()}><button className="mp-close" onClick={() => setPanel(null)} aria-label="Close dialog">×</button>
+        {panel === "inbox" && <><p className="mp-eyebrow">Sent to you</p><h2>Shared inbox</h2><p>A session appears here when someone sends it to you.</p>{notifications.map(item => <button className="mp-inbox-item" key={item.id} onClick={() => void action(() => openNotification(item))}><strong>{!item.readAt && <i aria-label="Unread" />}{item.sessionName}</strong><span>{item.senderName} · {item.kind === "created" ? "Opened for you · Private" : "Shared with you"}</span>{item.message && <p>{item.message}</p>}</button>)}{!notifications.length && <p className="mp-caption">Nothing sent yet. Other people’s private sessions stay hidden.</p>}</>}
+        {panel === "new" && <><p className="mp-eyebrow">A fresh, private workspace</p><h2>Open a session</h2><p>The owner gets a separate workspace with their own files.</p>{health && !health.ready && <p className="mp-alert">{health.error}</p>}<form onSubmit={e => { const values = form(e); void action(async () => { const result = await api("/sessions", "POST", values); await refresh(); setPanel(null); if (result.canAccess) { setSelectedId(result.id); ui.navigate("private"); } else setNotice("Session opened for your teammate. Only they can see it until they share it back."); }); }}>
           <label>Name<input name="name" required maxLength={120} placeholder="Fix the login page" /></label>
           <label>Open for<select name="userId" defaultValue={me.user.id}>{members.map(user => <option key={user.id} value={user.id}>{user.id === me.user.id ? "Me" : user.name}</option>)}</select></label>
           <label>Agent<select name="agent"><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>
@@ -173,10 +203,19 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
           <label>Model<input name="model" maxLength={100} defaultValue={me.preferences.model} placeholder="Agent default" pattern="[A-Za-z0-9][A-Za-z0-9._:/-]*" /></label>
           <label>Instructions for new sessions<textarea name="instructions" maxLength={4000} defaultValue={me.preferences.instructions} placeholder="Keep answers short. Explain each change." rows={5} /></label><p className="mp-caption">Instructions apply to new sessions. Your look and text size are yours on every device.</p><button className="mp-primary" disabled={busy}>Save my settings</button>
         </form></>}
-        {panel === "share" && selected?.permission === "owner" && <><p className="mp-eyebrow">You choose who joins</p><h2>Share “{selected.name}”</h2><p>Watch shows this session’s history and screen. Control also lets them use its terminal and files, including any login saved inside it.</p>
-          {members.filter(user => user.id !== me.user.id).map(user => <div key={user.id} className="mp-member"><span>{user.name}</span><select aria-label={`Access for ${user.name}`} value={selected.sharedWith?.[user.id] || "private"} disabled={busy} onChange={e => { const permission = e.target.value; void action(async () => { await api(`/sessions/${selected.id}/shares/${user.id}`, permission === "private" ? "DELETE" : "PUT", permission === "private" ? undefined : { permission }); await refresh(); }); }}><option value="private">No access</option><option value="view">Watch</option><option value="control">Control</option></select></div>)}
-          {members.length < 2 && <button onClick={() => setPanel("team")}>Invite a teammate</button>}<p className="mp-caption">Removing access disconnects them. It cannot erase anything they already saw or copied.</p>
-          <button className="mp-danger" disabled={busy} onClick={() => { if (confirm("Delete this session and all files and logins inside it?")) void action(async () => { await api(`/sessions/${selected.id}`, "DELETE"); setSelectedId(null); setPanel(null); await refresh(); }); }}>Delete session and its files</button>
+        {panel === "share" && selected?.permission === "owner" && <>
+          <h2>Send session</h2><p className="mp-share-title">{selected.name}</p>
+          {members.length > 1 ? <form className="mp-send-form" onSubmit={e => { const values = form(e); void action(async () => { const result = await api(`/sessions/${selected.id}/send`, "POST", values); await refresh(); ui.navigate("shared"); setPanel(null); setNotice(`Sent to ${result.recipientName}.`); }); }}>
+            <div className="mp-send-recipient"><span>To</span><select name="userId" aria-label="Send to">{members.filter(user => user.id !== me.user.id).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select><select name="permission" aria-label="Access" defaultValue="view"><option value="view">Can watch</option><option value="control">Can control</option></select></div>
+            <textarea name="message" aria-label="Optional note" maxLength={8000} rows={2} placeholder="Add a note…" />
+            <div className="mp-send-footer"><span>Only this session.<br />They’ll get an OpenUI alert.</span><button className="mp-primary" disabled={busy}>{busy ? "Sending…" : "Send"}</button></div>
+          </form> : <button className="mp-primary" onClick={() => setPanel("team")}>Invite someone</button>}
+          <details className="mp-access-details"><summary>Manage access</summary>
+            <p className="mp-caption">Watch shows this session’s history. Control also allows its terminal and files.</p>
+            {members.filter(user => user.id !== me.user.id).map(user => <div key={user.id} className="mp-member"><span>{user.name}</span><select aria-label={`Access for ${user.name}`} value={selected.sharedWith?.[user.id] || "private"} disabled={busy} onChange={e => { const permission = e.target.value; void action(async () => { await api(`/sessions/${selected.id}/shares/${user.id}`, permission === "private" ? "DELETE" : "PUT", permission === "private" ? undefined : { permission }); await refresh(); }); }}><option value="private">No access</option><option value="view">Watch</option><option value="control">Control</option></select></div>)}
+            <p className="mp-caption">Removing access disconnects them. Anything already copied stays with them.</p>
+            <button className="mp-danger" disabled={busy} onClick={() => { if (confirm("Delete this session and all files and logins inside it?")) void action(async () => { await api(`/sessions/${selected.id}`, "DELETE"); setSelectedId(null); setPanel(null); await refresh(); }); }}>Delete session</button>
+          </details>
         </>}
         {panel === "tools" && <><p className="mp-eyebrow">You set the limits</p><h2>Agent tools</h2><p>{toolScopes.length ? "Agent access is on." : "Agent access is off."} Your agents can only see the sessions your account can see.</p>
           <form key={toolScopes.join(",")} onSubmit={e => { e.preventDefault(); const values = new FormData(e.currentTarget); const scopes = values.getAll("scope"); void action(async () => {
@@ -184,15 +223,15 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
             setToolScopes(result.scopes); setToolToken(result.token || ""); setNotice(result.installed ? "Agent tools enabled on this computer. Your key expires in seven days." : "Agent key created. Save it on your own computer.");
           }); }}>
             <p className="mp-caption">Reading your visible sessions and people is included.</p>
-            {[["create", "Open sessions for me or a teammate"], ["share", "Share my sessions and remove access"], ["control", "Send input when nobody has control"], ["manage", "Rename, pause, resume and delete my sessions"], ["settings", "Change my settings and card positions"]].map(([scope, label]) => <label key={scope} style={{ flexDirection: "row", alignItems: "center" }}><input type="checkbox" name="scope" value={scope} defaultChecked={toolScopes.includes(scope)} style={{ width: "auto" }} />{label}</label>)}
+            {[["create", "Open sessions for me or a teammate"], ["share", "Send my sessions, notify teammates and remove access"], ["control", "Send input when nobody has control"], ["manage", "Rename, pause, resume and delete my sessions"], ["settings", "Change my settings and card positions"]].map(([scope, label]) => <label key={scope} style={{ flexDirection: "row", alignItems: "center" }}><input type="checkbox" name="scope" value={scope} defaultChecked={toolScopes.includes(scope)} style={{ width: "auto" }} />{label}</label>)}
             <button className="mp-primary" disabled={busy}>Enable chosen tools</button>
           </form>
           {!!toolScopes.length && <button className="mp-danger" style={{ marginTop: 16 }} disabled={busy} onClick={() => void action(async () => { await api("/automation", "DELETE"); setToolScopes([]); setToolToken(""); setNotice("Agent access is off. Old keys no longer work."); })}>Turn off agent access</button>}
           {toolToken && <label style={{ marginTop: 16 }}>Save this identity on your own computer<textarea readOnly rows={4} value={JSON.stringify({ origin: location.origin, token: toolToken }, null, 2)} onFocus={e => e.target.select()} /></label>}
           <p className="mp-caption">Keep the tool key on your own computer. Never put it in a shared session: it carries the actions you allow here.</p>
-          <p className="mp-caption">Example: ask your agent to “open a private Claude session for Mahit.”</p>
+          <p className="mp-caption">Example: “send this to Mahit” shares this session in OpenUI and adds an inbox alert. For a local session, enable Open and Send: only a task note enters a fresh shared workspace.</p>
         </>}
-        {panel === "team" && <><p className="mp-eyebrow">Your people</p><h2>People & shared sessions</h2><div className="mp-actions" style={{ marginTop: 16 }}><button className="mp-primary" onClick={() => setPanel("new")}>New session</button><button onClick={() => setPanel("settings")}>My settings</button><button onClick={() => setPanel("tools")}>Agent tools</button></div>{members.map(user => <div className="mp-member" key={user.id}><span>{user.name}<small>{user.joined ? user.username : "Invite pending"}</small></span>{me.user.role === "owner" && user.id !== me.user.id && <button className="mp-danger" disabled={busy} onClick={() => { if (confirm(`Remove ${user.name} from this workspace? Their access will end.`)) void action(async () => { await api(`/members/${user.id}`, "DELETE"); await refresh(); }); }}>Remove</button>}</div>)}
+        {panel === "team" && <><p className="mp-eyebrow">Your people</p><h2>People & shared sessions</h2><button style={{ marginTop: 16 }} onClick={() => setPanel("inbox")}>Shared inbox{ui.unread ? ` · ${ui.unread} new` : ""}</button><div className="mp-actions" style={{ marginTop: 16 }}><button className="mp-primary" onClick={() => setPanel("new")}>New session</button><button onClick={() => setPanel("settings")}>My settings</button><button onClick={() => setPanel("tools")}>Agent tools</button></div>{members.map(user => <div className="mp-member" key={user.id}><span>{user.name}<small>{user.joined ? user.username : "Invite pending"}</small></span>{me.user.role === "owner" && user.id !== me.user.id && <button className="mp-danger" disabled={busy} onClick={() => { if (confirm(`Remove ${user.name} from this workspace? Their access will end.`)) void action(async () => { await api(`/members/${user.id}`, "DELETE"); await refresh(); }); }}>Remove</button>}</div>)}
           {me.user.role === "owner" && <><form onSubmit={e => { const values = form(e); void action(async () => { const result = await api("/invites", "POST", values); setInvite(result.url); await refresh(); }); }}><label>Invite someone<input name="name" placeholder="Mahit" required maxLength={80} /></label><button disabled={busy}>Create invite link</button></form>{invite && <label>Send this link · valid for 24 hours<input readOnly value={invite} onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(invite).then(() => setNotice("Invite link copied.")).catch(() => setNotice("Select and copy the link above."))}>Copy link</button></label>}
           <div className="mp-connection"><h3>Join from another computer</h3><p className="mp-caption">Open a temporary link, then create an invite above. Only people with a login can enter. Keep OpenUI open while you work together.</p>
             {me.publicOrigin && <label>Workspace link<input readOnly value={`${me.publicOrigin}/multiplayer`} onFocus={e => e.target.select()} /></label>}

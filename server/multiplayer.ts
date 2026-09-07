@@ -127,8 +127,10 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (automation) {
       const path = c.req.path.replace("/api/multiplayer", "");
       let scope: AutomationScope | undefined;
-      if (c.req.method === "GET" && ["/me", "/members", "/sessions", "/health"].includes(path)) scope = "read";
+      if (c.req.method === "GET" && ["/me", "/members", "/sessions", "/health", "/notifications"].includes(path)) scope = "read";
       if (c.req.method === "POST" && path === "/sessions") scope = "create";
+      if (c.req.method === "POST" && path === "/handoffs" && automation.record.scopes.includes("create")) scope = "share";
+      if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/send$/.test(path)) scope = "share";
       if (["PUT", "DELETE"].includes(c.req.method) && /^\/sessions\/mp-[a-f0-9-]{36}\/shares\/[a-f0-9-]{36}$/.test(path)) scope = "share";
       if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/input$/.test(path)) scope = "control";
       if (["PATCH", "DELETE"].includes(c.req.method) && /^\/sessions\/mp-[a-f0-9-]{36}$/.test(path)) scope = "manage";
@@ -139,7 +141,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   });
   app.get("/api/multiplayer/me", c => {
     const user = c.get("user");
-    return c.json({ user: publicUser(user), preferences: user.preferences, layout: user.layout || {}, publicOrigin: store.state.publicOrigin || "" });
+    return c.json({ user: publicUser(user), preferences: user.preferences, layout: user.layout || {}, layoutAreas: user.layoutAreas || {}, publicOrigin: store.state.publicOrigin || "" });
   });
   app.post("/api/multiplayer/logout", c => {
     store.logout(getCookie(c, COOKIE) || ""); deleteCookie(c, COOKIE, { path: "/" }); revokeInvalidClients();
@@ -149,16 +151,26 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.get("/api/multiplayer/automation", c => c.json(Object.values(store.state.automation || {}).filter(record => record.userId === c.get("user").id && record.expiresAt > Date.now()).map(({ id, scopes, expiresAt }) => ({ id, scopes, expiresAt }))));
   app.post("/api/multiplayer/automation", async c => c.json(store.issueAutomation(c.get("user"), (await c.req.json()).scopes), 201));
   app.delete("/api/multiplayer/automation", c => { store.revokeAutomation(c.get("user").id); return c.json({ ok: true }); });
+  app.get("/api/multiplayer/notifications", c => c.json(store.notifications(c.get("user"))));
+  app.patch("/api/multiplayer/notifications/:id", c => {
+    const user = c.get("user");
+    const notification = (store.state.notifications || []).find(item => item.id === c.req.param("id") && item.userId === user.id && store.canAccess(user, item.sessionId));
+    if (!notification) throw new MultiplayerError("Notification not found", 404);
+    notification.readAt ||= Date.now(); store.save(); return c.json({ ok: true });
+  });
   app.put("/api/multiplayer/layout", async c => {
-    const user = c.get("user"); const { positions } = await c.req.json();
+    const user = c.get("user"); const { positions, areas } = await c.req.json();
     if (!positions || typeof positions !== "object" || Array.isArray(positions) || Object.keys(positions).length > 100) throw new MultiplayerError("Invalid canvas layout");
     const next: Record<string, { x: number; y: number }> = {};
     for (const [id, position] of Object.entries(positions) as [string, any][]) {
       if (!store.canAccess(user, id)) continue;
+      // A delayed private-card drag must not overwrite its new Shared coordinates.
+      if (areas && areas[id] !== store.area(id)) continue;
       if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || Math.abs(position.x) > 100000 || Math.abs(position.y) > 100000) throw new MultiplayerError("Invalid card position");
       next[id] = { x: position.x, y: position.y };
     }
-    user.layout = next; store.save(); return c.json({ ok: true });
+    user.layout = next; user.layoutAreas = Object.fromEntries(Object.keys(next).map(id => [id, store.area(id)]));
+    store.save(); return c.json({ ok: true });
   });
   app.get("/api/multiplayer/members", c => c.json(store.state.users.filter(user => !user.disabled).map(publicUser)));
   app.post("/api/multiplayer/invites", async c => {
@@ -187,6 +199,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       id, name: grant.name, agent: grant.agent, ownerId: grant.userId, ownerName: store.user(grant.userId)?.name, createdAt: grant.createdAt,
       permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
       paused: !!grant.paused,
+      area: store.area(id), handoff: grant.handoff,
       sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
     })));
   });
@@ -203,8 +216,52 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       try { store.grant(id, recipient.id, user.id, name, input.agent); }
       catch (error) { await sandbox.remove(id); throw error; }
       // Creating for another person does not grant the creator access.
+      if (recipient.id !== user.id) { store.notify(recipient.id, user.id, id, "created"); store.save(); }
       return c.json({ id, recipientId: recipient.id, canAccess: recipient.id === user.id }, 201);
     } finally { launching.delete(user.id); }
+  });
+  function shareSession(sender: MultiplayerUser, id: string, userId: string, permission: unknown, message: unknown = "") {
+    owns(sender, id);
+    const recipient = store.user(userId);
+    if (!recipient || recipient.disabled || recipient.id === sender.id) throw new MultiplayerError("Choose another workspace member");
+    if (permission !== "view" && permission !== "control") throw new MultiplayerError("Choose watch or control");
+    const note = textField(message, "handoff note", 8000, false);
+    store.state.grants[id].sharedWith[userId] = permission;
+    const notification = store.notify(userId, sender.id, id, "shared", note);
+    store.save(); revokeInvalidClients();
+    return { ok: true, id, recipientId: userId, recipientName: recipient.name, permission, area: "shared", notificationId: notification.id, url: `/multiplayer#session=${id}` };
+  }
+  app.post("/api/multiplayer/sessions/:id/send", async c => {
+    const input = await c.req.json();
+    return c.json(shareSession(c.get("user"), c.req.param("id"), textField(input.userId, "recipient", 100), input.permission ?? "view", input.message ?? ""));
+  });
+  // Local terminals are never exposed remotely. An explicit note seeds a fresh sandbox.
+  app.post("/api/multiplayer/handoffs", async c => {
+    const sender = c.get("user"), input = await c.req.json();
+    const recipient = store.user(textField(input.userId, "recipient", 100));
+    if (!recipient || recipient.disabled || recipient.id === sender.id) throw new MultiplayerError("Choose another workspace member");
+    const name = textField(input.name, "session name", 120);
+    const message = textField(input.message, "handoff note", 8000);
+    const permission = input.permission ?? "view";
+    if (permission !== "view" && permission !== "control") throw new MultiplayerError("Choose watch or control");
+    const agent = input.agent ?? "codex";
+    if (agent !== "claude" && agent !== "codex") throw new MultiplayerError("Choose Claude or Codex");
+    const handoffKey = input.handoffKey;
+    if (handoffKey !== undefined && (typeof handoffKey !== "string" || !/^[a-f0-9]{64}$/.test(handoffKey))) throw new MultiplayerError("Invalid handoff key");
+    const previous = handoffKey && Object.entries(store.state.grants).find(([, grant]) => grant.userId === sender.id && grant.handoffKey === handoffKey && grant.name === name && grant.handoff === message);
+    if (previous) return c.json({ ...shareSession(sender, previous[0], recipient.id, permission, message), mode: "handoff", copied: "task note only" });
+    if (launching.has(sender.id) || Object.keys(store.state.grants).length + launching.size >= 12) throw new MultiplayerError("Wait for the current session to start, or remove an old session", 409);
+    launching.add(sender.id); const id = `mp-${randomUUID()}`;
+    try {
+      await sandbox.create(id, { theme: "light", fontSize: 14, instructions: "", model: "" }, agent, message);
+      // Recheck membership after provisioning; disabling a person must win a race.
+      if (sender.disabled || recipient.disabled) { await sandbox.remove(id); throw new MultiplayerError("Workspace member no longer active", 403); }
+      try {
+        store.state.grants[id] = { userId: sender.id, createdBy: sender.id, createdAt: Date.now(), name, agent, sharedWith: {}, handoff: message, handoffKey };
+        const result = shareSession(sender, id, recipient.id, permission, message);
+        return c.json({ ...result, mode: "handoff", copied: "task note only" }, 201);
+      } catch (error) { delete store.state.grants[id]; store.removeNotifications(id); await sandbox.remove(id); throw error; }
+    } finally { launching.delete(sender.id); }
   });
   app.put("/api/multiplayer/sessions/:id/shares/:userId", async c => {
     const id = c.req.param("id"), userId = c.req.param("userId"); owns(c.get("user"), id);
@@ -212,6 +269,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!user || user.disabled || user.id === c.get("user").id) throw new MultiplayerError("Choose another workspace member");
     const { permission } = await c.req.json();
     if (permission !== "view" && permission !== "control") throw new MultiplayerError("Choose watch or control");
+    if (store.state.grants[id].sharedWith[userId] !== permission) store.notify(userId, c.get("user").id, id, "shared");
     store.state.grants[id].sharedWith[userId] = permission; store.save(); revokeInvalidClients();
     return c.json({ ok: true });
   });
@@ -235,12 +293,13 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   });
   app.delete("/api/multiplayer/sessions/:id/shares/:userId", c => {
     const id = c.req.param("id"); owns(c.get("user"), id);
-    delete store.state.grants[id].sharedWith[c.req.param("userId")]; store.save(); revokeInvalidClients(); return c.json({ ok: true });
+    delete store.state.grants[id].sharedWith[c.req.param("userId")]; store.removeNotifications(id, c.req.param("userId"));
+    store.save(); revokeInvalidClients(); return c.json({ ok: true });
   });
   app.delete("/api/multiplayer/sessions/:id", async c => {
     const id = c.req.param("id"); owns(c.get("user"), id);
     await sandbox.remove(id);
-    delete store.state.grants[id]; store.save(); revokeInvalidClients();
+    delete store.state.grants[id]; store.removeNotifications(id); store.save(); revokeInvalidClients();
     return c.json({ ok: true });
   });
   app.all("/api/*", c => c.json({ error: "Not found" }, 404));

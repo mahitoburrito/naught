@@ -9,13 +9,16 @@ const docker = async args => (await exec("docker", args, { timeout: 15000, maxBu
 test("real sandbox isolates files, privileges and host network; AI egress works", { timeout: 120000 }, async () => {
   const sandbox = new MultiplayerSandbox(); const id = `mp-${randomUUID()}`;
   try {
-    await sandbox.create(id, { theme: "dark", fontSize: 14, instructions: "Private test instructions", model: "" });
+    const note = "Fix login. Literal text: $(touch /workspace/should-not-exist) `whoami`";
+    await sandbox.create(id, { theme: "dark", fontSize: 14, instructions: "Private test instructions", model: "" }, undefined, note);
     const info = JSON.parse(await docker(["inspect", id]))[0];
     assert.equal(info.HostConfig.ReadonlyRootfs, true);
     assert.ok(info.HostConfig.SecurityOpt.includes("no-new-privileges"));
     assert.ok(info.Mounts.every(m => m.Type === "volume" && m.Name.startsWith(id)), "no host bind mounts or other session volumes");
     const run = args => docker(["exec", "--user=1000:1000", id, ...args]);
-    assert.equal(await run(["cat", "/workspace/AGENTS.md"]), "Private test instructions");
+    assert.match(await run(["cat", "/workspace/AGENTS.md"]), /^Private test instructions\n.*HANDOFF\.md/);
+    assert.equal(await run(["cat", "/workspace/HANDOFF.md"]), note);
+    assert.equal(await run(["sh", "-c", "test ! -e /workspace/should-not-exist && echo safe"]), "safe", "handoff text is data, not shell code");
     assert.equal(await run(["id", "-u"]), "1000");
     const capabilities = await run(["cat", "/proc/1/status"]);
     assert.match(capabilities, /CapBnd:\s+0000000000000000/);
