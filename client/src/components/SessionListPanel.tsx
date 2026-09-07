@@ -3,7 +3,6 @@ import { motion } from "framer-motion";
 import { type Node } from "@xyflow/react";
 import { useStore, type AgentSession, type AgentStatus } from "../stores/useStore";
 import { AgentIcon, getAgentAccentColor } from "./AgentIcon";
-import { destroyCachedTerminal } from "./Terminal";
 import { Codicon } from "./Codicon";
 
 const statusDot: Record<AgentStatus, string> = {
@@ -11,7 +10,7 @@ const statusDot: Record<AgentStatus, string> = {
   running: "oklch(0.72 0.1 150)",
   tool_calling: "oklch(0.72 0.1 150)",
   waiting_input: "oklch(0.72 0.1 48)",
-  idle: "oklch(0.62 0.015 260)",
+  idle: "var(--status-ready)",
   disconnected: "oklch(0.52 0.012 260)",
   error: "oklch(0.68 0.14 25)",
 };
@@ -49,7 +48,7 @@ function sessionCreatedAt(entry: SessionEntry): number {
 }
 
 const STALE_SESSION_MS = 24 * 60 * 60 * 1000;
-const SESSION_RAIL_HOVER_DELAY_MS = 2000;
+const SESSION_RAIL_HOVER_DELAY_MS = 250;
 
 function sessionLastActivityAt(entry: SessionEntry): number {
   return entry.session.lastActivityAt || sessionCreatedAt(entry);
@@ -87,9 +86,6 @@ export function SessionListPanel() {
     focusedSessionIds,
     collapsedSessionGroups,
     toggleSessionGroup,
-    removeSession,
-    removeNode,
-    setDeleteToast,
   } = useStore();
 
   const focusRailCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,7 +93,7 @@ export function SessionListPanel() {
   const [visibleCount, setVisibleCount] = useState(12);
   const [focusRailOpen, setFocusRailOpen] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedForDelete, setSelectedForDelete] = useState<Set<string>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const inFocusMode = viewMode === "focus";
 
@@ -175,80 +171,24 @@ export function SessionListPanel() {
   );
   const hasMore = renderedCount + collapsedCount < allOnlineSessions.length;
 
-  const handleDeleteEntries = useCallback(async (entries: SessionEntry[]) => {
-    if (entries.length === 0) return;
-    const activeCount = entries.filter(
-      (entry) => !["idle", "disconnected", "error"].includes(entry.session.status),
-    ).length;
-    const confirmed = window.confirm(
-      activeCount > 0
-        ? `${activeCount} selected session${activeCount === 1 ? " is" : "s are"} still active. Delete all ${entries.length}? You'll have 5 seconds to undo.`
-        : `Delete ${entries.length} selected session${entries.length === 1 ? "" : "s"}? You'll have 5 seconds to undo.`,
-    );
-    if (!confirmed) return;
-
-    const cleared: { sessionId: string; nodeId: string; sessionName: string }[] = [];
-    await Promise.all(
-      entries.map(async (entry) => {
-        try {
-          const res = await fetch(`/api/sessions/${entry.session.sessionId}/soft-delete`, {
-            method: "POST",
-          });
-          if (!res.ok) return;
-        } catch {
-          return;
-        }
-        cleared.push({
-          sessionId: entry.session.sessionId,
-          nodeId: entry.nodeId,
-          sessionName: getSessionTitle(entry),
-        });
-      }),
-    );
-
-    if (cleared.length === 0) return;
-
-    for (const item of cleared) {
-      destroyCachedTerminal(item.sessionId);
-      removeFocusedSession(item.nodeId);
-      removeSession(item.nodeId);
-      removeNode(item.nodeId);
-      if (selectedNodeId === item.nodeId) {
-        setSelectedNodeId(null);
-        setSidebarOpen(false);
-      }
-    }
-
-    const timeout = setTimeout(() => setDeleteToast(null), 5000);
-    setDeleteToast({
-      sessionId: cleared[0].sessionId,
-      nodeId: cleared[0].nodeId,
-      sessionName: cleared[0].sessionName,
-      items: cleared,
-      timeout,
-    });
-    setSelectedForDelete(new Set());
-    setSelectionMode(false);
-  }, [
-    removeFocusedSession,
-    removeNode,
-    removeSession,
-    selectedNodeId,
-    setDeleteToast,
-    setSelectedNodeId,
-    setSidebarOpen,
-  ]);
+  useEffect(() => { setSelectedIds((current) => new Set([...current].filter((id) => sessions.has(id)))); }, [sessions]);
+  const openTogether = () => {
+    const ids = allEntries.filter((entry) => selectedIds.has(entry.nodeId)).map((entry) => entry.nodeId);
+    if (!ids.length) return;
+    useStore.getState().openSessionsInFocus(ids);
+    setSelectionMode(false); setSelectedIds(new Set()); setFocusRailOpen(false);
+  };
 
   const startSelection = useCallback((preselectCleanup: boolean) => {
     setSelectionMode(true);
-    setSelectedForDelete(
+    setSelectedIds(
       new Set(preselectCleanup ? cleanupCandidates.map((entry) => entry.nodeId) : []),
     );
     setVisibleCount((count) => Math.max(count, Math.min(allEntries.length, 48)));
   }, [allEntries.length, cleanupCandidates]);
 
-  const toggleSelectedForDelete = useCallback((nodeId: string) => {
-    setSelectedForDelete((current) => {
+  const toggleSelected = useCallback((nodeId: string) => {
+    setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(nodeId)) next.delete(nodeId);
       else next.add(nodeId);
@@ -258,13 +198,13 @@ export function SessionListPanel() {
 
   const cancelSelection = useCallback(() => {
     setSelectionMode(false);
-    setSelectedForDelete(new Set());
+    setSelectedIds(new Set());
   }, []);
 
   const deleteSelected = useCallback(() => {
-    const selectedEntries = allEntries.filter((entry) => selectedForDelete.has(entry.nodeId));
-    void handleDeleteEntries(selectedEntries);
-  }, [allEntries, handleDeleteEntries, selectedForDelete]);
+    const selectedEntries = allEntries.filter((entry) => selectedIds.has(entry.nodeId));
+    useStore.getState().requestDeleteSessions(selectedEntries.map((entry) => entry.nodeId));
+  }, [allEntries, selectedIds]);
 
   useEffect(() => {
     if (!inFocusMode) {
@@ -327,7 +267,7 @@ export function SessionListPanel() {
   const handleSessionClick = useCallback(
     (nodeId: string) => {
       if (selectionMode) {
-        toggleSelectedForDelete(nodeId);
+        toggleSelected(nodeId);
         return;
       }
       setSelectedNodeId(nodeId);
@@ -347,7 +287,7 @@ export function SessionListPanel() {
       selectionMode,
       setSelectedNodeId,
       setSidebarOpen,
-      toggleSelectedForDelete,
+      toggleSelected,
       viewMode,
     ],
   );
@@ -381,19 +321,16 @@ export function SessionListPanel() {
     return (
       <button
         type="button"
-        className={`group fixed bottom-0 left-0 top-12 w-5 cursor-default bg-transparent outline-none ${
+        className={`group fixed left-2 top-14 flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-zinc-400 shadow-sm outline-none ${
           inFocusMode ? "z-[95]" : "z-[55]"
         }`}
         onPointerEnter={scheduleFocusRailOpen}
         onPointerLeave={cancelFocusRailOpen}
         onFocus={openFocusRail}
         onClick={openFocusRail}
-        aria-label="Show sessions after hovering for two seconds"
+        aria-label="Show chats"
       >
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-1/2 h-14 w-px -translate-y-1/2 rounded-full bg-current text-zinc-500/0 transition-colors duration-200 group-hover:text-zinc-500/35 group-focus-visible:text-zinc-400/70"
-        />
+        <Codicon name="list-unordered" size={16} />
       </button>
     );
   }
@@ -419,11 +356,12 @@ export function SessionListPanel() {
       <div className="flex-shrink-0 border-b border-white/[0.065] px-3 py-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-medium text-zinc-300">
-            {selectionMode ? `${selectedForDelete.size} selected` : "Sessions"}
+            {selectionMode ? `${selectedIds.size} selected` : "Sessions"}
           </span>
           <div className="flex items-center gap-2">
             {selectionMode ? (
               <>
+                <button type="button" onClick={() => setSelectedIds(new Set(selectedIds.size === allEntries.length ? [] : allEntries.map((entry) => entry.nodeId)))} className="rounded px-1.5 py-1 text-[10px] text-zinc-300">{selectedIds.size === allEntries.length ? "Clear" : "All"}</button>
                 {cleanupCandidates.length > 0 && (
                   <button
                     type="button"
@@ -528,7 +466,7 @@ export function SessionListPanel() {
                     <div className="ml-[18px] border-l border-white/[0.055] pb-0.5 pl-1.5 pr-1.5">
                       {group.entries.map(({ nodeId, session, node }) => {
               const isSelected = selectedNodeId === nodeId;
-              const isMarkedForDelete = selectedForDelete.has(nodeId);
+              const isChecked = selectedIds.has(nodeId);
               const displayName = getSessionTitle({ nodeId, session, node });
               const displayColor = getAgentAccentColor(
                 session.agentId,
@@ -542,7 +480,7 @@ export function SessionListPanel() {
                 <div
                   key={nodeId}
                   className={`group/session flex w-full items-center rounded-[7px] pr-1 text-left transition-colors ${
-                    selectionMode && isMarkedForDelete
+                    selectionMode && isChecked
                       ? "bg-white/[0.075]"
                       : isSelected && !selectionMode
                       ? "bg-white/[0.065]"
@@ -554,7 +492,8 @@ export function SessionListPanel() {
                     onClick={() => handleSessionClick(nodeId)}
                     onDoubleClick={() => handleSessionDoubleClick(nodeId)}
                     className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 text-left"
-                    title={selectionMode ? "Select session" : "Double-click to focus"}
+                    title={selectionMode ? "Select chat" : "Double-click to focus"}
+                    aria-pressed={selectionMode ? isChecked : undefined}
                   >
                     <div className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-[6px] border border-white/[0.06] bg-white/[0.025]">
                       <AgentIcon
@@ -584,7 +523,7 @@ export function SessionListPanel() {
                             style={{ backgroundColor: statusColor }}
                           />
                         </span>
-                        <span>{statusLabel[session.status]}</span>
+                        <span style={session.status === "idle" ? { color: "var(--status-ready)", background: "var(--status-ready-bg)", borderRadius: 4, padding: "1px 4px" } : undefined}>{statusLabel[session.status]}</span>
                           {session.gitBranch && (
                             <span className="flex min-w-0 items-center gap-0.5">
                               <span aria-hidden="true">·</span>
@@ -599,10 +538,10 @@ export function SessionListPanel() {
                   {selectionMode ? (
                     <input
                       type="checkbox"
-                      checked={isMarkedForDelete}
-                      onChange={() => toggleSelectedForDelete(nodeId)}
+                      checked={isChecked}
+                      onChange={() => toggleSelected(nodeId)}
                       className="mr-1 h-3.5 w-3.5 flex-shrink-0 accent-zinc-400"
-                      aria-label={`Select ${displayName} for deletion`}
+                      aria-label={`Select ${displayName}`}
                     />
                   ) : (
                     <button
@@ -644,14 +583,14 @@ export function SessionListPanel() {
       </div>
       {selectionMode && (
         <div className="flex flex-shrink-0 items-center justify-between border-t border-white/[0.065] px-3 py-2.5">
-          <span className="text-[10px] text-zinc-600">Offline or idle 24h</span>
+          <button type="button" onClick={openTogether} disabled={!selectedIds.size} className="rounded-md bg-surface-active px-2 py-1.5 text-[10px] text-zinc-100 disabled:opacity-40">Open together</button>
           <button
             type="button"
             onClick={deleteSelected}
-            disabled={selectedForDelete.size === 0}
+            disabled={selectedIds.size === 0}
             className="rounded-[6px] bg-[oklch(0.42_0.07_25/0.35)] px-2.5 py-1.5 text-[10px] font-medium text-[oklch(0.76_0.1_25)] transition-colors hover:bg-[oklch(0.46_0.08_25/0.5)] disabled:cursor-not-allowed disabled:bg-white/[0.025] disabled:text-zinc-700"
           >
-            Delete{selectedForDelete.size > 0 ? ` ${selectedForDelete.size}` : ""}
+            Delete{selectedIds.size > 0 ? ` ${selectedIds.size}` : ""}
           </button>
         </div>
       )}

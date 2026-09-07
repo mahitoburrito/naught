@@ -4,11 +4,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useStore, type AgentActivityEvent, type AgentStatus } from "../stores/useStore";
 import { Codicon } from "./Codicon";
 
-type ActivityFilter = "all" | "attention" | "done";
-
-const ATTENTION_STATUSES = new Set<AgentStatus>(["waiting_input", "error", "disconnected"]);
-const DONE_STATUSES = new Set<AgentStatus>(["idle"]);
-
 const statusIcon: Record<AgentStatus, string> = {
   creating: "loading",
   running: "terminal",
@@ -38,12 +33,6 @@ function timeAgo(timestamp: number): string {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   return `${days}d ago`;
-}
-
-function matchesFilter(event: AgentActivityEvent, filter: ActivityFilter): boolean {
-  if (filter === "attention") return ATTENTION_STATUSES.has(event.status);
-  if (filter === "done") return DONE_STATUSES.has(event.status);
-  return true;
 }
 
 function ActivityRow({ event }: { event: AgentActivityEvent }) {
@@ -84,7 +73,7 @@ function ActivityRow({ event }: { event: AgentActivityEvent }) {
       <div className="flex items-start gap-3">
         <div
           className="mt-0.5 h-8 w-8 flex-shrink-0 rounded-md flex items-center justify-center"
-          style={{ backgroundColor: `${event.color}20`, color: event.color }}
+          style={{ backgroundColor: event.status === "idle" ? "var(--status-ready-bg)" : `${event.color}20`, color: event.status === "idle" ? "var(--status-ready)" : event.color }}
         >
           <Codicon
             name={icon}
@@ -159,43 +148,21 @@ export function AgentActivityCenter() {
     setActivityCenterOpen,
     agentActivityEvents,
     clearAgentActivityEvents,
-    sessions,
   } = useStore();
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<ActivityFilter>("all");
-
-  const attentionCount = useMemo(
-    () =>
-      Array.from(sessions.values()).filter((session) =>
-        ATTENTION_STATUSES.has(session.status),
-      ).length,
-    [sessions],
-  );
+  const completionNotifications = useStore((s) => s.completionNotifications);
+  const setCompletionNotifications = useStore((s) => s.setCompletionNotifications);
 
   const filteredEvents = useMemo(() => {
     const q = query.toLowerCase().trim();
     return agentActivityEvents.filter((event) => {
-      if (!matchesFilter(event, filter)) return false;
+      if (event.status !== "idle") return false;
       if (!q) return true;
       return `${event.title} ${event.body} ${event.repoPath || ""} ${event.status}`
         .toLowerCase()
         .includes(q);
     });
-  }, [agentActivityEvents, filter, query]);
-
-  const filters: { id: ActivityFilter; label: string; count: number }[] = [
-    { id: "all", label: "All", count: agentActivityEvents.length },
-    {
-      id: "attention",
-      label: "Attention",
-      count: agentActivityEvents.filter((event) => ATTENTION_STATUSES.has(event.status)).length,
-    },
-    {
-      id: "done",
-      label: "Done",
-      count: agentActivityEvents.filter((event) => DONE_STATUSES.has(event.status)).length,
-    },
-  ];
+  }, [agentActivityEvents, query]);
 
   return createPortal(
     <AnimatePresence>
@@ -218,11 +185,9 @@ export function AgentActivityCenter() {
             <div className="flex-shrink-0 border-b border-white/[0.065] px-4 py-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white">Agent activity</div>
+                  <div className="text-sm font-semibold text-white">Notifications</div>
                   <div className="mt-0.5 text-xs text-zinc-400">
-                    {attentionCount > 0
-                      ? `${attentionCount} session${attentionCount === 1 ? "" : "s"} need attention`
-                      : "No sessions need attention"}
+                    Only when a reply is finished
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
@@ -258,24 +223,9 @@ export function AgentActivityCenter() {
                 </div>
               </div>
 
-              <div className="mt-2 flex items-center gap-1.5">
-                {filters.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onClick={() => setFilter(option.id)}
-                    className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
-                      filter === option.id
-                        ? "bg-surface-active text-zinc-100"
-                        : "bg-canvas text-zinc-500 hover:text-zinc-300 hover:bg-surface"
-                    }`}
-                  >
-                    {option.label}
-                    {option.count > 0 && (
-                      <span className="ml-1 text-zinc-600">{option.count}</span>
-                    )}
-                  </button>
-                ))}
+              <div className="mt-3 flex items-center justify-between gap-3 text-xs text-zinc-400">
+                <span>Notify when done</span>
+                <button type="button" role="switch" aria-label="Notify when done" aria-checked={completionNotifications} onClick={() => setCompletionNotifications(!completionNotifications)} className="rounded-full border border-border px-3 py-1.5" style={{ background: completionNotifications ? "var(--status-ready-bg)" : "var(--surface)", color: completionNotifications ? "var(--status-ready)" : "var(--ink-muted)" }}>{completionNotifications ? "Done only" : "Off"}</button>
               </div>
             </div>
 
@@ -284,10 +234,10 @@ export function AgentActivityCenter() {
                 <div className="px-6 py-12 text-center">
                   <Codicon name="terminal" size={19} className="text-zinc-700" />
                   <div className="mt-3 text-sm text-zinc-500">
-                    {agentActivityEvents.length === 0 ? "No agent events yet" : "No matching events"}
+                    {agentActivityEvents.length === 0 ? "No finished replies yet" : "No matching events"}
                   </div>
                   <div className="mt-1 text-xs text-zinc-700">
-                    Finishes, input requests, errors, and disconnects appear here.
+                    Finished replies appear here. Working and waiting stay quiet.
                   </div>
                 </div>
               ) : (

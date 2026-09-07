@@ -1,63 +1,48 @@
 import { useEffect, useRef } from "react";
-import { useStore, AgentStatus } from "../stores/useStore";
+import { useStore } from "../stores/useStore";
 
-const NOTIFY_STATUSES: Set<AgentStatus> = new Set([
-  "waiting_input",
-  "idle",
-  "disconnected",
-  "error",
-]);
-
-function getNotificationBody(status: AgentStatus, name: string): string {
-  switch (status) {
-    case "waiting_input":
-      return `${name} is waiting for your input`;
-    case "idle":
-      return `${name} has finished`;
-    case "disconnected":
-      return `${name} session ended`;
-    case "error":
-      return `${name} hit an error`;
-    default:
-      return `${name}: ${status}`;
-  }
-}
-
-/**
- * Watches session status transitions and records them for the header activity
- * bell. Agent events should stay quiet in-app; the bell badge is the only
- * screen-level signal for unread activity.
- */
+/** One quiet bell entry after a working turn settles. Startup and reconnects
+ * do not count as finished work; tool/waiting transitions never ring. */
 export function useDesktopNotifications() {
   const sessions = useStore((s) => s.sessions);
-  const addAgentActivityEvent = useStore((s) => s.addAgentActivityEvent);
-  const prevStatuses = useRef<Map<string, AgentStatus>>(new Map());
-
+  const enabled = useStore((s) => s.completionNotifications);
+  const mounted = useRef(true);
+  const worked = useRef(new Set<string>());
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
-    for (const [nodeId, session] of sessions) {
-      const prev = prevStatuses.current.get(nodeId);
-      prevStatuses.current.set(nodeId, session.status);
-
-      if (prev === undefined || prev === session.status) continue;
-      if (!NOTIFY_STATUSES.has(session.status)) continue;
-
-      const name = session.customName || session.agentName || session.sessionId;
-      const body = getNotificationBody(session.status, name);
-      addAgentActivityEvent({
-        nodeId,
-        sessionId: session.sessionId,
-        title: name,
-        body,
-        status: session.status,
-        color: session.customColor || session.color || "#888",
-        repoPath: session.originalCwd || session.cwd,
-      });
-    }
-
-    for (const nodeId of prevStatuses.current.keys()) {
-      if (!sessions.has(nodeId)) {
-        prevStatuses.current.delete(nodeId);
+    for (const [id, timer] of timers.current) {
+      if (!enabled || sessions.get(id)?.status !== "idle") {
+        clearTimeout(timer); timers.current.delete(id);
       }
     }
-  }, [sessions, addAgentActivityEvent]);
+    for (const [nodeId, session] of sessions) {
+      if (!enabled) { worked.current.delete(nodeId); continue; }
+      if (session.status === "running" || session.status === "tool_calling") worked.current.add(nodeId);
+      if (session.status === "disconnected" || session.status === "error") worked.current.delete(nodeId);
+      if (session.status !== "idle" || !worked.current.has(nodeId) || timers.current.has(nodeId)) continue;
+      timers.current.set(nodeId, setTimeout(async () => {
+        const state = useStore.getState();
+        const current = state.sessions.get(nodeId);
+        if (!state.completionNotifications || current?.status !== "idle" || !worked.current.has(nodeId)) { timers.current.delete(nodeId); return; }
+        // A silent terminal can look idle while a tool is still running.
+        // Require a finished transcript before calling Codex/Claude done.
+        if (/codex|claude/i.test(current.agentId)) {
+          try {
+            const response = await fetch(`/api/sessions/${encodeURIComponent(current.sessionId)}/messages`, { signal: AbortSignal.timeout(8000) });
+            const transcript = await response.json();
+            const last = transcript.messages?.filter((message: { role: string }) => message.role !== "system").at(-1);
+            if (!response.ok || transcript.state !== "ready" || transcript.working === true || last?.role !== "assistant") { timers.current.delete(nodeId); return; }
+          } catch { timers.current.delete(nodeId); return; }
+        }
+        timers.current.delete(nodeId);
+        if (!mounted.current || !useStore.getState().completionNotifications || useStore.getState().sessions.get(nodeId)?.status !== "idle" || !worked.current.has(nodeId)) return;
+        worked.current.delete(nodeId);
+        const name = current.customName || current.agentName || current.sessionId;
+        state.addAgentActivityEvent({ nodeId, sessionId: current.sessionId, title: name,
+          body: `${name} has finished`, status: "idle", color: "#86efac", repoPath: current.originalCwd || current.cwd });
+      }, 1500));
+    }
+    for (const id of worked.current) if (!sessions.has(id)) worked.current.delete(id);
+  }, [sessions, enabled]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; timers.current.forEach(clearTimeout); timers.current.clear(); }; }, []);
 }

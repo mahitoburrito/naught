@@ -87,11 +87,16 @@ export interface AgentSession {
   changeSummary?: AgentChangeSummary;
 }
 
+export interface DeletedSession {
+  sessionId: string; nodeId: string; sessionName: string;
+  session?: AgentSession; node?: Node; focused?: boolean;
+}
 export interface DeleteToast {
   sessionId: string;
   nodeId: string;
   sessionName: string;
-  items?: { sessionId: string; nodeId: string; sessionName: string }[];
+  items?: DeletedSession[];
+  expiresAt?: number;
   timeout: ReturnType<typeof setTimeout>;
 }
 
@@ -204,6 +209,11 @@ interface AppState {
   // Focus Mode (multi-terminal view)
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
+  openSessionsInFocus: (nodeIds: string[]) => void;
+  focusLayout: "columns" | "grid";
+  setFocusLayout: (layout: "columns" | "grid") => void;
+  workspaceViews: Record<string, "chat" | "terminal" | "split">;
+  setWorkspaceView: (nodeId: string, view: "chat" | "terminal" | "split") => void;
   focusedSessionIds: string[]; // nodeIds pinned in focus mode
   addFocusedSession: (nodeId: string) => void;
   removeFocusedSession: (nodeId: string) => void;
@@ -265,9 +275,13 @@ interface AppState {
   removeLaunchPromptTemplate: (id: string) => void;
 
   // Delete toast
+  deleteSelection: string[];
+  requestDeleteSessions: (ids: string[]) => void;
   deleteToast: DeleteToast | null;
   setDeleteToast: (toast: DeleteToast | null) => void;
 
+  completionNotifications: boolean;
+  setCompletionNotifications: (enabled: boolean) => void;
   agentActivityEvents: AgentActivityEvent[];
   addAgentActivityEvent: (event: Omit<AgentActivityEvent, "id" | "createdAt">) => void;
   removeAgentActivityEvent: (id: string) => void;
@@ -298,7 +312,9 @@ function loadPersistedUIState(): Partial<AppState> {
           ? parsed.collapsedSessionGroups.slice(0, 100)
           : [],
         viewMode: persistedViewMode,
-        focusedSessionIds: parsed.focusedSessionIds ?? [],
+        focusedSessionIds: Array.isArray(parsed.focusedSessionIds) ? [...new Set<string>(parsed.focusedSessionIds.filter((id: unknown) => typeof id === "string"))] : [],
+        focusLayout: parsed.focusLayout === "grid" ? "grid" : "columns",
+        workspaceViews: parsed.workspaceViews && typeof parsed.workspaceViews === "object" ? Object.fromEntries(Object.entries(parsed.workspaceViews).filter(([, view]) => ["chat", "terminal", "split"].includes(view as string))) as AppState["workspaceViews"] : {},
         splitRatios: parsed.splitRatios ?? {},
         openMarkdownFiles: parsed.openMarkdownFiles ?? [],
         diffRepoPath: parsed.diffRepoPath ?? null,
@@ -332,8 +348,9 @@ function loadPersistedUIState(): Partial<AppState> {
           typeof parsed.activityLastSeenAt === "number"
             ? parsed.activityLastSeenAt
             : 0,
+        completionNotifications: parsed.completionNotifications !== false,
         agentActivityEvents: Array.isArray(parsed.agentActivityEvents)
-          ? parsed.agentActivityEvents.slice(0, 50)
+          ? parsed.agentActivityEvents.filter((event: AgentActivityEvent) => event.status === "idle").slice(0, 50)
           : [],
         launchPromptTemplates: Array.isArray(parsed.launchPromptTemplates)
           ? [
@@ -361,7 +378,6 @@ function loadPersistedUIState(): Partial<AppState> {
   return {};
 }
 
-const MAX_FOCUSED_SESSIONS = 16;
 const DEFAULT_BROWSER_PANEL_WIDTH = 720;
 const MIN_BROWSER_PANEL_WIDTH = 360;
 const MAX_BROWSER_PANEL_WIDTH = 1100;
@@ -488,26 +504,34 @@ export const useStore = create<AppState>((set) => ({
           ? state.browserPanelOpen
           : false,
     })),
+  focusLayout: persisted.focusLayout ?? "columns",
+  setFocusLayout: (layout) => set({ focusLayout: layout }),
+  workspaceViews: persisted.workspaceViews ?? {},
+  setWorkspaceView: (nodeId, view) => set((state) => ({ workspaceViews: { ...state.workspaceViews, [nodeId]: view } })),
+  openSessionsInFocus: (nodeIds) => set((state) => {
+    const ids = [...new Set(nodeIds)].filter((id) => state.sessions.has(id));
+    return ids.length ? { focusedSessionIds: ids, selectedNodeId: ids[0], sidebarOpen: false, viewMode: "focus" } : {};
+  }),
   focusedSessionIds: persisted.focusedSessionIds ?? [],
   addFocusedSession: (nodeId) =>
     set((state) => ({
       focusedSessionIds: state.focusedSessionIds.includes(nodeId)
         ? state.focusedSessionIds
-        : [...state.focusedSessionIds, nodeId].slice(0, MAX_FOCUSED_SESSIONS),
+        : [...state.focusedSessionIds, nodeId],
     })),
   removeFocusedSession: (nodeId) =>
     set((state) => ({
       focusedSessionIds: state.focusedSessionIds.filter((id) => id !== nodeId),
     })),
   openSessionInFocus: (nodeId) =>
-    set({
+    set((state) => ({
       selectedNodeId: nodeId,
       sidebarOpen: false,
-      focusedSessionIds: [nodeId],
+      focusedSessionIds: [...new Set([...state.focusedSessionIds, nodeId])],
       viewMode: "focus",
-    }),
+    })),
   setFocusedSessions: (nodeIds) =>
-    set({ focusedSessionIds: nodeIds.slice(0, MAX_FOCUSED_SESSIONS) }),
+    set({ focusedSessionIds: [...new Set(nodeIds)] }),
 
   splitRatios: (persisted.splitRatios as Record<string, number[]>) ?? {},
   setSplitRatios: (key, ratios) =>
@@ -599,9 +623,13 @@ export const useStore = create<AppState>((set) => ({
     })),
 
   // Delete toast
+  deleteSelection: [],
+  requestDeleteSessions: (ids) => set({ deleteSelection: [...new Set(ids)] }),
   deleteToast: null,
-  setDeleteToast: (toast) => set({ deleteToast: toast }),
+  setDeleteToast: (toast) => set((state) => { if (state.deleteToast) clearTimeout(state.deleteToast.timeout); return { deleteToast: toast }; }),
 
+  completionNotifications: persisted.completionNotifications ?? true,
+  setCompletionNotifications: (enabled) => set({ completionNotifications: enabled }),
   agentActivityEvents:
     (persisted.agentActivityEvents as AgentActivityEvent[] | undefined) ?? [],
   addAgentActivityEvent: (event) =>
@@ -671,6 +699,8 @@ useStore.subscribe((state) => {
         collapsedSessionGroups: state.collapsedSessionGroups,
         viewMode: state.viewMode,
         focusedSessionIds: state.focusedSessionIds,
+        focusLayout: state.focusLayout,
+        workspaceViews: state.workspaceViews,
         splitRatios: state.splitRatios,
         openMarkdownFiles: state.openMarkdownFiles,
         diffRepoPath: state.diffRepoPath,
@@ -688,6 +718,7 @@ useStore.subscribe((state) => {
         terminalFontFamily: state.terminalFontFamily,
         terminalFontSize: state.terminalFontSize,
         activityLastSeenAt: state.activityLastSeenAt,
+        completionNotifications: state.completionNotifications,
         agentActivityEvents: state.agentActivityEvents,
         launchPromptTemplates: state.launchPromptTemplates.filter((template) => !template.builtIn),
         canvasLayoutSnapshots: state.canvasLayoutSnapshots,

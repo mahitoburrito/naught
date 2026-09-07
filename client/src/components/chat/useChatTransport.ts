@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { reconcilePending, type ChatMessage, type ChatResponse, type PendingMessage } from "./chatModel";
+import { reconcilePending, type ChatAttachment, type ChatMessage, type ChatResponse, type PendingMessage } from "./chatModel";
 
 export function useChatTransport(sessionId: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -36,19 +36,22 @@ export function useChatTransport(sessionId: string) {
     let retryTimer: ReturnType<typeof setTimeout>;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
+    let etag = "";
     const load = async () => {
       if (disposed || inFlight) return;
       inFlight = true;
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 8000);
       try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, { cache: "no-store", signal: controller.signal });
+        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, { cache: "no-store", signal: controller.signal, headers: etag ? { "If-None-Match": etag } : {} });
+        if (response.status === 304) { if (!disposed) setState("ready"); return; }
         if (!response.ok) throw new Error("Messages unavailable");
         const data = await response.json() as ChatResponse;
         if (disposed) return;
         if (!Array.isArray(data.messages) || !["ready", "connecting", "unavailable", "unsupported"].includes(data.state)) throw new Error("Invalid transcript");
         // An intermittent read failure must not erase the conversation.
         if (data.state === "ready") {
+          etag = response.headers?.get("ETag") || "";
           setMessages(data.messages);
           messagesRef.current = data.messages;
           setPending((items) => reconcilePending(items, data.messages));
@@ -141,12 +144,12 @@ export function useChatTransport(sessionId: string) {
     };
   }, [sessionId]);
 
-  const send = useCallback((text: string) => {
+  const send = useCallback((text: string, attachments: ChatAttachment[] = []) => {
     const socket = socketRef.current;
     if (awaitingRef.current || !socket || socket.readyState !== WebSocket.OPEN) return false;
     const id = crypto.randomUUID();
     try {
-      socket.send(JSON.stringify({ type: "chat-input", data: text, requestId: id }));
+      socket.send(JSON.stringify({ type: "chat-input", data: text, requestId: id, attachments: attachments.map((image) => image.id) }));
     } catch {
       setError("Message was not sent. Your draft is still here.");
       return false;
@@ -154,7 +157,7 @@ export function useChatTransport(sessionId: string) {
     awaitingRef.current = id;
     setSending(true);
     setError("");
-    setPending((items) => [...items, { id, role: "user", text, optimistic: true, delivery: "sending", timestamp: new Date().toISOString(), existingUserIds: messagesRef.current.filter((item) => item.role === "user").map((item) => item.id) }]);
+    setPending((items) => [...items, { id, role: "user", text, attachments, optimistic: true, delivery: "sending", timestamp: new Date().toISOString(), existingUserIds: messagesRef.current.filter((item) => item.role === "user").map((item) => item.id) }]);
     ackTimer.current = setTimeout(() => {
       if (awaitingRef.current !== id) return;
       awaitingRef.current = null;

@@ -1,3 +1,5 @@
+import { bodyLimit } from "hono/body-limit";
+import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatImages } from "../services/chatAttachments";
 import { parseClaudeConversation, parseCodexConversation } from "../services/chatTranscript";
 import { Hono } from "hono";
 import * as pty from "node-pty";
@@ -1863,12 +1865,16 @@ apiRoutes.get("/sessions/:sessionId/messages", (c) => {
 
     try {
       const transcriptStat = statSync(transcriptFile);
+      const etag = `"chat-v2-${transcriptStat.mtimeMs}-${transcriptStat.size}"`;
+      c.header("ETag", etag);
+      c.header("Cache-Control", "private, no-cache");
+      if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
       const parsed = parseCodexConversation(readTranscriptWindow(transcriptFile));
       return c.json({
         available: true,
         state: "ready",
         codexSessionId: session.codexSessionId,
-        messages: parsed.messages,
+        messages: decorateChatImages(sessionId, parsed.messages),
         working: parsed.working,
         updatedAt: transcriptStat.mtimeMs,
       });
@@ -1900,12 +1906,16 @@ apiRoutes.get("/sessions/:sessionId/messages", (c) => {
 
   try {
     const transcriptStat = statSync(transcriptFile);
+    const etag = `"chat-v2-${transcriptStat.mtimeMs}-${transcriptStat.size}"`;
+    c.header("ETag", etag);
+    c.header("Cache-Control", "private, no-cache");
+    if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
     const messages = parseClaudeConversation(readTranscriptWindow(transcriptFile));
     return c.json({
       available: true,
       state: "ready",
       claudeSessionId: session.claudeSessionId,
-      messages,
+      messages: decorateChatImages(sessionId, messages),
       updatedAt: transcriptStat.mtimeMs,
     });
   } catch (error: any) {
@@ -2246,6 +2256,7 @@ apiRoutes.post("/sessions/:sessionId/soft-delete", (c) => {
     clearTimeout(session.deleteTimeout);
   }
 
+  const expiresAt = Date.now() + 10_000;
   session.deleteTimeout = setTimeout(() => {
     const s = sessions.get(sessionId);
     if (s && s.pendingDelete) {
@@ -2255,10 +2266,10 @@ apiRoutes.post("/sessions/:sessionId/soft-delete", (c) => {
       saveState(sessions);
       log(`[session] Hard-deleted ${sessionId} after timeout`);
     }
-  }, 5000);
+  }, 10_000);
 
   saveState(sessions);
-  return c.json({ success: true });
+  return c.json({ success: true, expiresAt });
 });
 
 // Undo soft delete - restores a pending-delete session
@@ -2392,39 +2403,27 @@ apiRoutes.post("/status-update", async (c) => {
   return c.json({ success: true, warning: "No matching session found" });
 });
 
-// Image upload endpoint - saves image to temp dir and returns the path
-apiRoutes.post("/sessions/:sessionId/upload-image", async (c) => {
+// Uploading only stages an image; it never types into a running terminal.
+apiRoutes.post("/sessions/:sessionId/upload-image", bodyLimit({ maxSize: IMAGE_MAX_BYTES + 64 * 1024, onError: (c) => c.json({ error: "Choose an image under 20 MB." }, 413) }), async (c) => {
   const sessionId = c.req.param("sessionId");
-  const session = sessions.get(sessionId);
-  if (!session) return c.json({ error: "Session not found" }, 404);
-
-  const body = await c.req.parseBody();
-  const file = body["image"];
-
-  if (!file || !(file instanceof File)) {
-    return c.json({ error: "No image file provided" }, 400);
-  }
-
-  const allowedTypes = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"];
-  if (!allowedTypes.includes(file.type)) {
-    return c.json({ error: "Unsupported image type" }, 400);
-  }
-
-  // Save to a session-specific temp directory
-  const uploadDir = join(tmpdir(), "openui-uploads", sessionId);
-  if (!existsSync(uploadDir)) {
-    mkdirSync(uploadDir, { recursive: true });
-  }
-
-  const ext = file.name.split(".").pop() || "png";
-  const safeName = `image-${Date.now()}.${ext}`;
-  const filePath = join(uploadDir, safeName);
-
-  const arrayBuffer = await file.arrayBuffer();
-  writeFileSync(filePath, Buffer.from(arrayBuffer));
-
-  log(`[upload] Saved image for ${sessionId}: ${filePath}`);
-  return c.json({ success: true, filePath });
+  if (!sessions.has(sessionId)) return c.json({ error: "Session not found" }, 404);
+  try {
+    const body = await c.req.parseBody();
+    const file = body.image;
+    if (!(file instanceof File)) return c.json({ error: "No image provided" }, 400);
+    const attachment = await saveChatImage(sessionId, file);
+    return c.json({ success: true, filePath: attachment.filePath, attachment });
+  } catch (error) { return c.json({ error: error instanceof Error ? error.message : "Image upload failed" }, 400); }
+});
+apiRoutes.get("/sessions/:sessionId/images/:imageId", (c) => {
+  if (!sessions.has(c.req.param("sessionId"))) return c.notFound();
+  try {
+    const { bytes, type } = readChatImage(c.req.param("sessionId"), c.req.param("imageId"));
+    c.header("Content-Type", type);
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Cache-Control", "private, max-age=3600");
+    return c.body(new Uint8Array(bytes));
+  } catch { return c.notFound(); }
 });
 
 // General file upload — saves any file type into the session's cwd under

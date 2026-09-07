@@ -1,5 +1,4 @@
 import { useStore } from "../stores/useStore";
-import { destroyCachedTerminal } from "./Terminal";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
 
 export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
@@ -9,13 +8,8 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
     launchCwd,
     addFocusedSession,
     focusedSessionIds,
-    removeFocusedSession,
-    removeNode,
-    removeSession,
     selectedNodeId,
-    setSelectedNodeId,
     setSidebarOpen,
-    setDeleteToast,
     setViewMode,
     activityCenterOpen,
     setActivityCenterOpen,
@@ -73,41 +67,8 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
     setViewMode(viewMode === "research" ? "canvas" : "research");
   };
 
-  const deleteSelectedSession = async () => {
-    if (!selectedNodeId || !selectedSession) return;
-
-    const sessionName = selectedSession.customName || selectedSession.agentName || "Session";
-    const confirmed = window.confirm(`Delete "${sessionName}"? You'll have 5 seconds to undo.`);
-    if (!confirmed) return;
-
-    try {
-      const res = await fetch(`/api/sessions/${selectedSession.sessionId}/soft-delete`, { method: "POST" });
-      if (!res.ok) {
-        window.alert(`Could not delete "${sessionName}".`);
-        return;
-      }
-    } catch {
-      window.alert(`Could not delete "${sessionName}".`);
-      return;
-    }
-
-    destroyCachedTerminal(selectedSession.sessionId);
-    removeFocusedSession(selectedNodeId);
-    removeSession(selectedNodeId);
-    removeNode(selectedNodeId);
-    setSelectedNodeId(null);
-    setSidebarOpen(false);
-
-    const timeout = setTimeout(() => {
-      setDeleteToast(null);
-    }, 5000);
-
-    setDeleteToast({
-      sessionId: selectedSession.sessionId,
-      nodeId: selectedNodeId,
-      sessionName,
-      timeout,
-    });
+  const deleteSelectedSession = () => {
+    if (selectedNodeId && selectedSession) useStore.getState().requestDeleteSessions([selectedNodeId]);
   };
 
   return (
@@ -133,7 +94,7 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
       </div>
 
       <div className="workspace-command-zone titlebar-no-drag pointer-events-auto ml-auto flex h-12 items-center justify-end pl-8">
-      <div className="workspace-command-dock workspace-glass flex items-center gap-0.5 rounded-[10px] p-1">
+      <div className="workspace-glass flex items-center gap-0.5 rounded-[10px] p-1">
         <WorkspaceIconButton
           icon="graph-line"
           label="Model training"
@@ -182,7 +143,7 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
               : "Agent activity"
           }
           badge={unreadActivityCount > 0 ? (
-            <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-semibold leading-none text-zinc-50 ring-2 ring-[oklch(0.16_0.008_255/.9)]">
+            <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#86efac] px-1 text-[9px] font-semibold leading-none text-[#14532d] ring-2 ring-canvas">
               {unreadActivityCount > 9 ? "9+" : unreadActivityCount}
             </span>
           ) : null}

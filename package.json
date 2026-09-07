@@ -49,6 +49,8 @@
     "postinstall": "cd client && npm install",
     "dist:mac": "npm run build && electron-builder --mac dmg zip",
     "verify:mac": "bash scripts/verify-macos-release.sh",
+    "test:chat-api": "npm run build:electron && ELECTRON_RUN_AS_NODE=1 electron scripts/test-chat-api.cjs",
+    "test:browser": "npm run build:electron && electron scripts/test-browser-view.cjs",
     "test:chat": "npm run build:electron && node --test scripts/test-chat-transcript.mjs && npm --prefix client run test:chat"
   },
   "dependencies": {

@@ -1,7 +1,10 @@
+export interface ChatAttachment { id: string; name: string; url: string; filePath: string }
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "tool" | "system";
   text?: string;
+  attachments?: ChatAttachment[];
   toolName?: string;
   toolSummary?: string;
   toolInput?: string;
@@ -48,6 +51,7 @@ export function reconcilePending(pending: PendingMessage[], messages: ChatMessag
     if (item.delivery === "failed") return true;
     const match = messages.find((message) => message.role === "user"
       && message.text?.trim() === item.text?.trim()
+      && (item.attachments || []).every((image) => message.attachments?.some((other) => other.id === image.id))
       && !item.existingUserIds.includes(message.id) && !used.has(message.id));
     if (!match) return true;
     used.add(match.id);

@@ -1,3 +1,4 @@
+import { DeleteSessionsDialog } from "./components/DeleteSessionsDialog";
 import { useApplyColorScheme, useColorScheme } from "./theme/useColorScheme";
 import { useEffect, useCallback, useRef, useState, type CSSProperties } from "react";
 import {
@@ -511,49 +512,12 @@ function AppContent() {
     // Intercept keyboard delete — confirm before removing, then do proper server cleanup
     const removeChanges = changes.filter((c) => c.type === "remove");
     if (removeChanges.length > 0) {
-      const confirmedRemoves: NodeChange[] = [];
-      changes = changes.filter((c) => c.type !== "remove");
-
-      for (const change of removeChanges) {
-        if ("id" in change) {
-          const nodeId = change.id;
-          const session = useStore.getState().sessions.get(nodeId);
-          const sessionName = session?.customName || session?.agentName || "Session";
-          const sessionId = session?.sessionId;
-
-          const confirmed = window.confirm(`Delete "${sessionName}"? You'll have 5 seconds to undo.`);
-          if (!confirmed) continue;
-
-          // Let React Flow process this removal
-          confirmedRemoves.push(change);
-
-          // Soft-delete on server and clean up cached terminal
-          if (sessionId) {
-            fetch(`/api/sessions/${sessionId}/soft-delete`, { method: "POST" }).catch(console.error);
-            destroyCachedTerminal(sessionId);
-          }
-
-          // Clean up store
-          const { removeSession, setDeleteToast } = useStore.getState();
-          removeSession(nodeId);
-          setSelectedNodeId(null);
-          setSidebarOpen(false);
-
-          // Show undo toast
-          const timeout = setTimeout(() => {
-            setDeleteToast(null);
-          }, 5000);
-          setDeleteToast({
-            sessionId: sessionId || "",
-            nodeId,
-            sessionName,
-            timeout,
-          });
-        }
-      }
-
-      // Re-add confirmed removes so React Flow actually removes the nodes
-      changes = [...changes, ...confirmedRemoves];
+      const state = useStore.getState();
+      const sessionIds = removeChanges.flatMap((change) => "id" in change && state.sessions.has(change.id) ? [change.id] : []);
+      if (sessionIds.length) state.requestDeleteSessions(sessionIds);
+      const otherRemoves = removeChanges.filter((change) => "id" in change && !state.sessions.has(change.id));
+      const approvedOther = otherRemoves.length && window.confirm(`Delete ${otherRemoves.length} selected canvas item${otherRemoves.length === 1 ? "" : "s"}?`) ? otherRemoves : [];
+      changes = [...changes.filter((change) => change.type !== "remove"), ...approvedOther];
     }
 
     onNodesChange(changes);
@@ -701,6 +665,7 @@ function AppContent() {
         existingNodeId={newSessionForNodeId || undefined}
       />
 
+      <DeleteSessionsDialog />
       <UndoDeleteToast />
       <AgentActivityCenter />
       <CommandPalette />

@@ -609,3 +609,46 @@ select:focus-visible {
 .chat-activity-error { color: var(--error); font-size: 10px; }
 .chat-activity-cards > .chat-tool-card { margin-left: 0; margin-top: 8px; }
 @container (max-width: 500px) { .chat-tool-activity { margin-left: 0; } }
+
+/* Image attachments stay in the draft until Send. */
+.chat-attach { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:32px; height:32px; border-radius:50%; color:var(--ink-soft); }
+.chat-attach:hover { background:var(--surface-hover); color:var(--ink); }
+.chat-attach:disabled { opacity:.4; }
+.chat-attach:focus-visible { outline:2px solid var(--ink-soft); }
+.chat-composer-dragging { outline:2px solid #66a5ee; }
+.chat-drop-hint { padding:12px; text-align:center; color:var(--ink); }
+.chat-image-tray { display:flex; gap:10px; overflow-x:auto; padding:12px 14px 2px; }
+.chat-image-draft { position:relative; flex:0 0 100px; }
+.chat-image-draft img { width:100px; height:76px; object-fit:cover; border-radius:12px; border:1px solid var(--line-soft); }
+.chat-image-draft button { position:absolute; top:4px; right:4px; display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--surface); color:var(--ink); border:1px solid var(--line-soft); }
+.chat-image-draft span { display:block; max-width:100px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px; padding:4px 0; color:var(--ink-soft); }
+.chat-image-draft small { display:block; font-size:10px; color:#c65745; }
+.chat-sent-images { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
+.chat-sent-images img { width:140px; height:110px; object-fit:cover; border-radius:12px; }
+
+:root { --status-ready:#86efac; --status-ready-bg:#86efac1f; }
+:root[data-theme="light"] { --status-ready:#18713c; --status-ready-bg:#d9f9e4; }
+
+.delete-dialog { width:min(460px,calc(100vw - 32px)); padding:24px; border:1px solid var(--line-strong); border-radius:20px; background:var(--surface); color:var(--ink); box-shadow:0 24px 80px #0004; }
+.delete-dialog::backdrop { background:#0005; backdrop-filter:blur(3px); }
+.delete-dialog h2 { margin:0 0 10px; font-size:18px; font-weight:600; }
+.delete-dialog p { margin:0 0 16px; font-size:13px; color:var(--ink-soft); }
+.delete-dialog ul { max-height:220px; overflow-y:auto; padding-left:20px; margin:16px 0 24px; font-size:13px; }
+.delete-dialog li { margin:8px 0; }
+.delete-dialog-actions { display:flex; justify-content:flex-end; gap:8px; }
+.delete-dialog-actions button { border-radius:9px; padding:9px 14px; background:var(--surface-active); font-size:13px; }
+.delete-dialog-actions .delete-confirm { background:#c43e40; color:#fff; }
+.delete-dialog-actions button:disabled { opacity:.4; }
+
+.focus-session-layout { display:grid; width:100%; height:100%; min-height:0; overflow:auto; overscroll-behavior:contain; gap:1px; background:var(--line-strong); scroll-padding:8px; }
+.focus-layout-columns { grid-auto-flow:column; grid-auto-columns:minmax(min(390px,100%),1fr); grid-template-rows:minmax(0,1fr); }
+.focus-layout-grid { grid-template-columns:repeat(auto-fit,minmax(min(390px,100%),1fr)); grid-auto-rows:minmax(420px,1fr); }
+.focus-session-layout > section { min-width:0; overflow:hidden; }
+.focus-pane-tabs { display:flex; gap:2px; padding:2px; background:var(--surface); border-radius:6px; }
+.focus-pane-tabs button { display:grid; place-items:center; width:24px; height:23px; color:var(--ink-muted); border-radius:4px; }
+.focus-pane-tabs button:hover, .focus-pane-tabs button[aria-pressed="true"] { background:var(--surface-active); color:var(--ink); }
+.focus-pane-content { height:100%; min-height:0; display:grid; grid-template-rows:minmax(0,1fr); }
+.focus-pane-content > div { min-height:0; min-width:0; overflow:hidden; }
+.focus-pane-content > [hidden] { display:none; }
+.focus-pane-split { grid-template-rows:minmax(180px,1fr) minmax(140px,.7fr); }
+.focus-pane-split .focus-pane-terminal { border-top:1px solid var(--line-strong); }

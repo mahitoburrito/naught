@@ -1,13 +1,14 @@
+import { useChatAttachments } from "./chat/useChatAttachments";
 import { ToolActivity, groupMessages } from "./chat/ToolActivity";
 import { useChatTransport } from "./chat/useChatTransport";
 import { ToolCallCard } from "./chat/ToolCallCard";
 import type { ChatMessage, ChatResponse } from "./chat/chatModel";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
+import { memo, type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { AgentIcon } from "./AgentIcon";
 import { Codicon } from "./Codicon";
 import { HighlightedMarkdown } from "./HighlightedMarkdown";
 import { useStore } from "../stores/useStore";
-import { extractWebUrls } from "../utils/webLinks";
+
 
 interface SessionChatProps {
   sessionId: string;
@@ -41,9 +42,9 @@ function probeResearchTarget(message: ChatMessage): { run?: string; metric?: str
   return { run, metric };
 }
 
-export function SessionChat(props: SessionChatProps) {
+export const SessionChat = memo(function SessionChat(props: SessionChatProps) {
   return <SessionConversation key={props.sessionId} {...props} />;
-}
+});
 
 function SessionConversation({
   sessionId,
@@ -56,6 +57,9 @@ function SessionConversation({
   showHeader = true,
 }: SessionChatProps) {
   const transport = useChatTransport(sessionId);
+  const images = useChatAttachments(sessionId);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
   const { messages, pending: optimisticMessages, state: chatState, connected, working: transcriptWorking, startupPrompt, error: sendError } = transport;
   const draftKey = `openui-chat-draft:${sessionId}`;
   const [draft, setDraft] = useState(() => {
@@ -67,7 +71,7 @@ function SessionConversation({
   const followingRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
   const linkHistoryHydratedRef = useRef(false);
-  const processedAssistantMessagesRef = useRef<Set<string>>(new Set());
+
   const processedProbeMessagesRef = useRef<Set<string>>(new Set());
   const openBrowserUrl = useStore((state) => state.openBrowserUrl);
 
@@ -78,7 +82,7 @@ function SessionConversation({
   useEffect(() => {
     if (chatState !== "ready" || linkHistoryHydratedRef.current) return;
     for (const message of messages) {
-      if (message.role === "assistant") processedAssistantMessagesRef.current.add(message.id);
+
       if (message.role === "tool") processedProbeMessagesRef.current.add(message.id);
     }
     linkHistoryHydratedRef.current = true;
@@ -116,7 +120,7 @@ function SessionConversation({
   const sessionUnavailable = ["offline", "disconnected", "error"].some((state) =>
     statusLabel.toLowerCase().includes(state),
   );
-  const canSend = connected && chatState === "ready" && !sessionUnavailable && !startupPrompt && !transport.sending;
+  const canSend = connected && chatState === "ready" && !sessionUnavailable && !startupPrompt && !transport.sending && !images.blocked;
   const hasRunningTool = visibleMessages.some(
     (message) => message.role === "tool" && message.toolStatus === "running",
   );
@@ -134,25 +138,6 @@ function SessionConversation({
     (transcriptWorking === null && hasRunningTool && statusSaysWorking) ||
     (transcriptWorking === null && statusSaysWorking && waitingForAssistant)
   );
-
-  useEffect(() => {
-    if (!linkHistoryHydratedRef.current || chatState !== "ready" || isAgentThinking) return;
-
-    const newAssistantMessages = messages.filter(
-      (message) =>
-        message.role === "assistant" &&
-        !processedAssistantMessagesRef.current.has(message.id),
-    );
-    if (newAssistantMessages.length === 0) return;
-
-    for (const message of newAssistantMessages) {
-      processedAssistantMessagesRef.current.add(message.id);
-    }
-
-    const firstUrl = newAssistantMessages
-      .flatMap((message) => extractWebUrls(message.text || ""))[0];
-    if (firstUrl) openBrowserUrl(firstUrl, "chat-auto");
-  }, [chatState, isAgentThinking, messages, openBrowserUrl]);
 
   useEffect(() => {
     if (!linkHistoryHydratedRef.current || chatState !== "ready") return;
@@ -182,9 +167,9 @@ function SessionConversation({
 
   const send = (event: FormEvent) => {
     event.preventDefault();
-    const text = draft.trim();
+    const text = draft.trim() || (images.attachments.length ? "Please look at the attached images." : "");
     if (!text || text.length > 12_000 || !canSend) return;
-    if (transport.send(text)) { setDraft(""); jumpToLatest(); textareaRef.current?.focus(); }
+    if (transport.send(text, images.attachments)) { images.clear(); setDraft(""); jumpToLatest(); textareaRef.current?.focus(); }
   };
 
   const answerStartupPrompt = transport.answerStartup;
@@ -250,7 +235,7 @@ function SessionConversation({
                   agentColor={agentColor}
                   onOpenLink={openChatLink}
                   onInspect={() => { followingRef.current = false; }}
-                  onEdit={() => { setDraft(message.text || ""); transport.dismissPending(message.id); textareaRef.current?.focus(); }}
+                  onEdit={() => { setDraft(message.text || ""); images.restore(message.attachments || []); transport.dismissPending(message.id); textareaRef.current?.focus(); }}
                 />
               )))}
               {isAgentThinking && (
@@ -270,20 +255,33 @@ function SessionConversation({
 
       <div className="chat-composer-region">
       {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
-      <form onSubmit={send} className="chat-composer-wrap">
+      <form onSubmit={send} className="chat-composer-wrap"
+        onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
+        onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
+        onDrop={(event) => { event.preventDefault(); setDragging(false); images.add(Array.from(event.dataTransfer.files)); }}>
+        <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden aria-label="Choose images" onChange={(event) => { images.add(Array.from(event.target.files || [])); event.target.value = ""; }} />
         {connectionLabel && <div className="chat-connection" role="status">{connectionLabel}{chatState === "unavailable" && <button type="button" onClick={transport.retry}>Retry now</button>}</div>}
-        <div className="chat-composer">
-          <textarea ref={textareaRef} aria-label={`Message ${agentName}`} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+        <div className={`chat-composer ${dragging ? "chat-composer-dragging" : ""}`}>
+          {dragging && <div className="chat-drop-hint">Drop images here</div>}
+          {images.images.length > 0 && <div className="chat-image-tray" aria-label="Attached images">{images.images.map((image) => <div key={image.id} className="chat-image-draft">
+            <img src={image.url} alt={image.name} />
+            <button type="button" aria-label={`Remove ${image.name}`} onClick={() => images.remove(image.id)}><Codicon name="close" size={12} /></button>
+            <span>{image.status === "uploading" ? "Uploading…" : image.status === "failed" ? "Upload failed" : image.name}</span>
+            {image.error && <small role="alert">{image.error}</small>}
+          </div>)}</div>}
+          <textarea ref={textareaRef} aria-label={`Message ${agentName}`} value={draft} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); images.add(files); } }} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               event.preventDefault(); event.currentTarget.form?.requestSubmit();
             }
           }} rows={2} placeholder={`Message ${agentName}…`} />
           <div className="chat-composer-footer">
+            <button type="button" className="chat-attach" aria-label="Attach images" title="Add images, paste, or drop them here" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
             <span className="chat-directory" title={directory}><Codicon name="folder" size={13} />{directory.split(/[\\/]/).filter(Boolean).pop() || directory}</span>
             <span className="chat-composer-hint">Shift + Enter for a new line</span>
-            <button type="submit" className="chat-send" disabled={!draft.trim() || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
+            <button type="submit" className="chat-send" disabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
           </div>
         </div>
+        {images.error && <p className="chat-send-error" role="alert">{images.error}</p>}
         {(sendError || draft.trim().length > 12_000) && <p className="chat-send-error" role="alert">{draft.trim().length > 12_000 ? "Message is too long. Please use 12,000 characters or fewer." : sendError}</p>}
       </form>
       </div>
@@ -381,6 +379,7 @@ function ConversationMessage({
     return (
       <div className="chat-user-row flex justify-end">
         <div className="chat-user-bubble">
+          {!!message.attachments?.length && <div className="chat-sent-images">{message.attachments.map((image) => <a key={image.id} href={image.url} target="_blank" rel="noreferrer" title={`Open ${image.name}`}><img src={image.url} alt={image.name} /></a>)}</div>}
           <p className="m-0 whitespace-pre-wrap break-words">{message.text}</p>
           {message.delivery && <span className="chat-delivery">{message.delivery === "sending" ? "Sending…" : message.delivery === "accepted" ? "Sent · syncing…" : message.delivery === "failed" ? "Not sent" : "Send not confirmed"}{message.delivery === "failed" && <button type="button" onClick={onEdit}>Edit and retry</button>}</span>}
         </div>

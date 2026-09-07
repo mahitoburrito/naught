@@ -176,3 +176,55 @@ it("preserves unconfirmed sends when chat is closed and reopened", async () => {
   expect(second.result.current.pending[0].text).toBe("my message");
   expect(second.result.current.pending[0].delivery).toBe("uncertain");
 });
+
+describe("image drafts", () => {
+  it("pastes an image, blocks Send until upload ends, and sends the attachment once", async () => {
+    vi.stubGlobal("URL", class extends URL { static createObjectURL() { return "blob:test-image"; } static revokeObjectURL() {} });
+    let complete!: (value: unknown) => void;
+    vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("upload-image") ? await new Promise((resolve) => { complete = resolve; }) as Response : ready() as Response);
+    render(<SessionChat sessionId="images" directory="/repo" statusLabel="Ready" statusColor="green" agentId="codex" agentName="Codex" agentColor="blue" />);
+    act(() => Socket.instances[0].open()); await flush();
+    const input = screen.getByRole("textbox", { name: "Message Codex" });
+    fireEvent.change(input, { target: { value: "Check this screenshot" } });
+    fireEvent.paste(input, { clipboardData: { files: [new File(["image"], "screen.png", { type: "image/png" })] } });
+    expect(screen.getByText("Uploading…")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(Socket.instances[0].sent).toHaveLength(0);
+    const attachment = { id: "img1.png", name: "screen.png", url: "/api/images/img1.png", filePath: "/tmp/img1.png" };
+    await act(async () => complete({ ok: true, json: async () => ({ attachment }) }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(JSON.parse(Socket.instances[0].sent[0])).toMatchObject({ data: "Check this screenshot", attachments: ["img1.png"] });
+    expect(screen.queryByRole("button", { name: "Remove screen.png" })).toBeNull();
+    expect(screen.getByRole("img", { name: "screen.png" })).toBeTruthy();
+  });
+  it("keeps a failed upload visible and does not send it", async () => {
+    vi.stubGlobal("URL", class extends URL { static createObjectURL() { return "blob:test"; } static revokeObjectURL() {} });
+    vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("upload-image") ? { ok: false, json: async () => ({ error: "Upload failed. Try again." }) } as Response : ready() as Response);
+    render(<SessionChat sessionId="failed-image" directory="/repo" statusLabel="Ready" statusColor="green" agentId="codex" agentName="Codex" agentColor="blue" />);
+    act(() => Socket.instances[0].open()); await flush();
+    fireEvent.change(screen.getByLabelText("Choose images"), { target: { files: [new File(["x"], "one.png", { type: "image/png" })] } });
+    await flush();
+    expect(screen.getByRole("alert").textContent).toContain("Upload failed");
+    expect((screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove one.png" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("matches identical text only when its images match", () => {
+    const attachment = { id: "a", name: "a", url: "/a", filePath: "/a" };
+    const pending = [{ id: "pending", role: "user" as const, text: "Look", attachments: [attachment], existingUserIds: [] }];
+    expect(reconcilePending(pending, [{ id: "other", role: "user", text: "Look" }])).toHaveLength(1);
+    expect(reconcilePending(pending, [{ id: "new", role: "user", text: "Look", attachments: [attachment] }])).toHaveLength(0);
+  });
+});
+
+it("keeps the conversation when an unchanged transcript returns 304", async () => {
+  vi.mocked(fetch).mockResolvedValue({ ...ready([{ id: "one", role: "assistant", text: "Saved answer" }]), headers: new Headers({ ETag: '"version-1"' }) } as Response);
+  const { result } = renderHook(() => useChatTransport("cached"));
+  await flush();
+  vi.mocked(fetch).mockResolvedValue({ ok: false, status: 304 } as Response);
+  await act(async () => vi.advanceTimersByTime(1400));
+  expect(result.current.state).toBe("ready");
+  expect(result.current.messages[0].text).toBe("Saved answer");
+  expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.headers).toEqual({ "If-None-Match": '"version-1"' });
+});

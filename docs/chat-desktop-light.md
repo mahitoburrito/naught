@@ -1,20 +1,21 @@
 # Desktop chat and shared appearance
 
-The chat uses a quiet reading column, rounded composer, and grouped tool activity. Open an activity row, open a tool, and switch between Input and Output. Tabs, copy, result links, keyboard focus, and a narrow layout are supported.
+Chat has a rounded composer, grouped tool cards, and saved drafts. Light mode covers chat, tools, code, Terminal, and the app shell. Example: **Used 3 tools → Run command → Output**.
 
-Appearance defaults to the system and can be changed in Focus → Appearance. Light mode covers the workspace, chat, tool details, markdown, browser chrome, diff, terminal, and chart labels. Dark preferences are kept for switching back. External websites and colors printed explicitly by terminal programs remain controlled by those programs.
+Images can be picked, pasted, or dropped into a draft. Up to eight PNG, JPG, GIF, or WebP files, 20 MB each. Uploads never type into Terminal. Send gives the agent the saved local image paths so it can read the images. The transcript keeps the previews. This does not change the CLI's model or vision support.
 
-Reliability changes:
-- Retry closed sockets with a capped delay; stop timers and requests when a chat closes.
-- Keep history on failed refreshes and keep drafts and pending sends per session.
-- Correlate acknowledgments, prevent simultaneous submissions, and never automatically resend an uncertain message.
-- Reconcile repeated prompts one at a time, without matching older identical messages.
-- Respect text composition and avoid silent truncation on send.
-- Follow new output only while at the bottom; inspecting tools or scrolling up preserves position.
-- Use stable transcript IDs, preserve narration order, show interrupted tool calls and structured errors, and mark truncated output.
+The bell records finished replies only, with **Done only / Off** in its panel. A quiet terminal alone is not enough: Codex and Claude also need a finished transcript. Ready uses green.
 
-Validation: `npm run test:chat` (19 tests), `npm --prefix client run build`, and `node scripts/smoke-openui-features.mjs`. The packaged Electron server also booted in an isolated folder and served the current chat assets. The actual components were also checked in Chrome in light, dark, and 390px layouts, and the full app was checked against the existing local server without sending agent prompts.
+Select chats, then **Open together** or **Delete**. **All** selects the whole list. Delete shows the names and offers ten seconds to undo. Failed deletes keep their rows. Undo restores the saved panes without reloading. Header, context-menu, and canvas keyboard deletion share this flow.
 
-The installed ChatGPT app could not be inspected: the computer tool blocks `com.openai.codex`. This is a desktop-inspired implementation, not a verified pixel match. Public reference: https://openai.com/index/introducing-the-codex-app/ .
+Focus supports columns or a grid, **Open all**, and a Chat / Terminal / Both switch for each pane. **Cmd/Ctrl+J** switches the active pane. Chat stays mounted, keeping drafts and open tools. There is no silent 16-chat limit. Unchanged transcripts use ETags to avoid repeatedly reading and sending large logs.
 
-The existing transcript window still limits how much older history is shown. The staged local macOS build uses ad-hoc signing; it is not a notarized public release. Replacing the running application requires closing its active sessions first.
+The browser keeps typed addresses, follows redirects and history, reports failed loads, and offers Retry. It stays out of the way of delete and notification panels. Chat links open when clicked, so partial streamed links do not open the wrong page.
+
+Checks: `npm run test:chat` (34 tests), `npm run test:browser`, `npm run test:chat-api`, `npm --prefix client run build`, `node scripts/test-packaged-chat.cjs`, and macOS signature verification. Browser tests use an isolated Electron window; API tests use a fake PTY. No prompts were sent to live agents. Chrome checks covered image picking, notification settings, selection, the delete review, grid, and separate pane switches. Earlier chat checks also covered dark and narrow layouts.
+
+Direct ChatGPT inspection was blocked by the computer tool for `com.openai.codex`. This is a desktop-inspired layout, not a verified pixel match. Public reference: https://openai.com/index/introducing-the-codex-app/ .
+
+Older history is still limited by the existing transcript window. External pages and explicit terminal ANSI colors control their own appearance. Images live in session-scoped temporary storage; if the OS clears one, reattach it.
+
+The local app is staged at `release/mac-arm64/OpenUI.app`, with ad-hoc signing. It has not replaced the running app. Installing and restarting will stop active sessions.

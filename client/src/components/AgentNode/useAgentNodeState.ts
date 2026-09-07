@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { useStore, AgentSession } from "../../stores/useStore";
-import { destroyCachedTerminal } from "../Terminal";
 
 interface AgentNodeData {
   sessionId: string;
@@ -8,12 +7,9 @@ interface AgentNodeData {
 
 export function useAgentNodeState(
   id: string,
-  nodeData: AgentNodeData,
-  session: AgentSession | undefined
+  _nodeData: AgentNodeData,
+  _session: AgentSession | undefined
 ) {
-  const { removeNode, removeSession, setSelectedNodeId, setSidebarOpen, setDeleteToast } =
-    useStore();
-
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
 
   // Close context menu on outside click
@@ -39,42 +35,7 @@ export function useAgentNodeState(
     setContextMenu({ x: e.clientX, y: e.clientY });
   };
 
-  const handleDelete = async () => {
-    const sessionId = session?.sessionId || nodeData.sessionId;
-    const sessionName = session?.customName || session?.agentName || "Session";
-
-    // Confirmation dialog
-    const confirmed = window.confirm(`Delete "${sessionName}"? You'll have 5 seconds to undo.`);
-    if (!confirmed) return;
-
-    // Soft-delete on the server
-    if (sessionId) {
-      await fetch(`/api/sessions/${sessionId}/soft-delete`, { method: "POST" });
-    }
-
-    // Clean up cached terminal instance
-    if (sessionId) {
-      destroyCachedTerminal(sessionId);
-    }
-
-    // Remove from UI immediately
-    removeSession(id);
-    removeNode(id);
-    setSelectedNodeId(null);
-    setSidebarOpen(false);
-
-    // Show undo toast
-    const timeout = setTimeout(() => {
-      setDeleteToast(null);
-    }, 5000);
-
-    setDeleteToast({
-      sessionId: sessionId || "",
-      nodeId: id,
-      sessionName,
-      timeout,
-    });
-  };
+  const handleDelete = () => { useStore.getState().requestDeleteSessions([id]); setContextMenu(null); };
 
   const closeContextMenu = () => {
     setContextMenu(null);

@@ -1,3 +1,4 @@
+import { resolveChatImages, withImagePaths } from "./services/chatAttachments";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
@@ -184,9 +185,14 @@ export async function startServer(): Promise<number> {
               }
 
               const targetPty = session.pty;
-              const terminalText = text.includes("\n")
-                ? `\x1b[200~${text}\x1b[201~`
-                : text;
+              let paths: string[];
+              try { paths = resolveChatImages(sessionId, msg.attachments); }
+              catch (error) {
+                ws.send(JSON.stringify({ type: "chat-input-error", requestId, message: error instanceof Error ? error.message : "Image is unavailable" }));
+                break;
+              }
+              const prompt = withImagePaths(text, paths);
+              const terminalText = `\x1b[200~${prompt.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")}\x1b[201~`;
               try {
                 targetPty.write(terminalText);
               } catch {

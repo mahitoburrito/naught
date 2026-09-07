@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { undoDeletedSessions } from "../utils/deleteSessions";
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Undo2, X } from "./icons";
@@ -6,6 +8,8 @@ import { useStore } from "../stores/useStore";
 export function UndoDeleteToast() {
   const { deleteToast, setDeleteToast } = useStore();
   const [progress, setProgress] = useState(100);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const toastItems = deleteToast?.items?.length
     ? deleteToast.items
     : deleteToast
@@ -18,12 +22,12 @@ export function UndoDeleteToast() {
       return;
     }
 
-    const start = Date.now();
-    const duration = 5000;
+    const duration = 10_000;
+    const expiresAt = deleteToast.expiresAt || Date.now() + 5000;
+    setError("");
 
     const interval = setInterval(() => {
-      const elapsed = Date.now() - start;
-      const remaining = Math.max(0, 100 - (elapsed / duration) * 100);
+      const remaining = Math.max(0, (expiresAt - Date.now()) / duration * 100);
       setProgress(remaining);
       if (remaining <= 0) {
         clearInterval(interval);
@@ -34,24 +38,15 @@ export function UndoDeleteToast() {
   }, [deleteToast]);
 
   const handleUndo = async () => {
-    if (!deleteToast) return;
-
-    // Cancel the auto-dismiss timeout
+    if (!deleteToast || busy) return;
     clearTimeout(deleteToast.timeout);
-
-    // Tell server to undo the soft-delete
-    await Promise.all(
-      toastItems.map((item) =>
-        fetch(`/api/sessions/${item.sessionId}/undo-delete`, { method: "POST" }),
-      ),
-    );
-
-    // Dismiss toast
-    setDeleteToast(null);
-
-    // Reload the page to restore the session and node from server state
-    // (simplest approach — the session still exists server-side)
-    window.location.reload();
+    setBusy(true); setError("");
+    const failed = await undoDeletedSessions(toastItems);
+    setBusy(false);
+    if (!failed.length) setDeleteToast(null);
+    else {
+      setError(`${failed.length} could not be restored. The undo time may have ended.`);
+    }
   };
 
   const handleDismiss = () => {
@@ -61,7 +56,7 @@ export function UndoDeleteToast() {
     setDeleteToast(null);
   };
 
-  return (
+  return createPortal(
     <AnimatePresence>
       {deleteToast && (
         <motion.div
@@ -87,14 +82,18 @@ export function UndoDeleteToast() {
           </span>
 
           <button
+            disabled={busy}
             onClick={handleUndo}
             className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-white text-zinc-900 text-sm font-medium hover:bg-zinc-100 transition-colors"
           >
             <Undo2 className="w-3.5 h-3.5" />
-            Undo
+            {busy ? "Restoring…" : "Undo"}
           </button>
 
+          {error && <span role="alert" className="text-xs text-red-400">{error}</span>}
           <button
+            aria-label="Dismiss undo"
+            disabled={busy}
             onClick={handleDismiss}
             className="p-1 text-zinc-500 hover:text-white transition-colors"
           >
@@ -103,5 +102,5 @@ export function UndoDeleteToast() {
         </motion.div>
       )}
     </AnimatePresence>
-  );
+  , document.querySelector("dialog[open]") || document.body);
 }

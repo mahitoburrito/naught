@@ -28,6 +28,7 @@ let view: WebContentsView | null = null;
 let host: BrowserWindow | null = null;
 let lastBounds: BrowserBounds | null = null;
 let currentUrl = "";
+let navigationError = "";
 const childWindows = new Set<BrowserWindow>();
 
 const CHANNELS = [
@@ -122,10 +123,11 @@ function registerChildWindow(child: BrowserWindow, initialUrl: string) {
 }
 
 function emitState() {
-  if (!host || host.isDestroyed() || !view) return;
+  if (!host || host.isDestroyed() || !view || view.webContents.isDestroyed()) return;
   const wc = view.webContents;
   host.webContents.send("browser:state", {
-    url: wc.getURL(),
+    url: currentUrl || safeWebNavigationUrl(wc.getURL()) || "",
+    error: navigationError,
     title: wc.getTitle(),
     canGoBack: wc.navigationHistory.canGoBack(),
     canGoForward: wc.navigationHistory.canGoForward(),
@@ -134,7 +136,8 @@ function emitState() {
 }
 
 function ensureView(): WebContentsView {
-  if (view) return view;
+  if (view && !view.webContents.isDestroyed()) return view;
+  if (view && host && !host.isDestroyed()) host.contentView.removeChildView(view);
 
   ensureBrowserSession();
   view = new WebContentsView({
@@ -148,11 +151,30 @@ function ensureView(): WebContentsView {
 
   if (host) host.contentView.addChildView(view);
   const wc = view.webContents;
-  wc.on("did-navigate", (_event, url) => {
-    currentUrl = safeWebNavigationUrl(url) || "";
+  wc.on("did-start-navigation", (_event, url, _inPlace, mainFrame) => {
+    if (!mainFrame) return;
+    currentUrl = safeWebNavigationUrl(url) || currentUrl;
+    navigationError = "";
     emitState();
   });
-  wc.on("did-navigate-in-page", emitState);
+  wc.on("did-fail-load", (_event, code, description, url, mainFrame) => {
+    if (!mainFrame || code === -3) return; // A newer navigation cancelled this one.
+    currentUrl = safeWebNavigationUrl(url) || currentUrl;
+    navigationError = description || "Page could not load";
+    view?.setVisible(false);
+    emitState();
+  });
+  wc.on("render-process-gone", () => {
+    navigationError = "This page stopped responding. Try reloading it.";
+    view?.setVisible(false);
+    emitState();
+  });
+  wc.on("did-navigate", (_event, url) => {
+    currentUrl = safeWebNavigationUrl(url) || "";
+    navigationError = "";
+    emitState();
+  });
+  wc.on("did-navigate-in-page", (_event, url, mainFrame) => { if (mainFrame) currentUrl = safeWebNavigationUrl(url) || currentUrl; emitState(); });
   wc.on("did-start-loading", emitState);
   wc.on("did-stop-loading", emitState);
   wc.on("page-title-updated", emitState);
@@ -215,15 +237,17 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
     const browserView = ensureView();
     browserView.setVisible(true);
     applyBounds();
-    if (target !== currentUrl || browserView.webContents.getURL() !== target) {
+    if (navigationError || target !== currentUrl || (!browserView.webContents.isLoading() && browserView.webContents.getURL() !== target)) {
       currentUrl = target;
+      navigationError = "";
       await browserView.webContents.loadURL(target).catch(() => undefined);
     }
     emitState();
-    return { ok: true };
+    return { ok: !navigationError, error: navigationError };
   });
 
   ipcMain.handle("browser:setBounds", (_event, bounds: BrowserBounds) => {
+    if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width < 0 || bounds.height < 0) return { ok: false };
     lastBounds = bounds;
     applyBounds();
     return { ok: true };
@@ -235,18 +259,23 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
     const browserView = ensureView();
     browserView.setVisible(true);
     currentUrl = target;
+    navigationError = "";
     await browserView.webContents.loadURL(target).catch(() => undefined);
     emitState();
     return { ok: true };
   });
 
   ipcMain.handle("browser:reload", () => {
+    navigationError = "";
+    view?.setVisible(true);
     view?.webContents.reload();
     return { ok: true };
   });
 
   ipcMain.handle("browser:back", () => {
     if (view?.webContents.navigationHistory.canGoBack()) {
+      navigationError = "";
+      view.setVisible(true);
       view.webContents.navigationHistory.goBack();
     }
     return { ok: true };
@@ -254,6 +283,8 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
 
   ipcMain.handle("browser:forward", () => {
     if (view?.webContents.navigationHistory.canGoForward()) {
+      navigationError = "";
+      view.setVisible(true);
       view.webContents.navigationHistory.goForward();
     }
     return { ok: true };
@@ -300,4 +331,5 @@ export function destroyBrowserView() {
   view = null;
   lastBounds = null;
   currentUrl = "";
+  navigationError = "";
 }

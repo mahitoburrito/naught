@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import type { LucideIcon } from "./icons";
 import {
   X, Key, Check, AlertCircle, Loader2, ExternalLink, Bug,
-  SlidersHorizontal, Puzzle, Palette, Type, Monitor, Minus, Plus, Bell, FileText, Sparkles, Code,
+  SlidersHorizontal, Puzzle, Palette, Type, Monitor, Minus, Plus, FileText, Sparkles, Code,
 } from "./icons";
 import { usePRBEStore } from "../stores/usePRBEStore";
 import { DIFF_THEMES, useStore, type DiffTheme } from "../stores/useStore";
@@ -701,6 +701,8 @@ function GeneralTab({
   agentRules: string;
   setAgentRules: (v: string) => void;
 }) {
+  const completionNotifications = useStore((s) => s.completionNotifications);
+  const setCompletionNotifications = useStore((s) => s.setCompletionNotifications);
   return (
     <>
       <SectionHeader title="Agents" />
@@ -732,14 +734,13 @@ function GeneralTab({
       <div className="rounded-lg border border-border bg-canvas/40">
         <div className="px-4">
           <SettingRow
-            title="Activity bell"
-            description="Unread agent events show as a red badge in the header. Toast cards stay hidden."
+            title="Notify when done"
+            description="One green bell badge when a reply is finished. Quiet while working or waiting."
             last
           >
-            <div className="relative flex h-7 w-7 items-center justify-center rounded-md border border-border bg-canvas text-zinc-300">
-              <Bell className="h-3.5 w-3.5" />
-              <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-canvas" />
-            </div>
+            <button type="button" role="switch" aria-label="Notify when done" aria-checked={completionNotifications} onClick={() => setCompletionNotifications(!completionNotifications)} className={`rounded-full border border-border px-3 py-1 text-xs ${completionNotifications ? "bg-green-500/15 text-[var(--status-ready)]" : "text-zinc-500"}`}>
+              {completionNotifications ? "Done only" : "Off"}
+            </button>
           </SettingRow>
         </div>
       </div>

@@ -11,7 +11,7 @@ const statusConfig: Record<AgentStatus, { label: string; color: string }> = {
   running: { label: "Working", color: "#22C55E" },
   tool_calling: { label: "Working", color: "#22C55E" },
   waiting_input: { label: "Needs input", color: "#D97652" },
-  idle: { label: "Idle", color: "#FBBF24" },
+  idle: { label: "Ready", color: "var(--status-ready)" },
   disconnected: { label: "Offline", color: "#6B7280" },
   error: { label: "Error", color: "#EF4444" },
 };

@@ -58,3 +58,24 @@ test("large outputs visibly report truncation", () => {
   ]));
   assert.match(parsed.messages[0].toolOutput, /\[truncated\]$/);
 });
+
+const { saveChatImage, resolveChatImages, readChatImage, withImagePaths, decorateChatImages } = require("../dist/electron/server/services/chatAttachments.js");
+const { rmSync } = await import("node:fs");
+const { dirname } = await import("node:path");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+test("image upload validates bytes, scopes reads to the session, and survives transcript sync", async () => {
+  const session = `image-test-${Date.now()}`;
+  const image = await saveChatImage(session, new File([png], "test.png", { type: "image/png" }));
+  try {
+    assert.deepEqual(resolveChatImages(session, [image.id]), [image.filePath]);
+    assert.equal(readChatImage(session, image.id).type, "image/png");
+    assert.throws(() => resolveChatImages("other-session", [image.id]), /no longer available/);
+    assert.throws(() => readChatImage(session, "../../state.json"), /not found/);
+    const decorated = decorateChatImages(session, [{ role: "user", text: withImagePaths("Look here", [image.filePath]) }]);
+    assert.equal(decorated[0].text, "Look here");
+    assert.equal(decorated[0].attachments[0].id, image.id);
+    assert.equal(decorateChatImages("other-session", [{ role: "user", text: withImagePaths("Hello", [image.filePath]) }])[0].attachments, undefined);
+    await assert.rejects(saveChatImage(session, new File(["<script>"], "fake.png", { type: "image/png" })), /Choose a PNG/);
+    await assert.rejects(saveChatImage(session, new File([png], "wrong.jpg", { type: "image/jpeg" })), /Choose a PNG/);
+  } finally { rmSync(dirname(image.filePath), { recursive: true, force: true }); }
+});

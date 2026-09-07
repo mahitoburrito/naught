@@ -8,7 +8,7 @@ const statusConfig: Record<AgentStatus, { label: string; color: string; bgColor:
   running: { label: "Working", color: "#79C68B", bgColor: "#79C68B12", isActive: true },
   tool_calling: { label: "Working", color: "#79C68B", bgColor: "#79C68B12", isActive: true },
   waiting_input: { label: "Needs input", color: "#D6A64B", bgColor: "#D6A64B14", needsAttention: true },
-  idle: { label: "Idle", color: "#8A8F98", bgColor: "#8A8F9812" },
+  idle: { label: "Ready", color: "var(--status-ready)", bgColor: "var(--status-ready-bg)" },
   disconnected: { label: "Offline", color: "#6B7280", bgColor: "#6B728015" },
   error: { label: "Error", color: "#E06464", bgColor: "#E0646414", needsAttention: true },
 };

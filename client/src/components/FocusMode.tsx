@@ -22,7 +22,7 @@ const statusConfig: Record<AgentStatus, { label: string; color: string }> = {
   running: { label: "Working", color: "#22C55E" },
   tool_calling: { label: "Working", color: "#22C55E" },
   waiting_input: { label: "Needs input", color: "#D97652" },
-  idle: { label: "Idle", color: "#FBBF24" },
+  idle: { label: "Ready", color: "var(--status-ready)" },
   disconnected: { label: "Offline", color: "#6B7280" },
   error: { label: "Error", color: "#EF4444" },
 };
@@ -37,6 +37,12 @@ export function FocusMode() {
     viewMode,
     setViewMode,
     focusedSessionIds,
+    focusLayout,
+    setFocusLayout,
+    workspaceViews,
+    setWorkspaceView: saveWorkspaceView,
+    openSessionsInFocus,
+    setSelectedNodeId,
     addFocusedSession,
     removeFocusedSession,
     selectedNodeId,
@@ -53,7 +59,15 @@ export function FocusMode() {
   } = useStore();
 
   const [activePane, setActivePane] = useState<string | null>(null);
-  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("chat");
+  const workspaceView = workspaceViews[activePane || focusedSessionIds[0]] || "chat";
+  const setWorkspaceView = useCallback((view: WorkspaceView) => {
+    const id = activePane || focusedSessionIds[0];
+    if (id) saveWorkspaceView(id, view);
+  }, [activePane, focusedSessionIds, saveWorkspaceView]);
+  const terminalVisited = useRef(new Set<string>());
+  const paneRefs = useRef(new Map<string, HTMLElement>());
+  const activatePane = useCallback((id: string) => { setActivePane(id); setSelectedNodeId(id); }, [setSelectedNodeId]);
+  useEffect(() => { if (activePane) paneRefs.current.get(activePane)?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [activePane]);
   const [openedFiles, setOpenedFiles] = useState<Record<string, string | null>>({});
   const [sessionPickerOpen, setSessionPickerOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -116,7 +130,17 @@ export function FocusMode() {
     };
     window.addEventListener("openui:workspace-view", openWorkspaceView);
     return () => window.removeEventListener("openui:workspace-view", openWorkspaceView);
-  }, []);
+  }, [setWorkspaceView]);
+
+  useEffect(() => {
+    const toggleTerminal = (event: KeyboardEvent) => {
+      if (viewMode !== "focus" || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "j" || event.altKey || event.isComposing) return;
+      event.preventDefault();
+      setWorkspaceView(workspaceView === "terminal" ? "chat" : "terminal");
+    };
+    window.addEventListener("keydown", toggleTerminal);
+    return () => window.removeEventListener("keydown", toggleTerminal);
+  }, [viewMode, workspaceView, setWorkspaceView]);
 
   useEffect(() => {
     const openResearchPanel = (event: Event) => {
@@ -143,11 +167,10 @@ export function FocusMode() {
   const handleAddFocusedSession = useCallback(
     (nodeId: string) => {
       addFocusedSession(nodeId);
-      setActivePane(nodeId);
+      activatePane(nodeId);
       setSessionPickerOpen(false);
-      setWorkspaceView("chat");
     },
-    [addFocusedSession],
+    [addFocusedSession, activatePane],
   );
 
   if (viewMode !== "focus" || focusedSessions.length === 0) return null;
@@ -166,13 +189,15 @@ export function FocusMode() {
 
   const renderSessionWorkspace = (
     entry: (typeof focusedSessions)[number],
-    showPaneHeader: boolean,
+    _showPaneHeader: boolean,
   ) => {
     const info = entry.session!;
     const cwd = info.cwd || info.originalCwd || "~";
     const status = statusConfig[info.status] || statusConfig.idle;
     const color = getAgentAccentColor(info.agentId, info.customColor || info.color);
     const title = info.customName || info.agentName;
+    const paneView = workspaceViews[entry.nodeId] || "chat";
+    if (paneView !== "chat") terminalVisited.current.add(entry.nodeId);
 
     const terminal = (
       <div className="relative h-full min-h-0 overflow-hidden bg-[var(--focus-charcoal)]">
@@ -211,31 +236,23 @@ export function FocusMode() {
         agentId={info.agentId}
         agentName={info.agentName}
         agentColor={color}
-        showHeader={!showPaneHeader}
+        showHeader={false}
       />
     );
 
-    const content = workspaceView === "chat" ? (
-      chat
-    ) : workspaceView === "split" ? (
-      <ResizableSplit
-        direction="row"
-        storageKey={`chat-terminal:${info.sessionId}`}
-        minPaneSize={220}
-      >
-        {chat}
-        {terminal}
-      </ResizableSplit>
-    ) : (
-      terminal
-    );
-
-    if (!showPaneHeader) return content;
+    // Keep each chat mounted while switching views: draft, scroll and open
+    // tool cards survive. Terminals mount on first use and stay connected.
+    const content = <div className={`focus-pane-content focus-pane-${paneView}`}>
+      <div className="focus-pane-chat" hidden={paneView === "terminal"}>{chat}</div>
+      {terminalVisited.current.has(entry.nodeId) && <div className="focus-pane-terminal" hidden={paneView === "chat"}>{terminal}</div>}
+    </div>;
 
     return (
       <section
         key={entry.nodeId}
-        onPointerDown={() => setActivePane(entry.nodeId)}
+        ref={(element) => { if (element) paneRefs.current.set(entry.nodeId, element); else paneRefs.current.delete(entry.nodeId); }}
+        onPointerDown={() => activatePane(entry.nodeId)}
+        onFocusCapture={() => activatePane(entry.nodeId)}
         className={`flex h-full min-h-0 flex-col bg-[var(--focus-charcoal)] ${activeEntry.nodeId === entry.nodeId ? "ring-1 ring-inset ring-white/[0.08]" : ""}`}
         aria-label={`${title} focus pane`}
       >
@@ -249,8 +266,11 @@ export function FocusMode() {
             />
           </span>
           <strong className="min-w-0 flex-1 truncate text-[10.5px] font-medium text-zinc-400">{title}</strong>
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: status.color }} />
+          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: status.color }} />
           <span className="text-[9px]" style={{ color: status.color }}>{status.label}</span>
+          <div className="focus-pane-tabs" aria-label={`${title} view`}>
+            {(["chat", "terminal", "split"] as const).map((view) => <button key={view} type="button" aria-pressed={paneView === view} title={view === "split" ? "Chat and terminal" : view === "chat" ? "Chat" : "Terminal"} aria-label={`${title}: ${view === "split" ? "Chat and terminal" : view === "chat" ? "Chat" : "Terminal"}`} onClick={() => { activatePane(entry.nodeId); saveWorkspaceView(entry.nodeId, view); }}><Codicon name={view === "chat" ? "comment-discussion" : view === "terminal" ? "terminal" : "split-horizontal"} size={12} /></button>)}
+          </div>
           <WorkspaceIconButton
             icon="close"
             label={`Close ${title}`}
@@ -264,17 +284,9 @@ export function FocusMode() {
     );
   };
 
-  const sessionBody = focusedSessions.length > 1 ? (
-    <ResizableSplit
-      direction="row"
-      storageKey={`focus-sessions:${focusedSessions.map((entry) => entry.nodeId).join(":")}`}
-      minPaneSize={320}
-    >
-      {focusedSessions.map((entry) => renderSessionWorkspace(entry, true))}
-    </ResizableSplit>
-  ) : (
-    renderSessionWorkspace(activeEntry, false)
-  );
+  const sessionBody = <div className={`focus-session-layout focus-layout-${focusLayout}`} aria-label="Open chats">
+    {focusedSessions.map((entry) => renderSessionWorkspace(entry, true))}
+  </div>;
 
   const body = researchPanelOpen ? (
     <ResizableSplit direction="row" storageKey="focus-probe-research" minPaneSize={360}>
@@ -342,8 +354,9 @@ export function FocusMode() {
                 transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
                 className="workspace-glass-menu absolute left-0 top-12 z-[90] w-72 overflow-hidden rounded-[11px]"
               >
-                <div className="border-b border-white/[0.065] px-3 py-2 text-[9px] font-medium uppercase tracking-[0.1em] text-zinc-600">
-                  Sessions
+                <div className="flex items-center justify-between border-b border-white/[0.065] px-3 py-2 text-[11px] text-zinc-400">
+                  <span>Chats · {focusedSessions.length} open</span>
+                  <button type="button" className="rounded bg-surface-active px-2 py-1 text-zinc-200" onClick={() => { openSessionsInFocus([...sessions.keys()]); setSessionPickerOpen(false); }}>Open all</button>
                 </div>
                 <div className="max-h-72 overflow-y-auto py-1">
                   {focusedSessions.map(({ nodeId, session, node }) => {
@@ -358,7 +371,7 @@ export function FocusMode() {
                         <button
                           type="button"
                           onClick={() => {
-                            setActivePane(nodeId);
+                            activatePane(nodeId);
                             setSessionPickerOpen(false);
                           }}
                           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[7px] px-2 py-2 text-left transition-colors hover:bg-white/[0.055]"
@@ -434,6 +447,7 @@ export function FocusMode() {
             <WorkspaceIconButton
               icon="terminal"
               label="Terminal"
+              title="Terminal (Cmd/Ctrl+J)"
               active={workspaceView === "terminal"}
               onClick={() => setWorkspaceView("terminal")}
               className="h-7 w-7"
@@ -448,6 +462,11 @@ export function FocusMode() {
               iconSize={14}
             />
           </div>
+          <select aria-label="Chat layout" value={focusLayout} onChange={(event) => setFocusLayout(event.target.value as "columns" | "grid")} className="mx-1 rounded bg-surface px-2 py-1 text-[11px] text-zinc-300">
+            <option value="columns">Side by side</option><option value="grid">Grid</option>
+          </select>
+          <WorkspaceIconButton icon="add" label="Add chats" title="Choose chats or open all" onClick={() => { setSessionPickerOpen((open) => !open); setAppearanceOpen(false); }} iconSize={14} />
+          <WorkspaceIconButton icon="bell" label="Notifications" title="Done-only notifications" active={useStore.getState().activityCenterOpen} onClick={() => useStore.getState().setActivityCenterOpen(!useStore.getState().activityCenterOpen)} badge={useStore.getState().agentActivityEvents.some((event) => event.createdAt > useStore.getState().activityLastSeenAt) ? <span className="absolute right-0 top-0 h-2 w-2 rounded-full bg-[#86efac]" /> : undefined} iconSize={14} />
           <WorkspaceIconButton
             icon="graph-line"
             label="Model training"

@@ -3,17 +3,19 @@ import { motion } from "framer-motion";
 import { useStore } from "../stores/useStore";
 import { Codicon } from "./Codicon";
 import { MicroButton } from "./micro";
-import { isGoogleAuthUrl } from "../utils/webLinks";
 
 // Normalize what the user types into a loadable URL. Bare hosts/ports get
 // http://, so "localhost:3000" and "example.com" both work.
-function normalizeUrl(input: string): string {
+export function normalizeUrl(input: string): string {
   const trimmed = input.trim();
-  if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (/^localhost(:\d+)?(\/.*)?$/i.test(trimmed)) return `http://${trimmed}`;
-  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/.*)?$/.test(trimmed)) return `http://${trimmed}`;
-  return `https://${trimmed}`;
+  if (!trimmed || trimmed.length > 8192 || /[\u0000-\u001f\u007f\\]/.test(trimmed)) return "";
+  const local = /^(localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\])(?::\d+)?(?:[/?#]|$)/i.test(trimmed);
+  const explicit = /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+  try {
+    const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : local ? `http://${trimmed}` : explicit ? trimmed : `https://${trimmed}`);
+    if (!["http:", "https:"].includes(url.protocol) || !url.hostname || url.username || url.password) return "";
+    return url.href;
+  } catch { return ""; }
 }
 
 // The native WebContentsView paints above ALL renderer DOM, so a resize
@@ -47,6 +49,7 @@ interface NativeBrowserState {
   canGoBack: boolean;
   canGoForward: boolean;
   loading: boolean;
+  error?: string;
 }
 
 interface ExternalBrowserHandoff {
@@ -67,6 +70,9 @@ export function BrowserView() {
     openBrowserUrl,
   } = useStore();
 
+  const overlayOpen = useStore((s) => !!s.deleteSelection.length || s.activityCenterOpen || s.addAgentModalOpen || s.newSessionModalOpen || s.commandPaletteOpen);
+  const addressFocusedRef = useRef(false);
+  const [navigationError, setNavigationError] = useState("");
   const isNativeBrowser = Boolean(window.electronAPI?.isElectron);
   const [input, setInput] = useState(browserUrl);
   // The URL actually loaded in the iframe (committed on submit/reload).
@@ -75,11 +81,7 @@ export function BrowserView() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [browserHistory, setBrowserHistory] = useState<BrowserHistoryEntry[]>(loadBrowserHistory);
   const [addressFocused, setAddressFocused] = useState(false);
-  const [externalHandoff, setExternalHandoff] = useState<ExternalBrowserHandoff | null>(() =>
-    browserPanelOpen && isGoogleAuthUrl(browserUrl)
-      ? { url: normalizeUrl(browserUrl), reason: "oauth" }
-      : null,
-  );
+  const [externalHandoff, setExternalHandoff] = useState<ExternalBrowserHandoff | null>(null);
   const [nativeState, setNativeState] = useState<NativeBrowserState>({
     url: "",
     title: "",
@@ -143,7 +145,10 @@ export function BrowserView() {
   const navigate = useCallback(
     (raw: string) => {
       const url = normalizeUrl(raw);
-      if (!url) return;
+      if (!url) { setNavigationError("Enter a web address, like localhost:3000 or https://example.com."); return; }
+      setNavigationError("");
+      setAddressFocused(false);
+      addressFocusedRef.current = false;
       setExternalHandoff(null);
       setSrc(url);
       setInput(url);
@@ -176,11 +181,10 @@ export function BrowserView() {
   }, [isNativeBrowser]);
 
   useEffect(() => {
-    setInput(browserUrl);
+    if (!addressFocusedRef.current) setInput(browserUrl);
 
     const nextSrc = browserUrl ? normalizeUrl(browserUrl) : "";
     if (!nextSrc || nextSrc === src) return;
-    if (isNativeBrowser && nativeState.url && normalizeUrl(nativeState.url) === nextSrc) return;
 
     if (externalHandoff && externalHandoff.url !== nextSrc) setExternalHandoff(null);
     setSrc(nextSrc);
@@ -193,9 +197,10 @@ export function BrowserView() {
     if (!isNativeBrowser || !window.electronAPI) return;
     window.electronAPI.on("browser:state", (state: NativeBrowserState) => {
       setNativeState(state);
-      if (state.url) {
+      setNavigationError(state.error || "");
+      if (state.url && /^https?:\/\//i.test(state.url)) {
         setExternalHandoff(null);
-        setInput(state.url);
+        if (!addressFocusedRef.current) setInput(state.url);
         setBrowserUrl(state.url);
         rememberVisit(state.url, state.title);
       }
@@ -279,7 +284,7 @@ export function BrowserView() {
 
   useEffect(() => {
     if (!isNativeBrowser || !window.electronAPI) return;
-    if (!browserPanelOpen) {
+    if (!browserPanelOpen || overlayOpen) {
       void window.electronAPI.invoke("browser:hide");
       return;
     }
@@ -292,10 +297,18 @@ export function BrowserView() {
       return;
     }
     scheduleNativeBoundsSync();
+    let cancelled = false;
     void window.electronAPI.invoke("browser:open", src).then((result) => {
+      if (cancelled) return;
       if (result?.external) setExternalHandoff({ url: src, reason: "oauth" });
-    });
-  }, [browserPanelOpen, externalHandoff?.url, isNativeBrowser, scheduleNativeBoundsSync, src]);
+      if (result?.ok === false) setNavigationError(result.error || "Page could not load. Try again.");
+    }).catch(() => { if (!cancelled) setNavigationError("Browser could not connect. Try again."); });
+    return () => { cancelled = true; };
+  }, [overlayOpen, browserPanelOpen, externalHandoff?.url, isNativeBrowser, scheduleNativeBoundsSync, src]);
+
+  useEffect(() => {
+    if (navigationError && isNativeBrowser) void window.electronAPI?.invoke("browser:hide").catch(() => {});
+  }, [navigationError, isNativeBrowser]);
 
   useEffect(() => {
     scheduleNativeBoundsSync();
@@ -408,7 +421,8 @@ export function BrowserView() {
       return;
     }
     if (isNativeBrowser) {
-      void window.electronAPI?.invoke("browser:reload");
+      setNavigationError("");
+      void window.electronAPI?.invoke("browser:reload").catch(() => setNavigationError("Could not reload. Try again."));
       return;
     }
     loadedRef.current = false;
@@ -517,12 +531,13 @@ export function BrowserView() {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onFocus={() => setAddressFocused(true)}
-            onBlur={() => window.setTimeout(() => setAddressFocused(false), 120)}
+            onFocus={() => { setAddressFocused(true); addressFocusedRef.current = true; }}
+            onBlur={() => { addressFocusedRef.current = false; window.setTimeout(() => setAddressFocused(false), 120); }}
             onKeyDown={(e) => {
               if (e.key === "Enter") navigate(input);
               if (e.key === "Escape") setAddressFocused(false);
             }}
+            aria-label="Web address"
             placeholder="localhost:3000 or https://…"
             className="min-w-0 w-full truncate bg-transparent text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none"
             spellCheck={false}
@@ -629,7 +644,7 @@ export function BrowserView() {
           </div>
         )}
 
-        {src && isNativeBrowser && !externalHandoff && (
+        {src && isNativeBrowser && !externalHandoff && !navigationError && (
           <div className="absolute inset-0 bg-canvas">
             {nativeState.loading && (
               <div className="absolute left-3 top-3 flex items-center gap-2 rounded bg-canvas-dark/95 border border-border px-2 py-1 text-[11px] text-zinc-500">
@@ -640,6 +655,12 @@ export function BrowserView() {
           </div>
         )}
 
+        {navigationError && <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-canvas p-8 text-center" role="alert">
+          <Codicon name="globe" size={28} className="text-zinc-500" />
+          <strong className="text-sm text-zinc-200">Could not open this page</strong>
+          <p className="max-w-sm text-xs text-zinc-500">{navigationError}</p>
+          <div className="flex gap-2"><button type="button" className="rounded bg-surface-active px-3 py-2 text-xs text-zinc-200" onClick={reload}>Try again</button><button type="button" className="rounded bg-surface-active px-3 py-2 text-xs text-zinc-200" onClick={openExternal}>Open in browser</button></div>
+        </div>}
         {src && !isNativeBrowser && (
           <iframe
             key={loadKey}
@@ -660,8 +681,7 @@ export function BrowserView() {
             <Codicon name="globe" size={30} className="opacity-40" />
             <div className="text-sm">This site can't be embedded</div>
             <div className="text-xs text-zinc-600 max-w-sm text-center">
-              It likely sends <span className="font-mono">X-Frame-Options</span> or a
-              frame-blocking CSP. Local dev servers and most apps still work.
+              This page may not allow previews. Open it in your browser to continue.
             </div>
             <a
               href={src}
