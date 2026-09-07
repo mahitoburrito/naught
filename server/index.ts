@@ -1,4 +1,4 @@
-import { resolveChatImages, withImagePaths } from "./services/chatAttachments";
+import { submitSessionChat } from "./services/chatSubmission";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { createServer, IncomingMessage } from "http";
@@ -64,7 +64,7 @@ async function multiplayerPort() {
     const existing = await fetch(`http://localhost:${port}/api/multiplayer/status`, { signal: AbortSignal.timeout(500) });
     if (existing.ok) return port;
   } catch {}
-  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port }).catch(error => { multiplayerRuntime = undefined; throw error; });
+  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port, localPort: boundPort }).catch(error => { multiplayerRuntime = undefined; throw error; });
   return (await multiplayerRuntime).port;
 }
 app.post("/api/multiplayer/open", async (c) => {
@@ -91,7 +91,7 @@ app.all("/api/multiplayer/*", async c => {
   const headers = new Headers({ Origin: `http://localhost:${port}` });
   for (const key of ["cookie", "content-type", "authorization"]) { const value = c.req.header(key); if (value) headers.set(key, value); }
   const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
-  if (body && body.byteLength > 32768) return c.json({ error: "Request too large" }, 413);
+  if (body && body.byteLength > (c.req.path.endsWith("/upload-image") ? 20 * 1024 * 1024 + 65536 : c.req.path.endsWith("/prompt") ? 65536 : 32768)) return c.json({ error: "Request too large" }, 413);
   return fetch(`http://localhost:${port}${c.req.path}`, { method, headers, body });
 });
 
@@ -253,59 +253,11 @@ export async function startServer(): Promise<number> {
           switch (msg.type) {
             case "chat-input": {
               const requestId = typeof msg.requestId === "string" ? msg.requestId.slice(0, 100) : undefined;
-              const text = typeof msg.data === "string"
-                ? msg.data.replace(/\r\n?/g, "\n").replace(/\0/g, "").trim()
-                : "";
-              const agentId = session.agentId.toLowerCase();
-              const transcriptReady = agentId.includes("codex")
-                ? Boolean(session.codexSessionId)
-                : agentId.includes("claude")
-                  ? Boolean(session.claudeSessionId)
-                  : true;
-              // A brand-new agent does not always create its transcript until
-              // the first prompt is submitted. Once the PTY has gone idle, its
-              // input prompt is ready even when there is no transcript yet.
-              const promptReady = transcriptReady || isAgentInputPromptReady(session);
-
-              if (!text || text.length > 12_000 || !session.pty || !promptReady) {
-                ws.send(JSON.stringify({
-                  type: "chat-input-error",
-                  requestId,
-                  message: text.length > 12_000 ? "Message exceeds 12,000 characters" : !promptReady ? "Agent is still starting" : "Session is unavailable",
-                }));
-                break;
-              }
-
-              const targetPty = session.pty;
-              let paths: string[];
-              try { paths = resolveChatImages(sessionId, msg.attachments); }
-              catch (error) {
-                ws.send(JSON.stringify({ type: "chat-input-error", requestId, message: error instanceof Error ? error.message : "Image is unavailable" }));
-                break;
-              }
-              const prompt = withImagePaths(text, paths);
-              const terminalText = `\x1b[200~${prompt.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")}\x1b[201~`;
-              try {
-                targetPty.write(terminalText);
-              } catch {
-                ws.send(JSON.stringify({ type: "chat-input-error", requestId, message: "Could not send to the terminal" }));
-                break;
-              }
-              session.lastInputTime = Date.now();
-
-              // Keep Return separate from the text. Sending both in one PTY
-              // packet makes Codex and Claude treat the message as a paste with
-              // a trailing newline instead of a submitted prompt.
-              setTimeout(() => {
-                try {
-                  if (session.pty !== targetPty) throw new Error("Session ended before submission");
-                  targetPty.write("\r");
-                  if (ws.readyState === 1) ws.send(JSON.stringify({ type: "chat-input-accepted", requestId }));
-                  scheduleSessionTitleGeneration(sessionId, text);
-                } catch {
-                  if (ws.readyState === 1) ws.send(JSON.stringify({ type: "chat-input-error", requestId, message: "Submission failed. Check Terminal before retrying." }));
-                }
-              }, 80);
+              void submitSessionChat(sessionId, msg.data, msg.attachments).then(() => {
+                if (ws.readyState === 1) ws.send(JSON.stringify({ type: "chat-input-accepted", requestId }));
+              }).catch(error => {
+                if (ws.readyState === 1) ws.send(JSON.stringify({ type: "chat-input-error", requestId, message: error.message }));
+              });
               break;
             }
             case "input":

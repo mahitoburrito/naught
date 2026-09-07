@@ -6,10 +6,10 @@ sharing, personal settings, and agent permissions. Local cards stay local.
 The browser at `/multiplayer` uses the same card component and canvas controls.
 
 This build starts from the current desktop branch (`d91a862`) plus all eight
-working-tree edits in `chat-desktop-light`. The chat, focus view, session list,
-stylesheet, native card component and Electron window are preserved exactly.
+working-tree edits in `chat-desktop-light`. The focus view, session list, stylesheet, native card component and Electron
+window retain the existing edits. The chat adds one small Share button.
 The desktop integration adds a People button, a Shared area and its session cards,
-and the multiplayer panel; it does not replace those existing UI files.
+and account dialogs. Shared sessions render the same SessionChat component.
 
 Example: Ash opens a Claude session for Mahit. Mahit owns it. Ash cannot see it
 until Mahit shares it back.
@@ -22,12 +22,13 @@ sessions go there; each person still sees only sessions they can access. Moving
 a card never changes its access. Removing the last share returns it to private.
 Existing local cards keep their positions and current desktop styling.
 
-**Send / Share → Send to shared workspace** shares that one session and adds an
-OpenUI inbox alert for the chosen person. It starts with watch access; control is
-an explicit choice. Online users get a toast on the next refresh (within about
-2.5 seconds). Offline users see the saved alert when they next sign in. Opening
-an alert goes to that card and marks it read. Revoking access removes both the
-card and its inbox entries. No email or Slack message is sent.
+Use the small **Share** button inside your chat, pick a person, and press Share.
+They open the exact same conversation, with the same agent and messages.
+Everyone who can see the session can prompt it; there is no separate view-only
+mode. Sharing does not start a new agent or copy a task note to another session.
+Online users get an OpenUI alert on the next refresh (within about 2.5 seconds).
+Offline users see the saved alert when they next sign in. Revoking access removes
+both the card and its inbox entries. No email or Slack message is sent.
 
 Example: “send this to Mahit” puts the chosen session in Shared and adds “Ash
 sent you a session” to Mahit's inbox. His other private cards stay hidden.
@@ -40,7 +41,8 @@ npm run multiplayer:image
 npm run multiplayer
 ```
 
-Docker Desktop must be running. The account service binds to loopback port 6978.
+Docker Desktop is needed for new isolated workspaces. Sharing an existing local
+chat does not need Docker. The account service binds to loopback port 6978.
 Opening the desktop's People button also starts it if it is not running. First
 setup in the desktop uses a one-time key stored privately on the host. Choose
 your own username and password; invite the second person from People.
@@ -66,11 +68,11 @@ point, local canvas and storage.
 
 - Sessions are private by default. The account service never lists another
   person's private sessions, even to the workspace host account.
-- The session owner can grant watch or control access to named members.
-  Revocation closes their live sockets; it cannot erase what they already saw.
-- Only one browser connection has terminal control. Other viewers cannot type
-  or resize it. An automation tool cannot interrupt a person holding control.
-- Each session has separate Docker volumes for its home and workspace. No host
+- The session owner shares with named members. Everyone shared in can read and
+  prompt. Revocation closes live sockets; it cannot erase what they already saw.
+- Chat submissions are serialized so two people cannot mix their messages. The
+  shared chat channel does not accept raw terminal keys or host startup approvals.
+- Each newly created isolated session has separate Docker volumes for its home and workspace. No host
   folders, cloud credentials, SSH keys, Docker socket, or agent credentials are
   mounted or copied. Clone the intended repository inside the session.
 - Each agent starts behind a fail-closed firewall and a per-session HTTPS proxy.
@@ -85,19 +87,20 @@ point, local canvas and storage.
   in account. Instructions apply to new sessions. Pausing preserves files;
   deleting a session deletes its files and login.
 
-This protects laptop files and separates app accounts. It is not end-to-end
-encryption or protection against the computer administrator: whoever controls
-Docker and the host can inspect its containers. A trusted HTTPS proxy can also
-see the web traffic it terminates. For privacy from both laptop owners, run the
-account service and containers on a separately administered host.
+Existing local chats stay on their original host. The gateway forwards only that
+shared conversation, scoped image attachments and chat prompts. It never proxies
+arbitrary host files, raw local terminals or unrelated sessions. Only the host's
+local account can publish a local session. Removing a local share does not delete
+or stop its original agent.
 
-Watch shares screen/history, which may contain secrets. Control shares all files
-and any credentials stored **inside that session**. Use a separate or scoped
-agent/repository login there. Existing unrestricted local terminals cannot be
-shared directly. The send tool can instead create a fresh isolated handoff with
-only an explicit task note. It does not copy the local transcript, files,
-credentials, or personal instructions. The note appears in the session pane and
-in `HANDOFF.md` for the new agent. Log in to the agent inside its sandbox.
+**A shared local agent retains its existing access.** A teammate can ask it to
+read or change files that this agent can access. This is a chat permission
+boundary, not a filesystem sandbox around an existing agent. For a separate
+filesystem boundary, create an isolated workspace. Those agents need their own
+login before use; host logins are not copied.
+
+The host administrator can inspect stored data and containers. This is not
+end-to-end encryption or privacy from that administrator.
 
 ## Agent tools
 
@@ -125,14 +128,14 @@ The companion stdio MCP server is `openui-multiplayer-mcp`. It exposes:
 | Tool | Purpose |
 | --- | --- |
 | `openui_context` | Current OpenUI session identity; no guessing |
-| `openui_send_session` | Send one session or a local task note to a named person, Shared, and their inbox |
+| `openui_send_session` | Share the same chat with a named person and notify their inbox |
 | `openui_inbox` | Your session alerts, filtered by current access |
 | `session_list` | Visible sessions only |
 | `member_list` | Member IDs and usernames |
 | `session_create` | Private session for yourself or a teammate |
 | `session_share` / `session_revoke` | Owner-chosen access |
 | `session_rename` / `session_pause` | Title, pause and resume |
-| `session_input` | Input when no person holds control |
+| `session_input` | Prompt a visible shared chat |
 | `session_delete` | Explicitly confirmed deletion |
 | `preferences_get` / `preferences_set` | Your own settings |
 | `canvas_layout` | Your own card positions |
@@ -142,18 +145,18 @@ not another messaging app. Local agents inherit `OPENUI_SESSION_ID` from OpenUI;
 `openui_context` reads that binding, and `openui_send_session` uses it when the ID
 is omitted. If there is no binding, the agent must ask which session to send.
 An explicit isolated session ID must come from `session_list` and belong to you.
-The Send switch is required; local handoffs also require Open. Retrying the same
-handoff reuses its sandbox and unread alert. Keep account tools on each person's
+Only the Send switch is required to share an existing chat. Retrying reuses the
+same session grant and unread alert. Keep account tools on each person's
 own computer: agents inside shared sandboxes do not receive account-wide keys.
 
 Example local-agent call after the user asks to send the task:
 
 ```json
-{"with":"mahit","name":"Fix login","message":"The login button needs a loading state."}
+{"with":"mahit"}
 ```
 
-Use `openui_send_session` with those arguments. Add `"permission":"control"`
-only when the user asks to let Mahit work in the shared terminal.
+Use `openui_send_session` with those arguments. Mahit sees the same chat and can
+reply immediately.
 
 ## Verification
 
@@ -166,7 +169,7 @@ npx tsc --noEmit -p client/tsconfig.json
 
 The API tests cover accounts, private visibility in both directions, creation for
 a teammate, saved settings/layouts, invite replay, live sharing/revocation,
-single-controller input, logout, hashed secrets, agent scope checks, the real
+same-conversation prompts, no raw local terminal access, logout, hashed secrets, agent scope checks, the real
 CLI, and blocked host file routes. The Docker test checks real file and network
 isolation, dropped privileges, agent binaries, provider reachability and PTY use.
 The tunnel check tests HTTPS cookies, login, blocked host file routes, WebSocket

@@ -1,3 +1,4 @@
+import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useChatAttachments } from "./chat/useChatAttachments";
 import { ToolActivity, groupMessages } from "./chat/ToolActivity";
 import { useChatTransport } from "./chat/useChatTransport";
@@ -19,6 +20,8 @@ interface SessionChatProps {
   agentName: string;
   agentColor: string;
   showHeader?: boolean;
+  sharedAccount?: string;
+  onShare?: () => void;
 }
 
 function isProbeResearchTool(message: ChatMessage): boolean {
@@ -43,7 +46,7 @@ function probeResearchTarget(message: ChatMessage): { run?: string; metric?: str
 }
 
 export const SessionChat = memo(function SessionChat(props: SessionChatProps) {
-  return <SessionConversation key={props.sessionId} {...props} />;
+  return <SessionConversation key={`${props.sharedAccount || "local"}:${props.sessionId}`} {...props} />;
 });
 
 function SessionConversation({
@@ -55,14 +58,16 @@ function SessionConversation({
   agentName,
   agentColor,
   showHeader = true,
+  sharedAccount,
+  onShare,
 }: SessionChatProps) {
-  const transport = useChatTransport(sessionId);
-  const images = useChatAttachments(sessionId);
+  const transport = useChatTransport(sessionId, sharedAccount);
+  const images = useChatAttachments(sessionId, sharedAccount);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ name: string; url: string } | null>(null);
   const { messages, pending: optimisticMessages, state: chatState, connected, working: transcriptWorking, startupPrompt, error: sendError } = transport;
-  const draftKey = `openui-chat-draft:${sessionId}`;
+  const draftKey = `openui-chat-draft:${sharedAccount ? `${sharedAccount}:` : ""}${sessionId}`;
   const [draft, setDraft] = useState(() => {
     try { return sessionStorage.getItem(draftKey) || ""; } catch { return ""; }
   });
@@ -141,7 +146,7 @@ function SessionConversation({
   );
 
   useEffect(() => {
-    if (!linkHistoryHydratedRef.current || chatState !== "ready") return;
+    if (sharedAccount || !linkHistoryHydratedRef.current || chatState !== "ready") return;
 
     const newProbeMessages = messages.filter(
       (message) =>
@@ -162,8 +167,8 @@ function SessionConversation({
   }, [chatState, messages]);
 
   const openChatLink = useCallback(
-    (url: string) => openBrowserUrl(url, "chat-click"),
-    [openBrowserUrl],
+    (url: string) => sharedAccount ? window.open(url, "_blank", "noopener,noreferrer") : openBrowserUrl(url, "chat-click"),
+    [openBrowserUrl, sharedAccount],
   );
 
   const send = (event: FormEvent) => {
@@ -279,6 +284,7 @@ function SessionConversation({
           <div className="chat-composer-footer">
             <button type="button" className="chat-attach" aria-label="Attach images" title="Add images, paste, or drop them here" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
             <span className="chat-directory" title={directory}><Codicon name="folder" size={13} /><span>{directory.split(/[\\/]/).filter(Boolean).pop() || directory}</span></span>
+            {(!sharedAccount || onShare) && <button type="button" className="chat-attach" aria-label="Share session" title="Share this chat" onClick={onShare || (() => useMultiplayerUI.getState().share({ id: sessionId, name: String(useStore.getState().nodes.find(node => node.data.sessionId === sessionId)?.data.customName || agentName), local: true }))}><Codicon name="link-external" size={17} /></button>}
             <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
           </div>
         </div>

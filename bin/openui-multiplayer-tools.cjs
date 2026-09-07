@@ -2,30 +2,26 @@
 const { readFileSync, lstatSync } = require("node:fs");
 const { join } = require("node:path");
 const { homedir } = require("node:os");
-const { createHash } = require("node:crypto");
 
 const string = description => ({ type: "string", description });
 const tool = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: "object", properties, required, additionalProperties: false } });
 const sessionId = string("The exact visible session ID returned by session_list.");
 const tools = [
   tool("openui_context", "Identify the current OpenUI session so 'this session' is unambiguous. Use before sending a session when its ID is not given. Never guess from another session's title."),
-  tool("openui_send_session", "In OpenUI, 'send this to Mahit', 'share this session', or 'put this in our shared workspace' means THIS tool, not Slack or email. Shares only the chosen session with the named person, puts it in the Shared area on both canvases, and adds an OpenUI notification. Sessions remain private until the user asks. Omit sessionId to use the current OpenUI session. For a local laptop session, supply a short task note and name: only that note goes into a fresh isolated shared session; no laptop files, credentials, live terminal or full transcript are copied. Watch is the default; choose control only if the user asks to let them work in it.", {
-    sessionId: string("Optional exact session ID; defaults to the current OpenUI session from openui_context."),
+  tool("openui_send_session", "Share the SAME OpenUI chat with a named teammate, place it on the Shared canvas, and notify their OpenUI inbox. Everyone with access can read and prompt this agent. The agent keeps its current access; other sessions and host file browsing are not opened. Use when the user says 'send this to Mahit'. Never share by default. Omit sessionId to use the current OpenUI session.", {
+    sessionId: string("Optional exact session ID; defaults to this OpenUI session."),
     with: string("Exact teammate username or member ID, e.g. mahit"),
-    permission: { type: "string", enum: ["view", "control"], default: "view" },
-    message: string("A short handoff note. Required for a local session. Include only task context the user wants to send; never credentials."),
-    name: string("Title for the shared handoff; required for a local session."),
-    agent: { type: "string", enum: ["claude", "codex"], default: "codex" },
+    message: string("Optional note in their OpenUI notification."),
   }, ["with"]),
   tool("openui_inbox", "Read your OpenUI session notifications. Includes only sessions you can still access; use their sessionId to open them."),
   tool("session_list", "List only your sessions and those explicitly shared with you."),
   tool("member_list", "List workspace people without exposing their private sessions or preferences."),
   tool("session_create", "Create a private isolated agent workspace for yourself or a teammate. Creating for a teammate gives you no access until they share it back.", { name: string("Session title"), agent: { type: "string", enum: ["claude", "codex"] }, for: string("Optional exact username or member ID") }, ["name", "agent"]),
-  tool("session_share", "Share one session you own. Watch reveals its history; control also reveals files and credentials inside that sandbox. Never share without the user's instruction.", { sessionId, with: string("Exact username or member ID"), permission: { type: "string", enum: ["view", "control"] } }, ["sessionId", "with", "permission"]),
+  tool("session_share", "Share this same chat with a teammate. They can read and prompt. Use only when the user asks.", { sessionId, with: string("Exact username or member ID") }, ["sessionId", "with"]),
   tool("session_revoke", "Remove one person's access to a session you own and disconnect them immediately.", { sessionId, with: string("Exact username or member ID") }, ["sessionId", "with"]),
   tool("session_rename", "Rename one session you own.", { sessionId, name: string("New title") }, ["sessionId", "name"]),
   tool("session_pause", "Pause or resume one session you own without deleting its files.", { sessionId, paused: { type: "boolean" } }, ["sessionId", "paused"]),
-  tool("session_input", "Send text to a session you own or may control. Fails while a person has control. Use only for the user's requested work.", { sessionId, text: string("Terminal text"), submit: { type: "boolean", default: false } }, ["sessionId", "text"]),
+  tool("session_input", "Prompt a visible shared chat using the same agent. Use only for the user's requested work.", { sessionId, text: string("Chat message"), submit: { type: "boolean", default: false } }, ["sessionId", "text"]),
   tool("session_delete", "Delete a session you own, including its sandbox files and login. Requires explicit user instruction; cannot be undone.", { sessionId, confirmDelete: { type: "boolean", const: true } }, ["sessionId", "confirmDelete"]),
   tool("preferences_get", "Get your own appearance and agent defaults."),
   tool("preferences_set", "Update your own appearance and future-session instructions; nobody else's settings change.", { theme: { type: "string", enum: ["dark", "light"] }, fontSize: { type: "integer", minimum: 11, maximum: 24 }, instructions: string("Instructions for new sessions"), model: string("Agent model, or empty for default") }, ["theme", "fontSize", "instructions", "model"]),
@@ -48,7 +44,7 @@ async function call(name, args = {}) {
     app: "OpenUI", currentSessionId: currentId || null,
     kind: currentId ? currentId.startsWith("mp-") ? "isolated" : "local" : "unknown",
     sendTool: "openui_send_session",
-    instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Local sessions send only an explicit task note to a fresh sandbox. If currentSessionId is null, ask which session; never guess or use the most recent one.",
+    instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Sharing opens the same conversation, and anyone with access can prompt. If currentSessionId is null, ask which session; never guess or use the most recent one.",
   };
   if (name === "openui_send_session" && !args.sessionId && !currentId) throw new Error("No current OpenUI session. Ask which session to send, then supply its exact ID from session_list.");
   const auth = identity();
@@ -70,21 +66,19 @@ async function call(name, args = {}) {
     case "openui_send_session": {
       const sourceId = args.sessionId || currentId;
       const userId = await member(args.with);
-      const permission = args.permission ?? "view";
-      if (/^mp-[a-f0-9-]{36}$/.test(sourceId)) return request(`/sessions/${sourceId}/send`, "POST", { userId, permission, message: args.message ?? "" });
-      if (sourceId !== currentId || !currentId) throw new Error("Only the current local session can create a handoff. Use openui_context to check it.");
-      if (!args.message?.trim() || !args.name?.trim()) throw new Error("Give the local session a short name and task note. Only that note will be copied; the laptop terminal stays private.");
-      const handoffKey = createHash("sha256").update(JSON.stringify([sourceId, userId, args.name, args.message, args.agent ?? "codex", permission])).digest("hex");
-      return request("/handoffs", "POST", { userId, permission, name: args.name, message: args.message, agent: args.agent ?? "codex", handoffKey });
+      if (/^mp-[a-f0-9-]{36}$/.test(sourceId)) return request(`/sessions/${sourceId}/send`, "POST", { userId, message: args.message ?? "" });
+      if (sourceId !== currentId || !currentId) throw new Error("Only the current local session can be shared. Use openui_context to check it.");
+      if (!/^[A-Za-z0-9_-]+$/.test(sourceId)) throw new Error("Invalid current session ID");
+      return request(`/local-sessions/${encodeURIComponent(sourceId)}/share`, "POST", { userId, message: args.message ?? "" });
     }
     case "session_list": return request("/sessions");
     case "member_list": return request("/members");
     case "session_create": return request("/sessions", "POST", { name: args.name, agent: args.agent, userId: args.for ? await member(args.for) : undefined });
-    case "session_share": return request(`/sessions/${id}/shares/${await member(args.with)}`, "PUT", { permission: args.permission });
+    case "session_share": return request(`/sessions/${id}/shares/${await member(args.with)}`, "PUT", { permission: "prompt" });
     case "session_revoke": return request(`/sessions/${id}/shares/${await member(args.with)}`, "DELETE");
     case "session_rename": return request(`/sessions/${id}`, "PATCH", { name: args.name });
     case "session_pause": return request(`/sessions/${id}`, "PATCH", { paused: args.paused });
-    case "session_input": return request(`/sessions/${id}/input`, "POST", { text: args.text, submit: args.submit === true });
+    case "session_input": return request(`/sessions/${id}/prompt`, "POST", { text: args.text });
     case "session_delete": if (args.confirmDelete !== true) throw new Error("Confirm deletion explicitly"); return request(`/sessions/${id}`, "DELETE");
     case "preferences_get": { const me = await request("/me"); return me.preferences; }
     case "preferences_set": return request("/preferences", "PUT", args);

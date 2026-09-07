@@ -1,4 +1,5 @@
 import { bodyLimit } from "hono/body-limit";
+import { submitSessionChat } from "../services/chatSubmission";
 import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatImages } from "../services/chatAttachments";
 import { parseClaudeConversation, parseCodexConversation } from "../services/chatTranscript";
 import { Hono } from "hono";
@@ -1807,6 +1808,13 @@ apiRoutes.get("/sessions", (c) => {
   return c.json(sessionList);
 });
 
+apiRoutes.post("/sessions/:sessionId/prompt", bodyLimit({ maxSize: 65536 }), async c => {
+  try {
+    const input = await c.req.json();
+    await submitSessionChat(c.req.param("sessionId"), input.text, input.attachments);
+    return c.json({ ok: true });
+  } catch (error) { return c.json({ error: error instanceof Error ? error.message : "Message could not be sent" }, 409); }
+});
 apiRoutes.get("/sessions/:sessionId/messages", (c) => {
   const sessionId = c.req.param("sessionId");
   const session = sessions.get(sessionId);

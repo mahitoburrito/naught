@@ -1,3 +1,6 @@
+import { basename } from "path";
+import { parseClaudeConversation, parseCodexConversation } from "./chatTranscript";
+import { saveChatImage, readChatImage, resolveChatImages, withImagePaths, IMAGE_PROMPT_LABEL } from "./chatAttachments";
 import { execFile } from "child_process";
 import * as pty from "node-pty";
 import { promisify } from "util";
@@ -81,6 +84,53 @@ export class MultiplayerSandbox {
     this.terminals.set(id, terminal);
     terminal.onData(data => { this.buffers.set(id, ((this.buffers.get(id) || "") + data).slice(-128000)); this.onOutput?.(id, data); });
     terminal.onExit(() => { if (this.terminals.get(id) === terminal) this.terminals.delete(id); this.onExit?.(id); });
+  }
+  private async agentRunning(id: string, agent: string) {
+    const command = await docker(["exec", "--user=1000:1000", sandboxNames(id).container, "tmux", "display-message", "-p", "-t", "workspace", "#{pane_current_command}"]);
+    return agent === "claude" ? /^(claude|node)$/.test(command) : /^(codex|node)$/.test(command);
+  }
+  async messages(id: string, agent: string) {
+    const root = agent === "claude" ? "/home/node/.claude/projects" : "/home/node/.codex/sessions";
+    const raw = await docker(["exec", "--user=1000:1000", sandboxNames(id).container, "node", "-e", `
+      const fs=require('fs'),path=require('path');let latest,seen=0;
+      function walk(dir,depth=0){if(depth>6||seen>10000)return;for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(++seen>10000)break;const p=path.join(dir,e.name);if(e.isDirectory())walk(p,depth+1);else if(e.isFile()&&e.name.endsWith('.jsonl')){const st=fs.statSync(p);if(!latest||st.mtimeMs>latest.time)latest={path:p,time:st.mtimeMs,size:st.size};}}}
+      if(fs.existsSync(process.argv[1]))walk(process.argv[1]);if(latest){const fd=fs.openSync(latest.path,'r'),start=Math.max(0,latest.size-500000),b=Buffer.alloc(latest.size-start);fs.readSync(fd,b,0,b.length,start);fs.closeSync(fd);const text=b.toString();process.stdout.write(start?text.slice(text.indexOf('\\n')+1):text);}
+    `, root]);
+    const parsed = agent === "claude" ? { messages: parseClaudeConversation(raw), working: undefined } : parseCodexConversation(raw);
+    const messages = parsed.messages.map(message => {
+      if (message.role !== "user" || !message.text?.includes(IMAGE_PROMPT_LABEL)) return message;
+      const split = message.text.lastIndexOf(IMAGE_PROMPT_LABEL);
+      const attachments = message.text.slice(split + IMAGE_PROMPT_LABEL.length).split("\n").filter(path => /^\/workspace\/\.openui-images\/[a-f0-9-]{36}\.(png|jpg|gif|webp)$/.test(path)).map((path, index) => ({ id: basename(path), name: `Image ${index + 1}`, filePath: "", url: "" }));
+      return attachments.length ? { ...message, text: message.text.slice(0, split), attachments } : message;
+    });
+    const running = await this.agentRunning(id, agent);
+    return { available: !!raw || running, state: raw || running ? "ready" : "connecting", messages, working: parsed.working };
+  }
+  async prompt(id: string, agent: string, text: string, attachments: string[] = []) {
+    if (!await this.agentRunning(id, agent)) throw new MultiplayerError("Open the agent on its host first", 409);
+    const paths = resolveChatImages(id, attachments).map(path => `/workspace/.openui-images/${basename(path)}`);
+    await this.attach(id);
+    this.input(id, `\x1b[200~${withImagePaths(text, paths).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")}\x1b[201~`);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    this.input(id, "\r");
+  }
+  async upload(id: string, form: FormData) {
+    const file = form.get("image");
+    if (!file || typeof file === "string") throw new MultiplayerError("Choose an image");
+    const attachment = await saveChatImage(id, file);
+    const container = sandboxNames(id).container;
+    await docker(["exec", "--user=1000:1000", container, "mkdir", "-p", "/workspace/.openui-images"]);
+    // Stream only the explicitly uploaded image as data. No root helper or host mount.
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(DOCKER, ["exec", "-i", "--user=1000:1000", container, "node", "-e", "const fs=require('fs');const target=fs.createWriteStream(process.argv[1],{flags:'wx',mode:384});process.stdin.pipe(target);target.on('error',()=>process.exit(1));", `/workspace/.openui-images/${attachment.id}`], { timeout: 20000, maxBuffer: 1024 * 1024 }, error => error ? reject(error) : resolve());
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(readChatImage(id, attachment.id).bytes);
+    });
+    return { attachment };
+  }
+  async image(id: string, imageId: string) {
+    const { bytes, type } = readChatImage(id, imageId);
+    return new Response(new Uint8Array(bytes), { headers: { "Content-Type": type } });
   }
   replay(id: string) { return this.buffers.get(id) || ""; }
   input(id: string, data: string) { this.terminals.get(id)?.write(data); }

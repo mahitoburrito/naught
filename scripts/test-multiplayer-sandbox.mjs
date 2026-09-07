@@ -2,11 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { rm } from "node:fs/promises";
+import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { MultiplayerSandbox } from "../dist/electron/server/services/multiplayerSandbox.js";
 const exec = promisify(execFile);
 const docker = async args => (await exec("docker", args, { timeout: 15000, maxBuffer: 1024 * 1024 })).stdout.trim();
 test("real sandbox isolates files, privileges and host network; AI egress works", { timeout: 120000 }, async () => {
+  let imageDirectory;
   const sandbox = new MultiplayerSandbox(); const id = `mp-${randomUUID()}`;
   try {
     const note = "Fix login. Literal text: $(touch /workspace/should-not-exist) `whoami`";
@@ -42,5 +45,14 @@ test("real sandbox isolates files, privileges and host network; AI egress works"
     sandbox.input(id, "printf 'sandbox-terminal-ok\\n'\r");
     for (let i = 0; i < 30 && !output.join("").includes("sandbox-terminal-ok"); i++) await new Promise(resolve => setTimeout(resolve, 100));
     assert.ok(output.join("").includes("sandbox-terminal-ok"), "browser terminal can use the container");
-  } finally { sandbox.close(); await sandbox.remove(id); }
+    await assert.rejects(sandbox.prompt(id, "codex", "Do not run this in a shell"), /Open the agent/);
+    const transcript = JSON.stringify({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:"Shared conversation"}]}}) + "\n";
+    await run(["node", "-e", "const fs=require('fs');fs.mkdirSync('/home/node/.codex/sessions',{recursive:true});fs.writeFileSync('/home/node/.codex/sessions/test.jsonl',process.argv[1]);", transcript]);
+    assert.ok((await sandbox.messages(id, "codex")).messages.some(message => message.text === "Shared conversation"));
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+    const form = new FormData(); form.append('image', new File([png], 'test.png', {type:'image/png'}));
+    const uploaded = await sandbox.upload(id, form); imageDirectory = dirname(uploaded.attachment.filePath);
+    assert.equal(await run(["node", "-e", "process.stdout.write(require('fs').readFileSync(process.argv[1]).toString('base64'))", `/workspace/.openui-images/${uploaded.attachment.id}`]), png.toString('base64'));
+    assert.deepEqual(Buffer.from(await (await sandbox.image(id, uploaded.attachment.id)).arrayBuffer()), png);
+  } finally { sandbox.close(); await sandbox.remove(id); if (imageDirectory) await rm(imageDirectory, {recursive:true,force:true}); }
 });

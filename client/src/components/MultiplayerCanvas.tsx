@@ -6,21 +6,24 @@ import { AgentNodeCard } from "./AgentNode/AgentNodeCard";
 import { useStore } from "../stores/useStore";
 
 export type CanvasArea = "private" | "shared";
-export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; permission: "owner" | "view" | "control"; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
+export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
 export const SHARED_AREA_ID = "mp-shared-area";
 export const isMultiplayerNode = (node: { type?: string }) => node.type === "multiplayer" || node.type === "multiplayerArea";
 export const sessionArea = (session: MultiplayerCanvasSession): CanvasArea => session.area || (session.permission !== "owner" || Object.keys(session.sharedWith || {}).length ? "shared" : "private");
 export const useMultiplayerUI = create<{
   open: boolean; inboxOpen: boolean; activeId: string | null; name: string | null; count: number; unread: number;
   area: CanvasArea; navigation: number;
+  shareTarget: { id: string; name: string; local?: boolean } | null;
+  share: (target: { id: string; name: string; local?: boolean }) => void;
   show: () => void; select: (id: string | null) => void; navigate: (area: CanvasArea) => void;
 }>(set => ({ open: false, inboxOpen: false, activeId: null, name: null, count: 0, unread: 0, area: "private", navigation: 0,
-  show: () => set({ open: true }), select: activeId => set({ activeId }), navigate: area => set(state => ({ area, navigation: state.navigation + 1 })) }));
+  shareTarget: null, share: shareTarget => set({ shareTarget, open: true }),
+  show: () => set({ open: true, shareTarget: null }), select: activeId => set({ activeId }), navigate: area => set(state => ({ area, navigation: state.navigation + 1 })) }));
 
 export function MultiplayerNode({ data, selected }: NodeProps) {
   const session = data.session as MultiplayerCanvasSession;
   const isPrivate = sessionArea(session) === "private";
-  const access = session.paused ? "Paused" : session.permission === "owner" ? isPrivate ? "Private · Only you" : "Shared by you" : session.ownerName + " · " + (session.permission === "view" ? "watch" : "control");
+  const access = session.paused ? "Paused" : session.permission === "owner" ? isPrivate ? "Private · Only you" : "Shared by you" : "Shared by " + session.ownerName;
   const open = () => { useStore.getState().setSidebarOpen(false); useMultiplayerUI.getState().select(session.id); };
   return <div className="multiplayer-card group relative" onDoubleClick={open} title={access + " · Double-click to open"}>
     <AgentNodeCard selected={!!selected} displayColor={session.agent === "claude" ? "#D97757" : "#7A9DFF"} displayName={session.name} agentId={session.agent} status="idle" cwd={access} />

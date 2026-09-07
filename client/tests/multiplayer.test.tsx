@@ -41,7 +41,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("WebSocket", class { static OPEN = 1; close() {} });
   useStore.setState({ nodes: [], sessions: new Map(), viewMode: "canvas" });
-  useMultiplayerUI.setState({ open: false, inboxOpen: false, activeId: null, name: null, unread: 0, area: "private" });
+  useMultiplayerUI.setState({ open: false, inboxOpen: false, activeId: null, shareTarget: null, name: null, unread: 0, area: "private" });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 async function flush() { await act(async () => { for (let n = 0; n < 10; n++) await Promise.resolve(); }); }
@@ -57,6 +57,7 @@ it("shows a saved handoff alert, opens that shared session, and drops it when ac
     if (path.endsWith("/me")) body = me;
     if (path.endsWith("/sessions")) body = visible;
     if (path.endsWith("/members")) body = [me.user];
+    if (path.endsWith("/messages")) body = { state: "ready", messages: [{ id: "m1", role: "user", text: "Review the button" }], working: false };
     if (path.endsWith("/health")) body = { ready: true };
     if (path.endsWith("/notifications")) body = inbox;
     if (path.endsWith("/notifications/notification") && options?.method === "PATCH") inbox = inbox.map(item => ({ ...item, readAt: 2 }));
@@ -70,10 +71,27 @@ it("shows a saved handoff alert, opens that shared session, and drops it when ac
   expect(useMultiplayerUI.getState().area).toBe("shared");
   expect(useMultiplayerUI.getState().activeId).toBe("sent");
   expect(screen.getByText("Review the button")).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Message Codex" })).toBeTruthy();
+  expect(screen.queryByText("Take control")).toBeNull();
   expect(useMultiplayerUI.getState().unread).toBe(0);
   visible = []; inbox = [];
   await act(async () => vi.advanceTimersByTime(2500)); await flush();
   expect(screen.queryByText("Fix login")).toBeNull();
   expect(screen.queryByText("Review the button")).toBeNull();
   expect(useStore.getState().nodes.some(node => node.id === "sent")).toBe(false);
+});
+
+it("shares the current chat with one action and no permission picker", async () => {
+  const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
+  const request = vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.endsWith("/members") ? [me.user, { id: "mahit", name: "Mahit", username: "mahit" }] : path.endsWith("/sessions") || path.endsWith("/notifications") ? [] : path.endsWith("/share") ? { recipientName: "Mahit" } : {} }));
+  vi.stubGlobal("fetch", request);
+  render(<Multiplayer embedded />); await flush();
+  act(() => useMultiplayerUI.getState().share({ id: "native-current", name: "Fix login", local: true })); await flush();
+  expect(screen.getByRole("dialog", { name: "Share session" })).toBeTruthy();
+  expect(screen.getAllByRole("combobox")).toHaveLength(1);
+  expect(screen.queryByText("Can watch")).toBeNull();
+  expect(request.mock.calls.some(([path]) => path.includes("/local-sessions/"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Share", exact: true })); await flush();
+  expect(request).toHaveBeenCalledWith("/api/multiplayer/local-sessions/native-current/share", expect.objectContaining({ method: "POST", body: JSON.stringify({ userId: "mahit" }) }));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

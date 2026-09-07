@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { reconcilePending, type ChatAttachment, type ChatMessage, type ChatResponse, type PendingMessage } from "./chatModel";
 
-export function useChatTransport(sessionId: string) {
+export function useChatTransport(sessionId: string, sharedAccount?: string) {
+  const prefix = sharedAccount ? "/api/multiplayer/sessions" : "/api/sessions";
+  const storageId = sharedAccount ? `${sharedAccount}:${sessionId}` : sessionId;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const pendingKey = `openui-chat-pending:${sessionId}`;
+  const pendingKey = `openui-chat-pending:${storageId}`;
   const [pending, setPending] = useState<PendingMessage[]>(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(pendingKey) || "[]");
@@ -43,8 +45,12 @@ export function useChatTransport(sessionId: string) {
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 8000);
       try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, { cache: "no-store", signal: controller.signal, headers: etag ? { "If-None-Match": etag } : {} });
+        const response = await fetch(`${prefix}/${encodeURIComponent(sessionId)}/messages`, { cache: "no-store", signal: controller.signal, headers: etag ? { "If-None-Match": etag } : {} });
         if (response.status === 304) { if (!disposed) setState("ready"); return; }
+        if (sharedAccount && [401, 403, 404].includes(response.status)) {
+          setMessages([]); messagesRef.current = []; setPending([]); setConnected(false); socketRef.current?.close();
+          throw new Error("Access ended");
+        }
         if (!response.ok) throw new Error("Messages unavailable");
         const data = await response.json() as ChatResponse;
         if (disposed) return;
@@ -58,7 +64,7 @@ export function useChatTransport(sessionId: string) {
         }
         setState(data.state);
         setWorking(typeof data.working === "boolean" ? data.working : null);
-        setStartupPrompt(data.startupPrompt || null);
+        setStartupPrompt(sharedAccount ? null : data.startupPrompt || null);
       } catch {
         if (!disposed) setState("unavailable");
       } finally {
@@ -85,12 +91,12 @@ export function useChatTransport(sessionId: string) {
       if (disposed) return;
       clearTimeout(retryTimer);
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const socket = new WebSocket(`${protocol}//${window.location.host}/ws?sessionId=${encodeURIComponent(sessionId)}`);
+      const socket = new WebSocket(`${protocol}//${window.location.host}/ws?sessionId=${encodeURIComponent(sessionId)}${sharedAccount ? "&multiplayer=1&chat=1" : ""}`);
       socketRef.current = socket;
       socket.onopen = () => {
         if (disposed || socketRef.current !== socket) return;
         attempts = 0;
-        setConnected(true);
+        setConnected(!sharedAccount);
         refresh();
       };
       socket.onclose = () => {
@@ -104,6 +110,7 @@ export function useChatTransport(sessionId: string) {
         if (disposed || socketRef.current !== socket) return;
         try {
           const message = JSON.parse(event.data);
+          if (sharedAccount && message.type === "ready") setConnected(true);
           if (message.type === "chat-input-error" || message.type === "chat-input-accepted") {
             const id = message.requestId || awaitingRef.current;
             if (id && id === awaitingRef.current) {
@@ -142,7 +149,7 @@ export function useChatTransport(sessionId: string) {
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [sessionId]);
+  }, [sessionId, sharedAccount, prefix]);
 
   const send = useCallback((text: string, attachments: ChatAttachment[] = []) => {
     const socket = socketRef.current;
@@ -169,7 +176,7 @@ export function useChatTransport(sessionId: string) {
   }, []);
 
   const answerStartup = (data: "\r" | "\x1b") => {
-    if (socketRef.current?.readyState !== WebSocket.OPEN) return;
+    if (sharedAccount || socketRef.current?.readyState !== WebSocket.OPEN) return;
     try {
       socketRef.current.send(JSON.stringify({ type: "input", data }));
       setStartupPrompt(null);

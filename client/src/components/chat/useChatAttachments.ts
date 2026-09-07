@@ -3,8 +3,9 @@ import type { ChatAttachment } from "./chatModel";
 
 export interface DraftImage { id: string; name: string; url: string; status: "uploading" | "ready" | "failed"; attachment?: ChatAttachment; error?: string }
 const TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-export function useChatAttachments(sessionId: string) {
-  const key = `openui-chat-images:${sessionId}`;
+export function useChatAttachments(sessionId: string, sharedAccount?: string) {
+  const prefix = sharedAccount ? "/api/multiplayer/sessions" : "/api/sessions";
+  const key = `openui-chat-images:${sharedAccount ? `${sharedAccount}:` : ""}${sessionId}`;
   const [images, setImages] = useState<DraftImage[]>(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(key) || "[]");
@@ -45,7 +46,7 @@ export function useChatAttachments(sessionId: string) {
       update((items) => [...items, { id, name: file.name || "Image", url, status: "uploading" }]);
       const form = new FormData(); form.append("image", file);
       const timer = setTimeout(() => controller.abort(), 30_000);
-      void fetch(`/api/sessions/${encodeURIComponent(sessionId)}/upload-image`, { method: "POST", body: form, signal: controller.signal }).then(async (response) => {
+      void fetch(`${prefix}/${encodeURIComponent(sessionId)}/upload-image`, { method: "POST", body: form, signal: controller.signal }).then(async (response) => {
         const data = await response.json();
         if (!response.ok || !data.attachment?.id || !data.attachment?.url) throw new Error(data.error || "Could not attach this image. Remove it and try again.");
         if (mounted.current) update((items) => items.map((item) => item.id === id ? { ...item, status: "ready", url: data.attachment.url, attachment: data.attachment } : item));

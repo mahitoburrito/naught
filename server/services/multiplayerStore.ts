@@ -27,7 +27,8 @@ export interface SessionGrant {
   createdAt: number;
   name: string;
   agent: "claude" | "codex";
-  sharedWith: Record<string, "view" | "control">;
+  sharedWith: Record<string, "view" | "prompt" | "control">;
+  localSessionId?: string;
   paused?: boolean;
   handoff?: string;
   handoffKey?: string;
@@ -218,7 +219,11 @@ export class MultiplayerStore {
   }
   canControl(user: MultiplayerUser, sessionId: string) {
     const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
-    return !!grant && (grant.userId === user.id || grant.sharedWith[user.id] === "control");
+    return !!grant && !grant.localSessionId && (grant.userId === user.id || grant.sharedWith[user.id] === "control");
+  }
+  canPrompt(user: MultiplayerUser, sessionId: string) {
+    const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
+    return this.canAccess(user, sessionId);
   }
   area(sessionId: string): "private" | "shared" {
     const grant = this.state.grants[sessionId];
