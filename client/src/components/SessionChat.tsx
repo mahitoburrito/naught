@@ -60,6 +60,7 @@ function SessionConversation({
   const images = useChatAttachments(sessionId);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [previewImage, setPreviewImage] = useState<{ name: string; url: string } | null>(null);
   const { messages, pending: optimisticMessages, state: chatState, connected, working: transcriptWorking, startupPrompt, error: sendError } = transport;
   const draftKey = `openui-chat-draft:${sessionId}`;
   const [draft, setDraft] = useState(() => {
@@ -113,7 +114,7 @@ function SessionConversation({
   }, []);
 
   const visibleMessages = useMemo(
-    () => [...messages, ...optimisticMessages],
+    () => [...messages, ...optimisticMessages].filter((message) => !(message.role === "system" && message.startup)),
     [messages, optimisticMessages],
   );
   const messageGroups = useMemo(() => groupMessages(visibleMessages), [visibleMessages]);
@@ -234,6 +235,7 @@ function SessionConversation({
                   agentId={agentId}
                   agentColor={agentColor}
                   onOpenLink={openChatLink}
+                  onPreviewImage={setPreviewImage}
                   onInspect={() => { followingRef.current = false; }}
                   onEdit={() => { setDraft(message.text || ""); images.restore(message.attachments || []); transport.dismissPending(message.id); textareaRef.current?.focus(); }}
                 />
@@ -264,27 +266,27 @@ function SessionConversation({
         <div className={`chat-composer ${dragging ? "chat-composer-dragging" : ""}`}>
           {dragging && <div className="chat-drop-hint">Drop images here</div>}
           {images.images.length > 0 && <div className="chat-image-tray" aria-label="Attached images">{images.images.map((image) => <div key={image.id} className="chat-image-draft">
-            <img src={image.url} alt={image.name} />
-            <button type="button" aria-label={`Remove ${image.name}`} onClick={() => images.remove(image.id)}><Codicon name="close" size={12} /></button>
-            <span>{image.status === "uploading" ? "Uploading…" : image.status === "failed" ? "Upload failed" : image.name}</span>
+            <button type="button" className="chat-image-preview-button" aria-label={`Preview ${image.name}`} onClick={() => setPreviewImage(image)}><img src={image.url} alt={image.name} /></button>
+            <button type="button" className="chat-image-remove" aria-label={`Remove ${image.name}`} onClick={() => images.remove(image.id)}><Codicon name="close" size={12} /></button>
+            <span title={image.name}>{image.status === "uploading" ? "Uploading…" : image.status === "failed" ? "Upload failed" : image.name}</span>
             {image.error && <small role="alert">{image.error}</small>}
           </div>)}</div>}
           <textarea ref={textareaRef} aria-label={`Message ${agentName}`} value={draft} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); images.add(files); } }} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               event.preventDefault(); event.currentTarget.form?.requestSubmit();
             }
-          }} rows={2} placeholder={`Message ${agentName}…`} />
+          }} rows={1} placeholder={`Message ${agentName}…`} />
           <div className="chat-composer-footer">
             <button type="button" className="chat-attach" aria-label="Attach images" title="Add images, paste, or drop them here" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
-            <span className="chat-directory" title={directory}><Codicon name="folder" size={13} />{directory.split(/[\\/]/).filter(Boolean).pop() || directory}</span>
-            <span className="chat-composer-hint">Shift + Enter for a new line</span>
-            <button type="submit" className="chat-send" disabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
+            <span className="chat-directory" title={directory}><Codicon name="folder" size={13} /><span>{directory.split(/[\\/]/).filter(Boolean).pop() || directory}</span></span>
+            <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
           </div>
         </div>
         {images.error && <p className="chat-send-error" role="alert">{images.error}</p>}
         {(sendError || draft.trim().length > 12_000) && <p className="chat-send-error" role="alert">{draft.trim().length > 12_000 ? "Message is too long. Please use 12,000 characters or fewer." : sendError}</p>}
       </form>
       </div>
+      {previewImage && <ImagePreview image={previewImage} onClose={() => setPreviewImage(null)} />}
     </section>
   );
 }
@@ -365,6 +367,7 @@ function ConversationMessage({
   agentId,
   agentColor,
   onOpenLink,
+  onPreviewImage,
   onEdit,
   onInspect,
 }: {
@@ -372,6 +375,7 @@ function ConversationMessage({
   agentId: string;
   agentColor: string;
   onOpenLink: (url: string) => void;
+  onPreviewImage: (image: { name: string; url: string }) => void;
   onEdit: () => void;
   onInspect: () => void;
 }) {
@@ -379,7 +383,7 @@ function ConversationMessage({
     return (
       <div className="chat-user-row flex justify-end">
         <div className="chat-user-bubble">
-          {!!message.attachments?.length && <div className="chat-sent-images">{message.attachments.map((image) => <a key={image.id} href={image.url} target="_blank" rel="noreferrer" title={`Open ${image.name}`}><img src={image.url} alt={image.name} /></a>)}</div>}
+          {!!message.attachments?.length && <div className="chat-sent-images">{message.attachments.map((image) => <button key={image.id} type="button" aria-label={`Preview ${image.name}`} onClick={() => onPreviewImage(image)}><img src={image.url} alt={image.name} /></button>)}</div>}
           <p className="m-0 whitespace-pre-wrap break-words">{message.text}</p>
           {message.delivery && <span className="chat-delivery">{message.delivery === "sending" ? "Sending…" : message.delivery === "accepted" ? "Sent · syncing…" : message.delivery === "failed" ? "Not sent" : "Send not confirmed"}{message.delivery === "failed" && <button type="button" onClick={onEdit}>Edit and retry</button>}</span>}
         </div>
@@ -389,10 +393,6 @@ function ConversationMessage({
 
   if (message.role === "tool") {
     return <ToolCallCard message={message} onOpenLink={onOpenLink} onInspect={onInspect} />;
-  }
-
-  if (message.role === "system" && message.startup) {
-    return <SessionStartupMessage startup={message.startup} />;
   }
 
   return (
@@ -405,48 +405,15 @@ function ConversationMessage({
   );
 }
 
-function SessionStartupMessage({ startup }: { startup: NonNullable<ChatMessage["startup"]> }) {
-  const model = startup.model ? friendlyClaudeValue(startup.model) : null;
-  const effort = startup.effort ? `${friendlyClaudeValue(startup.effort)} effort` : null;
-  const permission = startup.permissionMode === "bypassPermissions"
-    ? "Bypass permissions"
-    : startup.permissionMode
-      ? friendlyClaudeValue(startup.permissionMode)
-      : null;
-
+function ImagePreview({ image, onClose }: { image: { name: string; url: string }; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
   return (
-    <section className="rounded-[10px] border border-white/[0.055] bg-white/[0.018] px-4 py-3" aria-label="Session startup">
-      <div className="flex items-center gap-2 text-[11px] text-zinc-400">
-        <Codicon name="debug-start" size={13} className="text-zinc-500" />
-        <strong className="font-medium text-zinc-300">
-          {startup.agentName || "Claude Code"}{startup.version ? ` ${startup.version}` : ""}
-        </strong>
-        <span className="text-zinc-700">ready</span>
-      </div>
-      {(model || effort || permission || startup.cwd) && (
-        <div className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-[10px] text-zinc-600">
-          {model && <span>{model}</span>}
-          {effort && <span>· {effort}</span>}
-          {permission && <span>· {permission}</span>}
-          {startup.cwd && <span className="w-full truncate font-mono" title={startup.cwd}>{startup.cwd}</span>}
-        </div>
-      )}
-      {startup.notices.length > 0 && (
-        <div className="mt-3 space-y-1.5 border-t border-white/[0.045] pt-2.5">
-          {startup.notices.map((notice) => (
-            <p key={notice} className="m-0 text-[10.5px] leading-4 text-zinc-600">{notice}</p>
-          ))}
-        </div>
-      )}
-    </section>
+    <dialog ref={dialog} className="chat-image-dialog" aria-label={`Image preview: ${image.name}`} onClose={onClose} onKeyDown={(event) => event.stopPropagation()} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <header><span>{image.name}</span><button type="button" aria-label="Close image preview" onClick={onClose} autoFocus><Codicon name="close" size={18} /></button></header>
+      <img src={image.url} alt={image.name} />
+    </dialog>
   );
-}
-
-function friendlyClaudeValue(value: string) {
-  return value
-    .replace(/^claude-/i, "Claude ")
-    .replace(/[-_]+/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function MessageMarkdown({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }) {

@@ -64,6 +64,66 @@ describe("done-only notifications", () => {
 });
 
 describe("open chats together", () => {
+  it("keeps one set of chat controls without the title badge or appearance palette", () => {
+    useStore.setState({ sessions: new Map([["a", session("a")]]) });
+    useStore.getState().openSessionsInFocus(["a"]);
+    render(<FocusMode />);
+    expect(screen.getAllByRole("button", { name: "Terminal", exact: true })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Chat a: Terminal" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Chat layout" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Switch chats" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
+  });
+
+  it("keeps Sessions open after a focus-mode click and pointer movement, then opens the chosen chat", async () => {
+    useStore.setState({ sessions: new Map([["a", session("a")], ["b", session("b")]]) });
+    useStore.getState().openSessionsInFocus(["a"]);
+    render(<><SessionListPanel /><FocusMode /></>);
+    const toggle = screen.getByRole("button", { name: "Sessions", exact: true });
+    fireEvent.focus(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    const panel = screen.getByRole("complementary", { name: "Sessions" });
+    fireEvent.pointerLeave(toggle);
+    fireEvent.pointerLeave(panel);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Chat b Ready" }));
+    expect(useStore.getState().selectedNodeId).toBe("b");
+    expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
+    expect(screen.getByRole("textbox", { name: "Chat b" })).toBeTruthy();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("opens stopped chat history in focus even when the canvas was filtered to running sessions", () => {
+    useStore.setState({ sessions: new Map([["a", session("a", "disconnected")], ["b", session("b", "disconnected")]]), statusFilter: "running" });
+    useStore.getState().openSessionsInFocus(["a"]);
+    render(<><SessionListPanel /><FocusMode /></>);
+    fireEvent.click(screen.getByRole("button", { name: "Sessions", exact: true }));
+    expect(screen.queryByText("No online sessions")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Chat b Offline" }));
+    expect(useStore.getState().selectedNodeId).toBe("b");
+    expect(screen.getByRole("textbox", { name: "Chat b" })).toBeTruthy();
+  });
+
+  it("toggles Sessions and dismisses with Escape or an outside click without leaving focus", () => {
+    useStore.setState({ sessions: new Map([["a", session("a")]]) });
+    useStore.getState().openSessionsInFocus(["a"]);
+    render(<SessionListPanel />);
+    const toggle = screen.getByRole("button", { name: "Sessions", exact: true });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle);
+    expect(useStore.getState().viewMode).toBe("focus");
+    fireEvent.click(toggle);
+    fireEvent.pointerDown(document.body);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("opens every selected chat once, including more than 16; adding one preserves the others", () => {
     useStore.setState({ sessions: new Map(Array.from({ length: 20 }, (_, i) => [String(i), session(String(i))])) });
     useStore.getState().openSessionsInFocus([...useStore.getState().sessions.keys(), "0", "missing"]);

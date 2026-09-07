@@ -92,12 +92,14 @@ export function SessionListPanel() {
   const focusRailOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [visibleCount, setVisibleCount] = useState(12);
   const [focusRailOpen, setFocusRailOpen] = useState(false);
+  const railTriggerRef = useRef<HTMLButtonElement>(null);
+  const railPanelRef = useRef<HTMLElement>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const inFocusMode = viewMode === "focus";
 
-  const { allOnlineSessions, sessionGroups, allEntries } = useMemo(() => {
+  const { listedSessions, sessionGroups, allEntries } = useMemo(() => {
     const allEntries = Array.from(sessions.entries()).map(([nodeId, session]) => ({
       nodeId,
       session,
@@ -114,8 +116,9 @@ export function SessionListPanel() {
       return entry.session.status === statusFilter;
     });
 
-    // Selection is also the cleanup view, so include offline sessions there.
-    const listedEntries = selectionMode ? allEntries : statusFiltered;
+    // Focus is also the history picker: stopped chats must remain reachable
+    // after a restart, regardless of the canvas status filter.
+    const listedEntries = selectionMode || inFocusMode ? allEntries : statusFiltered;
     const sorted = [...listedEntries].sort((a, b) => sessionCreatedAt(b) - sessionCreatedAt(a));
 
     const groupsByKey = new Map<string, SessionGroup>();
@@ -134,11 +137,11 @@ export function SessionListPanel() {
     const groups = Array.from(groupsByKey.values()).sort((a, b) => b.newestAt - a.newestAt);
 
     return {
-      allOnlineSessions: sorted,
+      listedSessions: sorted,
       sessionGroups: groups,
       allEntries,
     };
-  }, [nodes, selectionMode, sessions, statusFilter]);
+  }, [nodes, selectionMode, sessions, statusFilter, inFocusMode]);
 
   const cleanupCandidates = useMemo(
     () => allEntries.filter((entry) => isCleanupCandidate(entry)),
@@ -169,7 +172,7 @@ export function SessionListPanel() {
       collapsedSessionGroups.includes(group.key) ? sum + group.entries.length : sum,
     0,
   );
-  const hasMore = renderedCount + collapsedCount < allOnlineSessions.length;
+  const hasMore = renderedCount + collapsedCount < listedSessions.length;
 
   useEffect(() => { setSelectedIds((current) => new Set([...current].filter((id) => sessions.has(id)))); }, [sessions]);
   const openTogether = () => {
@@ -317,39 +320,73 @@ export function SessionListPanel() {
 
   const showPanel = inFocusMode ? focusRailOpen : sessionListOpen || focusRailOpen;
 
-  if (!showPanel) {
-    return (
+  // Focus has a stable click toggle. Hover must not unmount the button or
+  // close the list while the pointer travels from the title bar to a row.
+  useEffect(() => {
+    if (!inFocusMode || !focusRailOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (selectionMode || railTriggerRef.current?.contains(event.target as globalThis.Node) || railPanelRef.current?.contains(event.target as globalThis.Node)) return;
+      setFocusRailOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (selectionMode) cancelSelection();
+      else {
+        setFocusRailOpen(false);
+        railTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [inFocusMode, focusRailOpen, selectionMode, cancelSelection]);
+
+  return <>
+    {(inFocusMode || !showPanel) && (
       <button
+        ref={railTriggerRef}
         type="button"
-        className={`group fixed left-2 top-14 flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-zinc-400 shadow-sm outline-none ${
-          inFocusMode ? "z-[95]" : "z-[55]"
+        className={`group titlebar-no-drag fixed flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-surface-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+          inFocusMode ? "left-[100px] top-2 z-[95]" : "left-2 top-14 z-[55] border border-border bg-surface shadow-sm"
         }`}
-        onPointerEnter={scheduleFocusRailOpen}
-        onPointerLeave={cancelFocusRailOpen}
-        onFocus={openFocusRail}
-        onClick={openFocusRail}
-        aria-label="Show chats"
+        onPointerEnter={inFocusMode ? undefined : scheduleFocusRailOpen}
+        onPointerLeave={inFocusMode ? undefined : cancelFocusRailOpen}
+        onFocus={inFocusMode ? undefined : openFocusRail}
+        onClick={() => {
+          if (inFocusMode) setFocusRailOpen((open) => !open);
+          else openFocusRail();
+        }}
+        aria-label={inFocusMode ? "Sessions" : "Show chats"}
+        title="Sessions"
+        aria-expanded={showPanel}
+        aria-controls="workspace-sessions"
       >
         <Codicon name="list-unordered" size={16} />
       </button>
-    );
-  }
-
-  return (
+    )}
+    {showPanel && (
     <motion.aside
+      ref={railPanelRef}
+      id="workspace-sessions"
+      aria-label="Sessions"
       initial={{ x: "-100%", opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
       exit={{ x: "-100%", opacity: 0 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       onPointerEnter={() => {
-        if (inFocusMode || !sessionListOpen) openFocusRail();
+        if (!inFocusMode && !sessionListOpen) openFocusRail();
       }}
       onPointerLeave={() => {
-        if ((inFocusMode || !sessionListOpen) && !selectionMode) scheduleFocusRailClose();
+        if (!inFocusMode && !sessionListOpen && !selectionMode) scheduleFocusRailClose();
       }}
       className={`workspace-glass-strong fixed flex flex-col overflow-hidden ${
         inFocusMode
-          ? "bottom-0 left-0 top-12 z-[70] w-[288px] rounded-none border-b-0 border-l-0 shadow-2xl"
+          ? "bottom-2 left-2 top-12 z-[70] w-[280px] max-w-[calc(100vw-16px)] rounded-xl shadow-2xl"
           : "bottom-2 left-2 top-12 z-40 w-[276px] rounded-xl"
       }`}
     >
@@ -382,7 +419,7 @@ export function SessionListPanel() {
               </>
             ) : (
               <>
-                <span className="text-[10px] text-zinc-700">{allOnlineSessions.length}</span>
+                <span className="text-[10px] text-zinc-700">{listedSessions.length}</span>
                 {cleanupCandidates.length > 0 && (
                   <button
                     type="button"
@@ -425,7 +462,7 @@ export function SessionListPanel() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
-        {allOnlineSessions.length === 0 ? (
+        {listedSessions.length === 0 ? (
           <div className="px-4 py-8 text-center text-xs text-zinc-600">
             {sessions.size === 0 ? "No sessions yet" : "No online sessions"}
           </div>
@@ -595,5 +632,6 @@ export function SessionListPanel() {
         </div>
       )}
     </motion.aside>
-  );
+    )}
+  </>;
 }

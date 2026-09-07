@@ -132,6 +132,40 @@ describe("chat connection", () => {
 });
 
 const props = { directory: "/project", statusLabel: "Idle", statusColor: "green", agentId: "codex", agentName: "Codex", agentColor: "blue" };
+it("hides startup metadata while keeping messages and startup questions", async () => {
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", working: false, messages: [
+    { id: "startup", role: "system", startup: { agentName: "Codex", permissionMode: "Full Access", cwd: "/private/startup-path", notices: [] } },
+    { id: "notice", role: "system", text: "Your connection was restored." },
+  ], startupPrompt: { id: "trust", title: "Trust this folder?", detail: "Choose whether to continue.", confirmLabel: "Trust folder", cancelLabel: "Cancel" } }) } as Response);
+  render(<SessionChat {...props} sessionId="startup" showHeader={false} />);
+  await flush();
+  expect(screen.queryByLabelText("Session startup")).toBeNull();
+  expect(screen.queryByText(/Full Access/)).toBeNull();
+  expect(screen.queryByText("/private/startup-path")).toBeNull();
+  expect(screen.getByText("Your connection was restored.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Trust folder" })).toBeTruthy();
+});
+
+it("opens and closes an image preview without losing the draft or attachment", async () => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+  const attachment = { id: "screen", name: "screen.png", url: "/screen.png", filePath: "/screen.png" };
+  sessionStorage.setItem("openui-chat-images:preview", JSON.stringify([{ ...attachment, status: "ready", attachment }]));
+  sessionStorage.setItem("openui-chat-draft:preview", "Keep this text");
+  render(<SessionChat {...props} sessionId="preview" />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Preview screen.png" }));
+  expect(screen.getByRole("dialog", { name: "Image preview: screen.png" })).toBeTruthy();
+  const workspaceShortcut = vi.fn();
+  window.addEventListener("keydown", workspaceShortcut);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Close image preview" }), { key: "Escape" });
+  expect(workspaceShortcut).not.toHaveBeenCalled();
+  window.removeEventListener("keydown", workspaceShortcut);
+  fireEvent.click(screen.getByRole("button", { name: "Close image preview" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Keep this text");
+  expect(screen.getByRole("button", { name: "Remove screen.png" })).toBeTruthy();
+});
+
 it("keeps drafts separate between sessions and supports composing text", async () => {
   const { rerender } = render(<SessionChat {...props} sessionId="a" />);
   await flush(); act(() => Socket.instances[0].open());

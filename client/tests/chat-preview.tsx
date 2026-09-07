@@ -51,9 +51,11 @@ class PreviewSocket {
   }
 }
 window.WebSocket = PreviewSocket as unknown as typeof WebSocket;
-const workspace = new URLSearchParams(location.search).has("workspace");
+const params = new URLSearchParams(location.search);
+const workspace = params.has("workspace");
+if (params.has("empty")) messages = [{ id: "startup", role: "system", startup: { agentName: "Codex", permissionMode: "Full Access", cwd: "/projects/openui", notices: [] } }];
 const sampleSessions = ["Design", "Build", "Check"].map((name, index) => [name, { id: name, sessionId: name, agentId: "codex", agentName: "Codex", customName: `${name} the app`, command: "codex", color: "#86efac", status: index ? "idle" : "running", createdAt: "2026-09-06", cwd: "/projects/openui" }] as const);
-useStore.setState({ appearanceMode: "light", sessions: new Map(sampleSessions) as any, nodes: sampleSessions.map(([id]) => ({ id, position: { x: 0, y: 0 }, data: {} })), viewMode: workspace ? "focus" : "canvas", focusedSessionIds: workspace ? ["Design", "Build", "Check"] : [], workspaceViews: {}, selectedNodeId: "Design", browserPanelOpen: false, deleteToast: null, deleteSelection: [] });
+useStore.setState({ appearanceMode: params.has("dark") ? "dark" : "light", sessions: new Map(sampleSessions) as any, nodes: sampleSessions.map(([id]) => ({ id, position: { x: 0, y: 0 }, data: {} })), viewMode: workspace ? "focus" : "canvas", focusedSessionIds: workspace ? params.has("single") ? ["Design"] : ["Design", "Build", "Check"] : [], workspaceViews: {}, selectedNodeId: "Design", browserPanelOpen: false, deleteToast: null, deleteSelection: [] });
 function Preview() {
   useApplyColorScheme();
   const [narrow, setNarrow] = useState(false);
