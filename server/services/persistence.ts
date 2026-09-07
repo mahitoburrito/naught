@@ -7,6 +7,7 @@ import type { PersistedState, Session } from "../types";
 import { homedir } from "os";
 
 export function getDataDir(): string {
+  if (process.env.OPENUI_DATA_DIR) return process.env.OPENUI_DATA_DIR;
   const launchCwd = process.env.LAUNCH_CWD || homedir();
   return join(launchCwd, ".openui-desktop");
 }

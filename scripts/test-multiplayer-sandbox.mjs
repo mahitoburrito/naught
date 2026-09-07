@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { randomUUID } from "node:crypto";
+import { MultiplayerSandbox } from "../dist/electron/server/services/multiplayerSandbox.js";
+const exec = promisify(execFile);
+const docker = async args => (await exec("docker", args, { timeout: 15000, maxBuffer: 1024 * 1024 })).stdout.trim();
+test("real sandbox isolates files, privileges and host network; AI egress works", { timeout: 120000 }, async () => {
+  const sandbox = new MultiplayerSandbox(); const id = `mp-${randomUUID()}`;
+  try {
+    await sandbox.create(id, { theme: "dark", fontSize: 14, instructions: "Private test instructions", model: "" });
+    const info = JSON.parse(await docker(["inspect", id]))[0];
+    assert.equal(info.HostConfig.ReadonlyRootfs, true);
+    assert.ok(info.HostConfig.SecurityOpt.includes("no-new-privileges"));
+    assert.ok(info.Mounts.every(m => m.Type === "volume" && m.Name.startsWith(id)), "no host bind mounts or other session volumes");
+    const run = args => docker(["exec", "--user=1000:1000", id, ...args]);
+    assert.equal(await run(["cat", "/workspace/AGENTS.md"]), "Private test instructions");
+    assert.equal(await run(["id", "-u"]), "1000");
+    const capabilities = await run(["cat", "/proc/1/status"]);
+    assert.match(capabilities, /CapBnd:\s+0000000000000000/);
+    assert.match(capabilities, /NoNewPrivs:\s+1/);
+    assert.equal(await run(["sh", "-c", "test ! -e /var/run/docker.sock && test ! -d /Users && test ! -e /home/node/.ssh && test ! -e /home/node/.codex/auth.json && echo isolated"]), "isolated");
+    await assert.rejects(run(["iptables", "-P", "OUTPUT", "ACCEPT"]));
+    const proxyIP = info.Config.Env.find(e => e.startsWith("OPENUI_PROXY_IP=")).split("=")[1];
+    const proxy = `http://${proxyIP}:8080`;
+    const code = await run(["curl", "--proxy", proxy, "--max-time", "15", "-s", "-o", "/dev/null", "-w", "%{http_code}", "https://api.anthropic.com/v1/messages"]);
+    assert.ok(["401", "404", "405"].includes(code), `provider reachable without host credentials: ${code}`);
+    await assert.rejects(run(["curl", "--noproxy", "*", "--max-time", "2", "-s", "http://host.docker.internal:6968/api/config"]));
+    await assert.rejects(run(["curl", "--noproxy", "*", "--max-time", "2", "-s", `http://${proxyIP}:80/`]));
+    await assert.rejects(run(["curl", "--proxy", proxy, "--max-time", "2", "-fsS", "https://host.docker.internal/"]));
+    await assert.rejects(run(["curl", "--noproxy", "*", "--max-time", "2", "-s", "https://api.anthropic.com/"]));
+    assert.match(await run(["claude", "--version"]), /2\.1\.263/);
+    assert.match(await run(["codex", "--version"]), /0\.153\.4/);
+    const output = [];
+    sandbox.onOutput = (_id, data) => output.push(data);
+    await sandbox.attach(id);
+    await new Promise(resolve => setTimeout(resolve, 500));
+    sandbox.input(id, "printf 'sandbox-terminal-ok\\n'\r");
+    for (let i = 0; i < 30 && !output.join("").includes("sandbox-terminal-ok"); i++) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(output.join("").includes("sandbox-terminal-ok"), "browser terminal can use the container");
+  } finally { sandbox.close(); await sandbox.remove(id); }
+});

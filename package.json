@@ -1,7 +1,7 @@
 {
   "name": "@mahitoburrito/openui-desktop",
   "version": "2.0.1",
-  "description": "AI Agent Command Center — Desktop App",
+  "description": "AI Agent Command Center \u2014 Desktop App",
   "main": "dist/electron/electron/main.js",
   "author": "mahitoburrito <mahitraj@gmail.com>",
   "license": "MIT",
@@ -22,7 +22,9 @@
   ],
   "bin": {
     "openui-desktop": "./bin/openui-desktop",
-    "openui-md": "./bin/openui-md.js"
+    "openui-md": "./bin/openui-md.js",
+    "openui-control": "./bin/openui-control.js",
+    "openui-multiplayer-mcp": "./bin/openui-multiplayer-mcp.cjs"
   },
   "files": [
     "bin/",
@@ -51,7 +53,13 @@
     "verify:mac": "bash scripts/verify-macos-release.sh",
     "test:chat-api": "npm run build:electron && ELECTRON_RUN_AS_NODE=1 electron scripts/test-chat-api.cjs",
     "test:browser": "npm run build:electron && electron scripts/test-browser-view.cjs",
-    "test:chat": "npm run build:electron && node --test scripts/test-chat-transcript.mjs && npm --prefix client run test:chat"
+    "test:chat": "npm run build:electron && node --test scripts/test-chat-transcript.mjs && npm --prefix client run test:chat",
+    "multiplayer": "node dist/electron/server/multiplayer.js",
+    "multiplayer:image": "docker build -t openui-multiplayer:1 resources/multiplayer",
+    "test:multiplayer": "npm run build:electron && node --test scripts/test-multiplayer.mjs scripts/test-multiplayer-desktop.mjs",
+    "test:multiplayer:sandbox": "npm run build:electron && node --test scripts/test-multiplayer-sandbox.mjs",
+    "pack:multiplayer": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir --config.npmRebuild=false --config.productName=\"OpenUI Multiplayer\" --config.appId=com.openui.desktop.multiplayer --config.extraMetadata.main=dist/electron/electron/multiplayerPreview.js --config.directories.output=release-multiplayer --config.mac.notarize=false",
+    "test:multiplayer:tunnel": "npm run build:electron && node --test scripts/test-multiplayer-tunnel.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.8",
@@ -80,7 +88,10 @@
       "dist/**/*",
       "client/dist/**/*",
       "claude-code-plugin/**/*",
-      "resources/**/*"
+      "resources/**/*",
+      "bin/openui-control.js",
+      "bin/openui-multiplayer-tools.cjs",
+      "bin/openui-multiplayer-mcp.cjs"
     ],
     "icon": "resources/icon",
     "mac": {
@@ -114,6 +125,10 @@
       {
         "from": "claude-code-plugin",
         "to": "claude-code-plugin"
+      },
+      {
+        "from": "resources/bin",
+        "to": "bin"
       }
     ],
     "publish": {

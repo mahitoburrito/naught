@@ -1,0 +1,105 @@
+import { execFile } from "child_process";
+import * as pty from "node-pty";
+import { promisify } from "util";
+import type { MultiplayerPreferences } from "./multiplayerStore";
+import { MultiplayerError } from "./multiplayerStore";
+
+const exec = promisify(execFile);
+const IMAGE = "openui-multiplayer:1";
+const DOCKER = process.env.OPENUI_DOCKER || "docker";
+const LABEL = "openui.multiplayer=1";
+const NAME = /^mp-[a-f0-9-]{36}$/;
+export function sandboxNames(id: string) {
+  if (!NAME.test(id)) throw new MultiplayerError("Invalid session", 404);
+  return { container: id, proxy: `${id}-proxy`, network: `${id}-net`, home: `${id}-home`, workspace: `${id}-work` };
+}
+async function docker(args: string[], timeout = 20000) {
+  return (await exec(DOCKER, args, { timeout, maxBuffer: 1024 * 1024 })).stdout.trim();
+}
+const limitArgs = ["--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=2g", "--cpus=2", "--tmpfs=/tmp:rw,nosuid,nodev,size=256m", "--label", LABEL];
+export class MultiplayerSandbox {
+  private terminals = new Map<string, pty.IPty>();
+  private buffers = new Map<string, string>();
+  onOutput?: (id: string, data: string) => void;
+  onExit?: (id: string) => void;
+
+  async health() {
+    try {
+      const version = await docker(["version", "--format", "{{.Server.Version}}"], 5000);
+      await docker(["image", "inspect", IMAGE], 5000);
+      return { ready: true, version };
+    } catch { return { ready: false, error: "Start Docker and run npm run multiplayer:image on the host." }; }
+  }
+  async create(id: string, prefs: MultiplayerPreferences, agent?: "claude" | "codex") {
+    const n = sandboxNames(id);
+    if (!(await this.health()).ready) throw new MultiplayerError("Start Docker and build the multiplayer image first", 409);
+    try {
+      await docker(["network", "create", "--internal", "--label", LABEL, n.network]);
+      await docker(["run", "-d", "--name", n.proxy, ...limitArgs, "--user=1000:1000", "--network", "bridge", "--entrypoint=node", IMAGE, "/opt/openui/proxy.cjs"]);
+      await docker(["network", "connect", n.network, n.proxy]);
+      const info = JSON.parse(await docker(["inspect", n.proxy]))[0];
+      const proxyIP = info.NetworkSettings.Networks[n.network].IPAddress;
+      if (!/^\d+\.\d+\.\d+\.\d+$/.test(proxyIP)) throw new Error("Proxy network unavailable");
+      await docker(["run", "-dit", "--name", n.container, ...limitArgs,
+        "--cap-add=NET_ADMIN", "--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=SETPCAP",
+        "--network", n.network, "--env", `OPENUI_PROXY_IP=${proxyIP}`,
+        "--mount", `type=volume,src=${n.home},dst=/home/node`, "--mount", `type=volume,src=${n.workspace},dst=/workspace`, IMAGE]);
+      // The terminal exists only if the fixed firewall bootstrap finished successfully.
+      for (let attempt = 0; attempt < 20; attempt++) {
+        try { await docker(["exec", "--user=1000:1000", n.container, "tmux", "has-session", "-t", "workspace"]); break; }
+        catch (error) { if (attempt === 19) throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
+      }
+      // Per-session instructions, passed as data rather than shell text. No host credentials.
+      const instructions = prefs.instructions || "Use this private workspace for the task.";
+      const content = Buffer.from(instructions).toString("base64");
+      await docker(["exec", "--user=1000:1000", n.container, "node", "-e",
+        "const fs=require('fs');const text=Buffer.from(process.argv[1],'base64');fs.writeFileSync('/workspace/AGENTS.md',text);fs.writeFileSync('/workspace/CLAUDE.md',text);", content]);
+      if (agent) {
+        if (!["claude", "codex"].includes(agent) || (prefs.model && !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(prefs.model))) throw new MultiplayerError("Invalid agent defaults");
+        const command = `${agent}${prefs.model ? ` --model '${prefs.model}'` : ""}`;
+        await docker(["exec", "--user=1000:1000", n.container, "tmux", "send-keys", "-t", "workspace", "-l", command]);
+        await docker(["exec", "--user=1000:1000", n.container, "tmux", "send-keys", "-t", "workspace", "Enter"]);
+      }
+    } catch (error) {
+      await this.remove(id).catch(() => {});
+      throw error;
+    }
+  }
+  async attach(id: string) {
+    if (this.terminals.has(id)) return;
+    const n = sandboxNames(id);
+    // Never reattach to a stopped or replaced container or drop into a host shell.
+    const info = JSON.parse(await docker(["inspect", n.container]))[0];
+    if (!info.State.Running || info.Config.Labels?.["openui.multiplayer"] !== "1") throw new MultiplayerError("Session stopped. Start a new session.", 409);
+    const terminal = pty.spawn(DOCKER, ["exec", "-it", "--user=1000:1000", "--env=HOME=/home/node", n.container, "tmux", "attach-session", "-t", "workspace"], {
+      name: "xterm-256color", cols: 100, rows: 30,
+      // Only the docker client runs on the host. There is no parent shell to escape to.
+      env: { PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin", HOME: process.env.HOME, TERM: "xterm-256color" },
+    });
+    this.terminals.set(id, terminal);
+    terminal.onData(data => { this.buffers.set(id, ((this.buffers.get(id) || "") + data).slice(-128000)); this.onOutput?.(id, data); });
+    terminal.onExit(() => { if (this.terminals.get(id) === terminal) this.terminals.delete(id); this.onExit?.(id); });
+  }
+  replay(id: string) { return this.buffers.get(id) || ""; }
+  input(id: string, data: string) { this.terminals.get(id)?.write(data); }
+  resize(id: string, cols: number, rows: number) { this.terminals.get(id)?.resize(cols, rows); }
+  async pause(id: string, paused: boolean) { await docker([paused ? "pause" : "unpause", sandboxNames(id).container]); }
+  async remove(id: string) {
+    const n = sandboxNames(id);
+    this.terminals.get(id)?.kill(); this.terminals.delete(id); this.buffers.delete(id);
+    await docker(["rm", "-f", n.container, n.proxy]).catch(() => {});
+    await docker(["network", "rm", n.network]).catch(() => {});
+    // Only these generated per-session volumes are eligible for deletion.
+    await docker(["volume", "rm", n.home, n.workspace]).catch(() => {});
+    // Keep the ownership record if cleanup failed, so its owner can retry.
+    const [containers, networks, volumes] = await Promise.all([
+      docker(["container", "ls", "-a", "--format", "{{.Names}}"]),
+      docker(["network", "ls", "--format", "{{.Name}}"]),
+      docker(["volume", "ls", "--format", "{{.Name}}"]),
+    ]);
+    if (containers.split("\n").some(name => [n.container, n.proxy].includes(name)) || networks.split("\n").includes(n.network) || volumes.split("\n").some(name => [n.home, n.workspace].includes(name))) {
+      throw new MultiplayerError("Some session files could not be deleted. Try deleting the session again.", 409);
+    }
+  }
+  close() { for (const terminal of this.terminals.values()) terminal.kill(); this.terminals.clear(); }
+}

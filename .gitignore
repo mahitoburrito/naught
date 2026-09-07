@@ -11,3 +11,6 @@ resources/default-config.json
 test-results/
 release-staged/
 resources/build-info.json
+
+release-multiplayer/
+release-current-next/

@@ -1,12 +1,14 @@
 import { resolveChatImages, withImagePaths } from "./services/chatAttachments";
 import { Hono } from "hono";
-import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
 import { createServer, IncomingMessage } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { parse as parseUrl } from "url";
 import { join } from "path";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, chmodSync } from "fs";
+import { homedir } from "os";
+import { startMultiplayer, multiplayerLocalUrl } from "./multiplayer";
+import { TERMINAL_WS_MAX_PAYLOAD_BYTES } from "./services/multiplayerTransport";
 import { apiRoutes } from "./routes/api";
 import { prbeRoutes } from "./routes/prbe";
 import { probeResearchRoutes } from "./routes/probeResearch";
@@ -23,9 +25,76 @@ const PREFERRED_PORT = Number(process.env.PORT) || 6968;
 const QUIET = !!process.env.OPENUI_QUIET;
 const log = QUIET ? (..._args: any[]) => {} : console.log.bind(console);
 
+let boundPort = PREFERRED_PORT;
+
+function loopbackHost(value: string | undefined, port: number): boolean {
+  if (!value) return false;
+  return value === `localhost:${port}` || value === `127.0.0.1:${port}`;
+}
+
+function trustedBrowserOrigin(value: string | undefined, port: number): boolean {
+  if (!value) return true;
+  try {
+    const origin = new URL(value);
+    if (origin.protocol !== "http:" && origin.protocol !== "https:") return false;
+    if (origin.hostname !== "localhost" && origin.hostname !== "127.0.0.1") return false;
+    const originPort = Number(origin.port || (origin.protocol === "https:" ? 443 : 80));
+    const vitePort = Number(process.env.VITE_PORT || 5173);
+    return originPort === port || originPort === vitePort;
+  } catch {
+    return false;
+  }
+}
+
 // Hono app for HTTP routes
 const app = new Hono();
-app.use("*", cors());
+app.use("*", async (c, next) => {
+  if (!loopbackHost(c.req.header("host"), boundPort)) {
+    return c.json({ error: "Invalid local Host header" }, 403);
+  }
+  if (!trustedBrowserOrigin(c.req.header("origin"), boundPort)) {
+    return c.json({ error: "Untrusted browser origin" }, 403);
+  }
+  await next();
+});
+let multiplayerRuntime: ReturnType<typeof startMultiplayer> | undefined;
+async function multiplayerPort() {
+  const port = Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
+  try {
+    const existing = await fetch(`http://localhost:${port}/api/multiplayer/status`, { signal: AbortSignal.timeout(500) });
+    if (existing.ok) return port;
+  } catch {}
+  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port }).catch(error => { multiplayerRuntime = undefined; throw error; });
+  return (await multiplayerRuntime).port;
+}
+app.post("/api/multiplayer/open", async (c) => {
+  try { return c.json({ url: multiplayerLocalUrl(await multiplayerPort()) }); }
+  catch { return c.json({ error: "Could not open multiplayer. Check whether port 6978 is already in use." }, 500); }
+});
+app.post("/api/multiplayer/automation/local", async c => {
+  const port = await multiplayerPort();
+  const response = await fetch(`http://localhost:${port}/api/multiplayer/automation`, {
+    method: "POST", headers: { Origin: `http://localhost:${port}`, Cookie: c.req.header("cookie") || "", "Content-Type": "application/json" }, body: await c.req.text(),
+  });
+  if (!response.ok) return response;
+  const result: any = await response.json();
+  const directory = process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const path = join(directory, "tool-identity.json");
+  writeFileSync(`${path}.tmp`, JSON.stringify({ origin: `http://localhost:${port}`, token: result.token, userId: result.userId }), { mode: 0o600 });
+  chmodSync(`${path}.tmp`, 0o600); renameSync(`${path}.tmp`, path);
+  return c.json({ installed: true, scopes: result.scopes, expiresAt: result.expiresAt });
+});
+app.all("/api/multiplayer/*", async c => {
+  const port = await multiplayerPort();
+  const method = c.req.method;
+  const headers = new Headers({ Origin: `http://localhost:${port}` });
+  for (const key of ["cookie", "content-type", "authorization"]) { const value = c.req.header(key); if (value) headers.set(key, value); }
+  const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
+  if (body && body.byteLength > 32768) return c.json({ error: "Request too large" }, 413);
+  return fetch(`http://localhost:${port}${c.req.path}`, { method, headers, body });
+});
+
 app.route("/api", apiRoutes);
 app.route("/api/prbe", prbeRoutes);
 app.route("/api/probe-research", probeResearchRoutes);
@@ -69,6 +138,7 @@ function tryListen(app: Hono, port: number): Promise<{ server: any; port: number
     const server = serve({
       fetch: app.fetch,
       port,
+      hostname: "127.0.0.1",
     }, (info) => {
       resolve({ server, port: info.port });
     });
@@ -112,13 +182,35 @@ export async function startServer(): Promise<number> {
   }
 
   setServerPort(actualPort);
+  boundPort = actualPort;
   log(`[server] Running on http://localhost:${actualPort}`);
   log(`[server] Launch directory: ${process.env.LAUNCH_CWD || process.cwd()}`);
 
   return new Promise((resolve) => {
     // Attach WebSocket server to the same HTTP server
     const httpServer = (server as any).server || server;
-    const wss = new WebSocketServer({ server: httpServer });
+    const wss = new WebSocketServer({ noServer: true, maxPayload: TERMINAL_WS_MAX_PAYLOAD_BYTES });
+    const multiplayerWss = new WebSocketServer({ noServer: true, maxPayload: TERMINAL_WS_MAX_PAYLOAD_BYTES, perMessageDeflate: false });
+    httpServer.on("upgrade", (req: IncomingMessage, socket: any, head: Buffer) => {
+      const url = new URL(req.url || "/", "http://localhost");
+      if (url.pathname === "/ws" && url.searchParams.get("multiplayer") === "1") {
+        if (!loopbackHost(req.headers.host, actualPort) || !trustedBrowserOrigin(req.headers.origin, actualPort)) { socket.destroy(); return; }
+        void multiplayerPort().then(port => {
+          multiplayerWss.handleUpgrade(req, socket, head, downstream => {
+            const upstream = new WebSocket(`ws://localhost:${port}${req.url}`, { headers: { Origin: `http://localhost:${port}`, Cookie: req.headers.cookie || "" }, maxPayload: TERMINAL_WS_MAX_PAYLOAD_BYTES });
+            downstream.on("message", (data, binary) => { if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary }); });
+            upstream.on("message", (data, binary) => { if (downstream.readyState === WebSocket.OPEN) { if (downstream.bufferedAmount > 16 * 1024 * 1024) downstream.close(1013, "Slow client"); else downstream.send(data, { binary }); } });
+            upstream.on("error", () => downstream.close(1011, "Multiplayer unavailable"));
+            downstream.on("error", () => upstream.close());
+            upstream.on("close", code => downstream.close([1000, 1008, 1011, 1012, 1013].includes(code) ? code : 1011));
+            downstream.on("close", () => upstream.close());
+          });
+        }).catch(() => socket.destroy());
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req));
+    });
+
 
     wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
       const parsedUrl = parseUrl(req.url || "", true);

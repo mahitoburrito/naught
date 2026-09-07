@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+"use strict";
+const { createInterface } = require("node:readline");
+const { tools, call } = require("./openui-multiplayer-tools.cjs");
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const respond = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
+let pending = 0;
+lines.on("line", async line => {
+  let request;
+  try {
+    if (line.length > 32768) throw new Error("Request too large");
+    request = JSON.parse(line);
+    if (request.id === undefined) return;
+    if (request.method === "initialize") { respond(request.id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "openui-multiplayer", version: "1.0.0" } }); return; }
+    if (request.method === "ping") { respond(request.id, {}); return; }
+    if (request.method === "tools/list") { respond(request.id, { tools }); return; }
+    if (request.method !== "tools/call") throw new Error("Unknown method");
+    if (pending >= 8) throw new Error("Too many pending tool calls");
+    pending++;
+    try { const data = await call(request.params.name, request.params.arguments || {}); respond(request.id, { content: [{ type: "text", text: JSON.stringify(data) }] }); }
+    catch (error) { respond(request.id, { isError: true, content: [{ type: "text", text: error.message }] }); }
+    finally { pending--; }
+  } catch (error) { if (request?.id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code: -32600, message: error.message } }) + "\n"); }
+});

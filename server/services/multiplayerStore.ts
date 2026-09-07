@@ -1,0 +1,213 @@
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { join } from "path";
+
+export interface MultiplayerPreferences {
+  theme: "dark" | "light";
+  fontSize: number;
+  instructions: string;
+  model: string;
+}
+export interface MultiplayerUser {
+  id: string;
+  username: string;
+  name: string;
+  role: "owner" | "member";
+  passwordHash?: string;
+  disabled?: boolean;
+  preferences: MultiplayerPreferences;
+  layout?: Record<string, { x: number; y: number }>;
+}
+interface Login { userId: string; expiresAt: number }
+interface Invite { userId: string; expiresAt: number }
+export interface SessionGrant {
+  userId: string;
+  createdBy: string;
+  createdAt: number;
+  name: string;
+  agent: "claude" | "codex";
+  sharedWith: Record<string, "view" | "control">;
+  paused?: boolean;
+}
+export const AUTOMATION_SCOPES = ["read", "create", "share", "control", "manage", "settings"] as const;
+export type AutomationScope = typeof AUTOMATION_SCOPES[number];
+interface AutomationToken { id: string; userId: string; scopes: AutomationScope[]; expiresAt: number }
+interface State {
+  version: 1;
+  users: MultiplayerUser[];
+  logins: Record<string, Login>;
+  invites: Record<string, Invite>;
+  grants: Record<string, SessionGrant>;
+  publicOrigin?: string;
+  automation?: Record<string, AutomationToken>;
+}
+export class MultiplayerError extends Error {
+  constructor(message: string, readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503 = 400) { super(message); }
+}
+export const LOGIN_LIFETIME = 7 * 24 * 60 * 60 * 1000;
+const defaults = (): MultiplayerPreferences => ({ theme: "light", fontSize: 14, instructions: "", model: "" });
+export const tokenHash = (value: string) => createHash("sha256").update(value).digest("hex");
+const secret = () => randomBytes(32).toString("base64url");
+export function textField(value: unknown, label: string, max: number, required = true): string {
+  if (typeof value !== "string" || value.length > max || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) {
+    throw new MultiplayerError(`Invalid ${label}`);
+  }
+  const result = value.trim();
+  if (required && !result) throw new MultiplayerError(`${label} is required`);
+  return result;
+}
+function username(value: unknown) {
+  const result = textField(value, "username", 40).toLowerCase();
+  if (!/^[a-z0-9][a-z0-9._-]{1,39}$/.test(result)) throw new MultiplayerError("Use 2–40 letters, numbers, dots or dashes for your username");
+  return result;
+}
+async function passwordKey(password: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => scrypt(password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)));
+}
+async function hashPassword(value: unknown) {
+  if (typeof value !== "string" || value.length < 12 || value.length > 256) throw new MultiplayerError("Use a password with 12–256 characters");
+  const salt = randomBytes(16).toString("hex");
+  return `${salt}:${(await passwordKey(value, salt)).toString("hex")}`;
+}
+export function publicUser(user: MultiplayerUser) {
+  return { id: user.id, username: user.username, name: user.name, role: user.role, disabled: !!user.disabled, joined: !!user.passwordHash };
+}
+
+/** One process owns this small, atomically replaced, private account file. */
+export class MultiplayerStore {
+  readonly file: string;
+  readonly setupFile: string;
+  state: State;
+  private setupHash?: string;
+  private authBusy = false;
+
+  constructor(readonly directory: string) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    chmodSync(directory, 0o700);
+    this.file = join(directory, "accounts.json");
+    this.setupFile = join(directory, "setup-key");
+    this.state = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : { version: 1, users: [], logins: {}, invites: {}, grants: {} };
+    if (this.state.version !== 1 || !Array.isArray(this.state.users)) throw new Error("Unsupported multiplayer account file");
+    if (!this.state.users.length) {
+      const key = existsSync(this.setupFile) ? readFileSync(this.setupFile, "utf8").trim() : secret();
+      writeFileSync(this.setupFile, key, { mode: 0o600 });
+      chmodSync(this.setupFile, 0o600);
+      this.setupHash = tokenHash(key);
+    }
+  }
+  save() {
+    const now = Date.now();
+    for (const [key, value] of Object.entries(this.state.logins)) if (value.expiresAt <= now) delete this.state.logins[key];
+    for (const [key, value] of Object.entries(this.state.invites)) if (value.expiresAt <= now) delete this.state.invites[key];
+    const temp = `${this.file}.tmp`;
+    writeFileSync(temp, JSON.stringify(this.state), { mode: 0o600 });
+    chmodSync(temp, 0o600);
+    renameSync(temp, this.file);
+  }
+  user(id: string) { return this.state.users.find(user => user.id === id); }
+  authenticate(token: string | undefined) {
+    if (!token || token.length > 100) return undefined;
+    const login = this.state.logins[tokenHash(token)];
+    if (!login || login.expiresAt <= Date.now()) return undefined;
+    const user = this.user(login.userId);
+    return user && !user.disabled && user.passwordHash ? user : undefined;
+  }
+  automation(token: string | undefined) {
+    if (!token || token.length > 100) return undefined;
+    const record = this.state.automation?.[tokenHash(token)];
+    const user = record && this.user(record.userId);
+    return record && record.expiresAt > Date.now() && user?.passwordHash && !user.disabled ? { record, user } : undefined;
+  }
+  issueAutomation(user: MultiplayerUser, scopes: unknown) {
+    if (!Array.isArray(scopes) || scopes.length > AUTOMATION_SCOPES.length || scopes.some(scope => !AUTOMATION_SCOPES.includes(scope))) throw new MultiplayerError("Choose the agent’s allowed actions");
+    this.revokeAutomation(user.id);
+    const token = secret();
+    const record: AutomationToken = { id: randomUUID(), userId: user.id, scopes: [...new Set<AutomationScope>(["read", ...scopes])], expiresAt: Date.now() + LOGIN_LIFETIME };
+    this.state.automation ||= {};
+    this.state.automation[tokenHash(token)] = record; this.save();
+    return { token, ...record };
+  }
+  revokeAutomation(userId: string) {
+    for (const [key, record] of Object.entries(this.state.automation || {})) if (record.userId === userId) delete this.state.automation![key];
+    this.save();
+  }
+  issueLogin(user: MultiplayerUser) {
+    const token = secret();
+    const previous = Object.entries(this.state.logins).filter(([, login]) => login.userId === user.id).sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+    for (const [key] of previous.slice(0, Math.max(0, previous.length - 9))) delete this.state.logins[key];
+    this.state.logins[tokenHash(token)] = { userId: user.id, expiresAt: Date.now() + LOGIN_LIFETIME };
+    this.save();
+    return token;
+  }
+  logout(token: string) { delete this.state.logins[tokenHash(token)]; this.save(); }
+  async register(input: any, setup: boolean) {
+    // Serialize the check + password derivation + consume so invite/setup races cannot win twice.
+    if (this.authBusy) throw new MultiplayerError("Another sign-in is finishing. Try again.", 409);
+    this.authBusy = true;
+    try {
+      const hash = tokenHash(textField(input.token, "invitation", 100));
+      const invite = this.state.invites[hash];
+      if (setup ? this.state.users.length > 0 || hash !== this.setupHash : !invite || invite.expiresAt <= Date.now()) throw new MultiplayerError("This link has expired or was already used", 403);
+      const handle = username(input.username);
+      if (this.state.users.some(user => user.username === handle)) throw new MultiplayerError("That username is taken", 409);
+      const name = textField(input.name, "name", 80);
+      const passwordHash = await hashPassword(input.password);
+      const user: MultiplayerUser = setup
+        ? { id: randomUUID(), username: handle, name, role: "owner", preferences: defaults() }
+        : this.user(invite.userId)!;
+      if (!user || user.disabled || user.passwordHash) throw new MultiplayerError("This invitation is no longer active", 403);
+      Object.assign(user, { username: handle, name, passwordHash });
+      if (setup) { this.state.users.push(user); this.setupHash = undefined; }
+      else delete this.state.invites[hash];
+      return { user, token: this.issueLogin(user) };
+    } finally { this.authBusy = false; }
+  }
+  async login(input: any) {
+    const handle = username(input.username);
+    if (typeof input.password !== "string" || input.password.length > 256) throw new MultiplayerError("Wrong username or password", 401);
+    const user = this.state.users.find(user => user.username === handle && !user.disabled);
+    const [salt, expected] = (user?.passwordHash || `${"0".repeat(32)}:${"0".repeat(128)}`).split(":");
+    const actual = await passwordKey(input.password, salt);
+    if (!timingSafeEqual(actual, Buffer.from(expected, "hex")) || !user?.passwordHash) throw new MultiplayerError("Wrong username or password", 401);
+    return { user, token: this.issueLogin(user) };
+  }
+  invite(name: unknown) {
+    if (this.state.users.length >= 20) throw new MultiplayerError("This workspace supports up to 20 people");
+    const user: MultiplayerUser = { id: randomUUID(), username: "", name: textField(name, "name", 80), role: "member", preferences: defaults() };
+    const token = secret();
+    this.state.users.push(user);
+    this.state.invites[tokenHash(token)] = { userId: user.id, expiresAt: Date.now() + 24 * 60 * 60 * 1000 };
+    this.save();
+    return { user: publicUser(user), token };
+  }
+  disable(id: string) {
+    const user = this.user(id);
+    if (!user || user.role === "owner") throw new MultiplayerError("Choose a member", 400);
+    user.disabled = true;
+    this.revokeAutomation(id);
+    for (const [key, login] of Object.entries(this.state.logins)) if (login.userId === id) delete this.state.logins[key];
+    for (const [key, invite] of Object.entries(this.state.invites)) if (invite.userId === id) delete this.state.invites[key];
+    this.save();
+  }
+  preferences(user: MultiplayerUser, input: any) {
+    if (input.theme !== "dark" && input.theme !== "light") throw new MultiplayerError("Choose a theme");
+    if (!Number.isInteger(input.fontSize) || input.fontSize < 11 || input.fontSize > 24) throw new MultiplayerError("Text size must be 11–24");
+    const model = textField(input.model, "model", 100, false);
+    if (model && !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model)) throw new MultiplayerError("Invalid model name");
+    user.preferences = { theme: input.theme, fontSize: input.fontSize, instructions: textField(input.instructions, "instructions", 4000, false), model };
+    this.save();
+    return user.preferences;
+  }
+  canAccess(user: MultiplayerUser, sessionId: string) {
+    const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
+    return !!grant && (grant.userId === user.id || Object.hasOwn(grant.sharedWith, user.id));
+  }
+  canControl(user: MultiplayerUser, sessionId: string) {
+    const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
+    return !!grant && (grant.userId === user.id || grant.sharedWith[user.id] === "control");
+  }
+  grant(sessionId: string, userId: string, createdBy: string, name: string, agent: "claude" | "codex") {
+    this.state.grants[sessionId] = { userId, createdBy, createdAt: Date.now(), name, agent, sharedWith: {} };
+    this.save();
+  }
+}

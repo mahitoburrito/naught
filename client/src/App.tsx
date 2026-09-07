@@ -1,3 +1,5 @@
+import Multiplayer from "./Multiplayer";
+import { MultiplayerNode, saveMultiplayerLayout } from "./components/MultiplayerCanvas";
 import { DeleteSessionsDialog } from "./components/DeleteSessionsDialog";
 import { useApplyColorScheme, useColorScheme } from "./theme/useColorScheme";
 import { useEffect, useCallback, useRef, useState, type CSSProperties } from "react";
@@ -35,6 +37,7 @@ import { destroyCachedTerminal } from "./components/Terminal";
 import { Codicon } from "./components/Codicon";
 
 const nodeTypes = {
+  multiplayer: MultiplayerNode,
   agent: AgentNode,
   category: CategoryNode,
 };
@@ -457,6 +460,7 @@ function AppContent() {
   // Helper to save all positions - accepts nodes directly to avoid sync issues
   const saveAllPositions = useCallback((nodesToSave?: typeof nodes) => {
     const currentNodes = nodesToSave || useStore.getState().nodes;
+    saveMultiplayerLayout(currentNodes);
     if (currentNodes.length === 0) return;
 
     const positions: Record<string, { x: number; y: number }> = {};
@@ -670,6 +674,7 @@ function AppContent() {
       <AgentActivityCenter />
       <CommandPalette />
       <PRBEInteractionDialog />
+      <Multiplayer embedded />
     </div>
   );
 }

@@ -1,0 +1,318 @@
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { serve } from "@hono/node-server";
+import { randomUUID } from "crypto";
+import { existsSync, readFileSync, statSync } from "fs";
+import { homedir } from "os";
+import { extname, join, resolve, sep } from "path";
+import { WebSocketServer, WebSocket } from "ws";
+import { MultiplayerStore, MultiplayerError, publicUser, textField, LOGIN_LIFETIME, type MultiplayerUser, type AutomationScope } from "./services/multiplayerStore";
+import { MultiplayerSandbox } from "./services/multiplayerSandbox";
+import { parseTerminalClientMessage, sendTerminalMessage, TerminalInputRateLimiter } from "./services/multiplayerTransport";
+import { terminalOutputToPlainText } from "./services/multiplayerReplay";
+import { MultiplayerTunnel } from "./services/multiplayerTunnel";
+
+const COOKIE = "openui_multiplayer";
+export function multiplayerLocalUrl(port: number) {
+  const directory = process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer");
+  const file = join(directory, "accounts.json");
+  const setup = join(directory, "setup-key");
+  const needsSetup = !existsSync(file) || !JSON.parse(readFileSync(file, "utf8")).users.length;
+  return `http://localhost:${port}/multiplayer${needsSetup && existsSync(setup) ? `#setup=${encodeURIComponent(readFileSync(setup, "utf8").trim())}` : ""}`;
+}
+type Client = { userId: string; sessionId: string; token: string };
+type Env = { Variables: { user: MultiplayerUser } };
+export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string } = {}) {
+  const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
+  const sandbox = options.sandbox || new MultiplayerSandbox();
+  const clientDist = options.clientDist || resolve(__dirname, "../../../client/dist");
+  const app = new Hono<Env>();
+  let port = options.port ?? Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
+  const clients = new Map<WebSocket, Client>();
+  const controllers = new Map<string, WebSocket>();
+  const launching = new Set<string>();
+  const attaching = new Map<string, Promise<void>>();
+  let authRequests = 0;
+  let authWindow = Date.now();
+  const attempts = new Map<string, { count: number; until: number }>();
+  // A quick link never survives its process. A manually configured origin does.
+  if (store.state.publicOrigin?.endsWith(".trycloudflare.com")) { store.state.publicOrigin = undefined; store.save(); }
+  const tunnel = new MultiplayerTunnel(() => port, origin => {
+    store.state.publicOrigin = origin || undefined; store.save();
+    for (const ws of clients.keys()) ws.close(1012, "Workspace address changed");
+  });
+  const stopTunnel = () => { try { tunnel.stop(); } catch {} };
+  process.once("exit", stopTunnel);
+  function originForHost(host: string | undefined) {
+    if (host === `localhost:${port}` || host === `127.0.0.1:${port}`) return `http://${host}`;
+    const origin = store.state.publicOrigin;
+    return origin && host === new URL(origin).host ? origin : null;
+  }
+  function cookie(c: any, token: string) {
+    setCookie(c, COOKIE, token, { httpOnly: true, secure: originForHost(c.req.header("host"))?.startsWith("https:"), sameSite: "Strict", path: "/", maxAge: LOGIN_LIFETIME / 1000 });
+  }
+  function controllerNotice(id: string) {
+    const client = clients.get(controllers.get(id)!);
+    const user = client ? store.user(client.userId) : undefined;
+    for (const [ws, target] of clients) {
+      if (target.sessionId !== id) continue;
+      const viewer = store.authenticate(target.token);
+      if (viewer && store.canAccess(viewer, id)) sendTerminalMessage(ws, { type: "control", userId: user?.id || null, name: user?.name || null, controlling: controllers.get(id) === ws });
+    }
+  }
+  function broadcast(id: string, message: unknown) {
+    for (const [ws, client] of clients) {
+      if (client.sessionId !== id) continue;
+      const user = store.authenticate(client.token);
+      if (!user || !store.canAccess(user, id)) { ws.close(1008, "Access removed"); continue; }
+      sendTerminalMessage(ws, message);
+    }
+  }
+  function revokeInvalidClients() {
+    for (const [ws, client] of clients) {
+      const user = store.authenticate(client.token);
+      if (!user || !store.canAccess(user, client.sessionId)) ws.close(1008, "Access removed");
+      if (controllers.get(client.sessionId) === ws && (!user || !store.canControl(user, client.sessionId))) {
+        controllers.delete(client.sessionId); controllerNotice(client.sessionId);
+      }
+    }
+  }
+  function owns(user: MultiplayerUser, id: string) {
+    if (!store.canAccess(user, id) || store.state.grants[id].userId !== user.id) throw new MultiplayerError("Session not found", 404);
+  }
+  function owner(user: MultiplayerUser) { if (user.role !== "owner") throw new MultiplayerError("Only the workspace host can do that", 403); }
+  sandbox.onOutput = (id, data) => broadcast(id, { type: "output", data });
+  sandbox.onExit = id => broadcast(id, { type: "ended" });
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    const expected = originForHost(c.req.header("host"));
+    if (!expected) return c.json({ error: "Unknown multiplayer address" }, 403);
+    const origin = c.req.header("origin");
+    const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(c.req.header("authorization") || "")?.[1];
+    if ((origin && origin !== expected) || (!['GET', 'HEAD'].includes(c.req.method) && origin !== expected && !store.automation(bearer))) return c.json({ error: "Untrusted browser origin" }, 403);
+    await next();
+  });
+  app.use("/api/*", bodyLimit({ maxSize: 32768, onError: c => c.json({ error: "Request too large" }, 413) }));
+  app.onError((error, c) => {
+    if (error instanceof MultiplayerError) return c.json({ error: error.message }, error.status);
+    if (error instanceof SyntaxError) return c.json({ error: "Invalid request" }, 400);
+    console.error("[multiplayer] Request failed:", error.message);
+    return c.json({ error: "The operation failed. Check the host’s multiplayer log." }, 500);
+  });
+  app.get("/api/multiplayer/status", c => c.json({ needsSetup: !store.state.users.length }));
+  app.post("/api/multiplayer/:action{setup|accept|login}", async c => {
+    const input = await c.req.json();
+    if (!input || typeof input !== "object") throw new MultiplayerError("Invalid sign-in");
+    if (Date.now() - authWindow > 300000) { authWindow = Date.now(); authRequests = 0; attempts.clear(); }
+    if (++authRequests > 50) throw new MultiplayerError("Too many sign-in attempts. Try again in five minutes.", 429);
+    const handle = String(input.username || "").slice(0, 40).toLowerCase();
+    const attempt = attempts.get(handle) || { count: 0, until: Date.now() + 300000 };
+    if (++attempt.count > 10 && attempt.until > Date.now()) throw new MultiplayerError("Too many attempts. Try again in five minutes.", 429);
+    attempts.set(handle, attempt);
+    const action = c.req.param("action");
+    const result = action === "login" ? await store.login(input) : await store.register(input, action === "setup");
+    attempts.delete(handle);
+    cookie(c, result.token);
+    return c.json({ user: publicUser(result.user), preferences: result.user.preferences });
+  });
+  app.use("/api/*", async (c, next) => {
+    const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(c.req.header("authorization") || "")?.[1];
+    const automation = store.automation(bearer);
+    const user = bearer ? automation?.user : store.authenticate(getCookie(c, COOKIE));
+    if (!user) return c.json({ error: "Please sign in" }, 401);
+    if (automation) {
+      const path = c.req.path.replace("/api/multiplayer", "");
+      let scope: AutomationScope | undefined;
+      if (c.req.method === "GET" && ["/me", "/members", "/sessions", "/health"].includes(path)) scope = "read";
+      if (c.req.method === "POST" && path === "/sessions") scope = "create";
+      if (["PUT", "DELETE"].includes(c.req.method) && /^\/sessions\/mp-[a-f0-9-]{36}\/shares\/[a-f0-9-]{36}$/.test(path)) scope = "share";
+      if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/input$/.test(path)) scope = "control";
+      if (["PATCH", "DELETE"].includes(c.req.method) && /^\/sessions\/mp-[a-f0-9-]{36}$/.test(path)) scope = "manage";
+      if (c.req.method === "PUT" && ["/preferences", "/layout"].includes(path)) scope = "settings";
+      if (!scope || !automation.record.scopes.includes(scope)) return c.json({ error: "This agent action is switched off" }, 403);
+    }
+    c.set("user", user); await next();
+  });
+  app.get("/api/multiplayer/me", c => {
+    const user = c.get("user");
+    return c.json({ user: publicUser(user), preferences: user.preferences, layout: user.layout || {}, publicOrigin: store.state.publicOrigin || "" });
+  });
+  app.post("/api/multiplayer/logout", c => {
+    store.logout(getCookie(c, COOKIE) || ""); deleteCookie(c, COOKIE, { path: "/" }); revokeInvalidClients();
+    return c.json({ ok: true });
+  });
+  app.put("/api/multiplayer/preferences", async c => c.json(store.preferences(c.get("user"), await c.req.json())));
+  app.get("/api/multiplayer/automation", c => c.json(Object.values(store.state.automation || {}).filter(record => record.userId === c.get("user").id && record.expiresAt > Date.now()).map(({ id, scopes, expiresAt }) => ({ id, scopes, expiresAt }))));
+  app.post("/api/multiplayer/automation", async c => c.json(store.issueAutomation(c.get("user"), (await c.req.json()).scopes), 201));
+  app.delete("/api/multiplayer/automation", c => { store.revokeAutomation(c.get("user").id); return c.json({ ok: true }); });
+  app.put("/api/multiplayer/layout", async c => {
+    const user = c.get("user"); const { positions } = await c.req.json();
+    if (!positions || typeof positions !== "object" || Array.isArray(positions) || Object.keys(positions).length > 100) throw new MultiplayerError("Invalid canvas layout");
+    const next: Record<string, { x: number; y: number }> = {};
+    for (const [id, position] of Object.entries(positions) as [string, any][]) {
+      if (!store.canAccess(user, id)) continue;
+      if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || Math.abs(position.x) > 100000 || Math.abs(position.y) > 100000) throw new MultiplayerError("Invalid card position");
+      next[id] = { x: position.x, y: position.y };
+    }
+    user.layout = next; store.save(); return c.json({ ok: true });
+  });
+  app.get("/api/multiplayer/members", c => c.json(store.state.users.filter(user => !user.disabled).map(publicUser)));
+  app.post("/api/multiplayer/invites", async c => {
+    owner(c.get("user")); const result = store.invite((await c.req.json()).name);
+    return c.json({ ...result, url: `${store.state.publicOrigin || originForHost(c.req.header("host"))}/multiplayer#invite=${result.token}` }, 201);
+  });
+  app.delete("/api/multiplayer/members/:id", c => { owner(c.get("user")); store.disable(c.req.param("id")); revokeInvalidClients(); return c.json({ ok: true }); });
+  app.put("/api/multiplayer/connection", async c => {
+    owner(c.get("user")); const value = textField((await c.req.json()).origin, "public address", 300, false);
+    if (value) {
+      let url: URL; try { url = new URL(value); } catch { throw new MultiplayerError("Use an HTTPS address"); }
+      if (url.protocol !== "https:" || url.origin !== value || url.username || url.password || url.hostname === "localhost") throw new MultiplayerError("Use an HTTPS address with no path");
+    }
+    tunnel.stop(); store.state.publicOrigin = value || undefined; store.save();
+    // A changed address invalidates existing connections from the old origin.
+    for (const ws of clients.keys()) ws.close(1012, "Workspace address changed");
+    return c.json({ ok: true });
+  });
+  app.get("/api/multiplayer/connection", c => { owner(c.get("user")); return c.json(tunnel.status()); });
+  app.post("/api/multiplayer/connection", async c => { owner(c.get("user")); return c.json({ origin: await tunnel.start() }); });
+  app.delete("/api/multiplayer/connection", c => { owner(c.get("user")); tunnel.stop(); return c.json({ ok: true }); });
+  app.get("/api/multiplayer/health", async c => c.json(await sandbox.health()));
+  app.get("/api/multiplayer/sessions", c => {
+    const user = c.get("user");
+    return c.json(Object.entries(store.state.grants).filter(([id]) => store.canAccess(user, id)).map(([id, grant]) => ({
+      id, name: grant.name, agent: grant.agent, ownerId: grant.userId, ownerName: store.user(grant.userId)?.name, createdAt: grant.createdAt,
+      permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
+      paused: !!grant.paused,
+      sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
+    })));
+  });
+  app.post("/api/multiplayer/sessions", async c => {
+    const user = c.get("user"); const input = await c.req.json();
+    const recipient = input.userId ? store.user(textField(input.userId, "recipient", 100)) : user;
+    if (!recipient || recipient.disabled) throw new MultiplayerError("Choose a workspace member");
+    if (input.agent !== "claude" && input.agent !== "codex") throw new MultiplayerError("Choose Claude or Codex");
+    const name = textField(input.name, "session name", 120);
+    if (launching.has(user.id) || Object.keys(store.state.grants).length + launching.size >= 12) throw new MultiplayerError("Wait for the current session to start, or remove an old session", 409);
+    const id = `mp-${randomUUID()}`; launching.add(user.id);
+    try {
+      await sandbox.create(id, recipient.preferences, input.agent);
+      try { store.grant(id, recipient.id, user.id, name, input.agent); }
+      catch (error) { await sandbox.remove(id); throw error; }
+      // Creating for another person does not grant the creator access.
+      return c.json({ id, recipientId: recipient.id, canAccess: recipient.id === user.id }, 201);
+    } finally { launching.delete(user.id); }
+  });
+  app.put("/api/multiplayer/sessions/:id/shares/:userId", async c => {
+    const id = c.req.param("id"), userId = c.req.param("userId"); owns(c.get("user"), id);
+    const user = store.user(userId);
+    if (!user || user.disabled || user.id === c.get("user").id) throw new MultiplayerError("Choose another workspace member");
+    const { permission } = await c.req.json();
+    if (permission !== "view" && permission !== "control") throw new MultiplayerError("Choose watch or control");
+    store.state.grants[id].sharedWith[userId] = permission; store.save(); revokeInvalidClients();
+    return c.json({ ok: true });
+  });
+  app.patch("/api/multiplayer/sessions/:id", async c => {
+    const id = c.req.param("id"); owns(c.get("user"), id); const input = await c.req.json();
+    const grant = store.state.grants[id];
+    const name = input.name === undefined ? grant.name : textField(input.name, "session name", 120);
+    if (input.paused !== undefined && typeof input.paused !== "boolean") throw new MultiplayerError("Invalid pause value");
+    if (input.paused !== undefined && !!grant.paused !== input.paused) { await sandbox.pause(id, input.paused); grant.paused = input.paused; }
+    grant.name = name; store.save(); return c.json({ ok: true });
+  });
+  app.post("/api/multiplayer/sessions/:id/input", async c => {
+    const user = c.get("user"), id = c.req.param("id");
+    if (!store.canControl(user, id)) throw new MultiplayerError("Session not found or watch only", 404);
+    if (controllers.has(id)) throw new MultiplayerError("A person has control. Ask them to release it first.", 409);
+    if (store.state.grants[id].paused) throw new MultiplayerError("This session is paused", 409);
+    const input = await c.req.json();
+    const text = textField(input.text, "input", 8000);
+    if (input.submit !== undefined && typeof input.submit !== "boolean") throw new MultiplayerError("Invalid submit flag");
+    await sandbox.attach(id); sandbox.input(id, text + (input.submit ? "\r" : "")); return c.json({ ok: true });
+  });
+  app.delete("/api/multiplayer/sessions/:id/shares/:userId", c => {
+    const id = c.req.param("id"); owns(c.get("user"), id);
+    delete store.state.grants[id].sharedWith[c.req.param("userId")]; store.save(); revokeInvalidClients(); return c.json({ ok: true });
+  });
+  app.delete("/api/multiplayer/sessions/:id", async c => {
+    const id = c.req.param("id"); owns(c.get("user"), id);
+    await sandbox.remove(id);
+    delete store.state.grants[id]; store.save(); revokeInvalidClients();
+    return c.json({ ok: true });
+  });
+  app.all("/api/*", c => c.json({ error: "Not found" }, 404));
+  app.get("*", c => {
+    const path = c.req.path;
+    if (path === "/") return c.redirect("/multiplayer");
+    if (path !== "/" && path !== "/multiplayer" && !path.startsWith("/assets/")) return c.notFound();
+    const file = path.startsWith("/assets/") ? resolve(clientDist, `.${path}`) : join(clientDist, "index.html");
+    if (!file.startsWith(resolve(clientDist) + sep) || !existsSync(file) || !statSync(file).isFile()) return c.notFound();
+    const mime: Record<string, string> = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
+    return c.body(readFileSync(file), 200, { "Content-Type": mime[extname(file)] || "application/octet-stream" });
+  });
+  const server = await new Promise<ReturnType<typeof serve>>((resolveServer, reject) => {
+    const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, info => { port = info.port; resolveServer(server); });
+    server.once("error", reject);
+  });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024, perMessageDeflate: false });
+  server.on("upgrade", (req, socket, head) => {
+    const expected = originForHost(req.headers.host);
+    const url = new URL(req.url || "/", "http://localhost");
+    const token = String(req.headers.cookie || "").split(";").map(value => value.trim()).find(value => value.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) || "";
+    const user = store.authenticate(token); const id = url.searchParams.get("sessionId") || "";
+    if (!expected || req.headers.origin !== expected || url.pathname !== "/ws" || !user || !store.canAccess(user, id) || clients.size >= 128) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); return;
+    }
+    wss.handleUpgrade(req, socket, head, ws => {
+      clients.set(ws, { userId: user.id, sessionId: id, token });
+      const limiter = new TerminalInputRateLimiter();
+      ws.on("error", () => {});
+      ws.on("close", () => {
+        clients.delete(ws);
+        if (controllers.get(id) === ws) { controllers.delete(id); controllerNotice(id); }
+      });
+      ws.on("message", (raw, binary) => {
+        try {
+          const current = store.authenticate(token);
+          if (!current || !store.canAccess(current, id)) { ws.close(1008, "Access removed"); return; }
+          if (!limiter.consume(Buffer.byteLength(raw.toString()))) { ws.close(1008, "Too much input"); return; }
+          const value = JSON.parse(raw.toString());
+          if (value.type === "takeControl" || value.type === "releaseControl") {
+            if (!store.canControl(current, id) || binary) throw new MultiplayerError("Watch only");
+            if (value.type === "takeControl") controllers.set(id, ws);
+            else if (controllers.get(id) === ws) controllers.delete(id);
+            controllerNotice(id); return;
+          }
+          const message = parseTerminalClientMessage(raw, binary);
+          if (controllers.get(id) !== ws || !store.canControl(current, id)) return;
+          if (store.state.grants[id].paused) return;
+          if (message.type === "resize") sandbox.resize(id, message.cols, message.rows);
+          else sandbox.input(id, message.data);
+        } catch { ws.close(1008, "Invalid terminal input"); }
+      });
+      sendTerminalMessage(ws, { type: "output", data: terminalOutputToPlainText(sandbox.replay(id)).replace(/\n/g, "\r\n") });
+      controllerNotice(id);
+      let pending = attaching.get(id);
+      if (!pending) { pending = sandbox.attach(id).finally(() => attaching.delete(id)); attaching.set(id, pending); }
+      void pending.then(() => sendTerminalMessage(ws, { type: "ready" })).catch(() => { sendTerminalMessage(ws, { type: "error", message: "The sandbox is stopped or unavailable." }); ws.close(1011, "Sandbox unavailable"); });
+    });
+  });
+  const timer = setInterval(() => { revokeInvalidClients(); for (const ws of clients.keys()) ws.ping(); }, 10000); timer.unref();
+  return { port, store, sandbox, close: async () => {
+    tunnel.stop();
+    process.removeListener("exit", stopTunnel);
+    clearInterval(timer); for (const ws of clients.keys()) ws.terminate(); wss.close(); sandbox.close();
+    await new Promise<void>(resolveClose => server.close(() => resolveClose()));
+  } };
+}
+if (require.main === module) {
+  startMultiplayer().then(runtime => {
+    console.log(`[multiplayer] http://localhost:${runtime.port}/multiplayer`);
+    if (!runtime.store.state.users.length) console.log(`[multiplayer] Owner setup key: ${runtime.store.setupFile}`);
+    const stop = () => { void runtime.close().then(() => process.exit(0)); };
+    process.once("SIGINT", stop); process.once("SIGTERM", stop);
+  }).catch(error => { console.error(error.message); process.exit(1); });
+}

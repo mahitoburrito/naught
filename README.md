@@ -189,3 +189,5 @@ openui-desktop/
 ## License
 
 MIT
+
+Private multiplayer sessions and agent tools live on the existing canvas. See [Multiplayer](docs/multiplayer.md).
