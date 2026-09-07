@@ -1,4 +1,4 @@
-.mp { --mp-bg:#111416; --mp-panel:#181d1f; --mp-line:#30383a; --mp-text:#e6ebe8; --mp-muted:#9aa8a2; --mp-green:#a6e3c4; color:var(--mp-text); background:var(--mp-bg); height:100dvh; display:flex; flex-direction:column; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+.mp { --mp-font:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; --mp-bg:#111416; --mp-panel:#181d1f; --mp-line:#30383a; --mp-text:#e6ebe8; --mp-muted:#9aa8a2; --mp-green:#a6e3c4; color:var(--mp-text); background:var(--mp-bg); height:100dvh; display:flex; flex-direction:column; font:14px/1.5 var(--mp-font); }
 .mp.mp-light { --mp-bg:#fafbf9; --mp-panel:#f0f3ed; --mp-line:#d4ddd3; --mp-text:#26392e; --mp-muted:#63756a; --mp-green:#347451; }
 .mp * { box-sizing:border-box; } .mp h1,.mp h2,.mp p { margin:0; } .mp h1 { font-size:27px; font-weight:500; letter-spacing:-.8px; } .mp h2 { font-size:21px; font-weight:500; letter-spacing:-.4px; }
 .mp button,.mp input,.mp textarea,.mp select { font:inherit; } .mp button { background:var(--mp-panel); color:var(--mp-text); border:1px solid var(--mp-line); padding:8px 12px; border-radius:7px; cursor:pointer; transition:background .15s; } .mp button:hover { filter:brightness(1.15); } .mp button:disabled { opacity:.5; cursor:wait; } .mp :focus-visible { outline:2px solid var(--mp-green); outline-offset:3px; }
@@ -26,7 +26,7 @@
 .mp .react-flow__controls button { background:var(--mp-panel); color:var(--mp-text); border-color:var(--mp-line); border-radius:0; }
 
 /* Match the current desktop's floating panels and card material. */
-.mp.mp-embedded { --mp-bg:var(--surface); --mp-panel:var(--glass-surface-strong); --mp-line:var(--line-soft); --mp-text:var(--ink); --mp-muted:var(--ink-muted); --mp-green:var(--link); font-family:inherit; }
+.mp.mp-embedded { --mp-bg:var(--surface); --mp-panel:var(--glass-surface-strong); --mp-line:var(--line-soft); --mp-text:var(--ink); --mp-muted:var(--ink-muted); --mp-green:var(--link); font-family:var(--mp-font); }
 .mp-embedded .mp-dialog { border-radius:14px; box-shadow:var(--glass-shadow); backdrop-filter:blur(24px); }
 .mp-embedded .mp-session-pane { top:48px; right:10px; bottom:10px; border:1px solid var(--line-soft); border-radius:14px; box-shadow:var(--glass-shadow); }
 .multiplayer-card-open { position:absolute; top:5px; right:5px; border:0; background:var(--surface); color:var(--ink-muted); font-size:13px; border-radius:4px; padding:2px 5px; opacity:0; cursor:pointer; }
@@ -46,11 +46,24 @@
 .mp-handoff-toast { position:fixed; z-index:110; right:24px; bottom:24px; max-width:calc(100vw - 48px); display:flex; align-items:center; gap:14px; padding:16px 18px; background:var(--mp-panel); border:1px solid var(--mp-line); border-radius:13px; box-shadow:0 12px 45px #0002; }
 .mp-handoff-toast strong,.mp-handoff-toast span { display:block; font-size:12px; }
 .mp-handoff-toast span { color:var(--mp-muted); margin-top:5px; }
-.mp .mp-inbox-item { width:100%; text-align:left; margin-top:10px; padding:15px; }
-.mp-inbox-item strong,.mp-inbox-item span { display:block; }
-.mp-inbox-item span { font-size:12px; color:var(--mp-muted); margin-top:5px; }
-.mp-inbox-item p { font-size:12px; margin-top:9px!important; white-space:pre-wrap; overflow-wrap:anywhere; }
-.mp-inbox-item i { display:inline-block; height:6px; width:6px; border-radius:50%; background:#6687de; margin-right:7px; }
+/* A compact inbox: one clear title and one row per conversation. */
+.mp-inbox-overlay { background:rgb(24 30 42 / .16); backdrop-filter:blur(3px); }
+.mp .mp-inbox-dialog { width:420px; padding:24px 20px 16px; background:var(--mp-panel); border-radius:16px; }
+.mp-inbox-dialog h2 { padding:0 34px 17px 4px; font-size:18px; font-weight:600; line-height:1.3; letter-spacing:-.25px; }
+.mp .mp-close { display:grid; place-items:center; width:28px; height:28px; padding:0; color:var(--mp-muted); }
+.mp-inbox-list { display:flex; flex-direction:column; gap:3px; }
+.mp .mp-inbox-item { display:flex; align-items:flex-start; gap:12px; width:100%; padding:14px 10px; border:0; border-radius:10px; background:transparent; text-align:left; font-size:14px; line-height:1.45; }
+.mp .mp-inbox-item:hover { background:color-mix(in srgb,var(--mp-text) 4%,transparent); filter:none; }
+.mp-inbox-avatar { display:grid; place-items:center; width:34px; height:34px; flex-shrink:0; border:1px solid var(--mp-line); border-radius:50%; background:var(--mp-bg); color:var(--mp-muted); font-size:13px; font-weight:500; }
+.mp-inbox-copy { display:block; flex:1; min-width:0; }
+.mp-inbox-copy strong { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:550; overflow-wrap:anywhere; }
+.mp-inbox-from { display:block; margin-top:2px; color:var(--mp-muted); font-size:12px; }
+.mp-inbox-note { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; margin-top:7px; color:var(--mp-muted); font-size:13px; }
+.mp-inbox-unread { display:block; width:5px; height:5px; flex-shrink:0; border-radius:50%; background:var(--mp-green); }
+.mp-inbox-arrow { flex-shrink:0; margin-top:9px; color:var(--mp-muted); opacity:.65; }
+.mp-inbox-empty { padding:22px 4px 28px; color:var(--mp-muted); text-align:center; }
+.mp-inbox-empty p { margin:10px 0 3px; color:var(--mp-text); font-size:14px; }
+.mp-inbox-empty span { font-size:13px; }
 .mp-handoff-note { border:1px solid var(--mp-line); border-radius:9px; padding:12px 15px; margin-bottom:14px; max-height:28vh; overflow:auto; font-size:12px; }
 .mp-handoff-note summary { cursor:pointer; font-weight:600; }
 .mp-handoff-note p { margin-top:10px!important; white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -87,3 +100,6 @@
 .mp-chat-options [role=menu] { position:absolute; top:34px; right:0; min-width:130px; padding:5px; border:1px solid var(--line-soft); border-radius:9px; background:var(--glass-surface-strong); box-shadow:var(--glass-shadow); z-index:5; }
 .mp-chat-options button[role=menuitem] { display:block; width:100%; height:32px; padding:0 10px; text-align:left; font-size:12px; }
 .mp-agent-setup { height:auto; min-height:0; flex:1; padding:16px; gap:12px; }
+
+.mp-session-pane { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; }
+.mp-session-pane .chat-message-markdown,.mp-session-pane .chat-user-bubble,.mp-session-pane .chat-composer textarea { font-size:var(--mp-chat-font-size,14px); }

@@ -30,6 +30,10 @@ Online users get an OpenUI alert on the next refresh (within about 2.5 seconds).
 Offline users see the saved alert when they next sign in. Revoking access removes
 both the card and its inbox entries. No email or Slack message is sent.
 
+The inbox is a compact **Shared with you** list: title, sender and an optional
+note. Click one row to open the chat. The inbox and shared chat use the system
+font; each person's text-size setting also applies to their shared chat.
+
 Example: “send this to Mahit” puts the chosen session in Shared and adds “Ash
 sent you a session” to Mahit's inbox. His other private cards stay hidden.
 
@@ -93,9 +97,12 @@ arbitrary host files, raw local terminals or unrelated sessions. Only the host's
 local account can publish a local session. Removing a local share does not delete
 or stop its original agent.
 
-**A shared local agent retains its existing access.** A teammate can ask it to
-read or change files that this agent can access. This is a chat permission
-boundary, not a filesystem sandbox around an existing agent. For a separate
+**A shared local agent retains its existing files, tools and keys.** A teammate
+can ask it to read or change anything that those tools can access. This includes
+account-wide tools the host has already given the agent. Gateway checks block
+direct requests to other chats, but do not restrict what the shared agent can
+reach through its own tools. This is a chat permission boundary, not a sandbox
+around an existing agent. For a separate
 filesystem boundary, create an isolated workspace. Those agents need their own
 login before use; host logins are not copied.
 
@@ -163,6 +170,7 @@ reply immediately.
 ```sh
 npm run test:multiplayer
 npm run test:multiplayer:sandbox
+npm run test:multiplayer:live # opt-in, real Codex replies with the existing CLI login
 npm run test:multiplayer:tunnel # opt-in, disposable public HTTPS check
 npx tsc --noEmit -p client/tsconfig.json
 ```
@@ -174,3 +182,13 @@ CLI, and blocked host file routes. The Docker test checks real file and network
 isolation, dropped privileges, agent binaries, provider reachability and PTY use.
 The tunnel check tests HTTPS cookies, login, blocked host file routes, WebSocket
 traffic, and closing the link using a disposable gateway with no real files.
+
+Privacy regressions also cover revocation during queued prompts and slow reads,
+logout during image loading, revoked automation keys, disabled accounts and
+WebSocket disconnects. Codex startup checks cover the current composer without
+the old permissions banner, while keeping trust and login screens host-only.
+Transcript discovery resolves directory aliases so `/var` and `/private/var`
+on macOS find the same Codex conversation.
+
+The [live test report](multiplayer-live-test.md) records the real two-person
+Codex run, restart and access removal checks.

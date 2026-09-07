@@ -21,21 +21,28 @@ function stripTerminalControls(value: string): string {
 }
 
 export function isAgentInputPromptReady(session: Session): boolean {
-  if (["idle", "waiting_input"].includes(session.status)) return true;
   if (!session.pty || session.isRestored) return false;
 
-  const terminalText = stripTerminalControls(session.outputBuffer.join("").slice(-16_000));
+  const terminalText = stripTerminalControls(session.outputBuffer.join("").slice(-64_000));
   const agentId = session.agentId.toLowerCase();
 
   if (agentId.includes("codex")) {
+    const hint = terminalText.lastIndexOf("Ask Codex to do anything");
+    // A menu can follow an old prompt in the scrollback. Never treat its
+    // highlighted choice as the chat composer, even after the idle watchdog.
+    const gates = /Do\s*you\s*trust|Trust\s*this\s*(?:folder|directory|workspace)|Sign\s*in\s*with\s*ChatGPT|Sign\s*in\s*to\s*Codex|Would\s*you\s*like\s*to\s*(?:run|approve|allow)|Press\s*enter\s*to\s*(?:confirm|continue)/gi;
+    const lastGate = Array.from(terminalText.matchAll(gates)).at(-1)?.index ?? -1;
+    if (lastGate >= hint && lastGate !== -1) return false;
+    if (["idle", "waiting_input"].includes(session.status)) return true;
     return (
       /OpenAI\s*Codex/i.test(terminalText) &&
-      /model:/i.test(terminalText) &&
-      /directory:/i.test(terminalText) &&
-      /permissions:/i.test(terminalText)
+      /model:[ \t]*(?!loading\b)\S+/i.test(terminalText) &&
+      /directory:[ \t]*(?!loading\b)\S+/i.test(terminalText) &&
+      (/permissions:/i.test(terminalText) || hint !== -1)
     );
   }
 
+  if (["idle", "waiting_input"].includes(session.status)) return true;
   if (agentId.includes("claude")) {
     return (
       /Claude\s*Code/i.test(terminalText) &&

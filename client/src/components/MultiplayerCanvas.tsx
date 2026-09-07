@@ -78,8 +78,10 @@ export function MultiplayerCanvasNavigation() {
     const request = ui.name + ":" + ui.navigation;
     if (lastNavigation.current === request) return;
     const nodes = flow.getNodes().filter(node => ui.area === "shared" ? node.id === SHARED_AREA_ID : node.id !== SHARED_AREA_ID && node.parentId !== SHARED_AREA_ID);
-    if (nodes.length) { lastNavigation.current = request; void flow.fitView({ nodes, padding: .18, maxZoom: 1, duration: 350 }); }
-  }, [ui.navigation, ui.name, initialized, flow]);
+    lastNavigation.current = request;
+    if (nodes.length) void flow.fitView({ nodes, padding: .18, maxZoom: 1, duration: 350 });
+    else void flow.setCenter(320, 228, { zoom: 1, duration: 350 });
+  }, [ui.navigation, ui.area, ui.name, initialized, flow]);
   if (!ui.name) return null;
   return <nav className="mp-area-nav nodrag nopan" aria-label="Canvas areas">
     <button aria-pressed={ui.area === "private"} onClick={() => ui.navigate("private")}>My canvas <span>Private</span></button>
@@ -90,6 +92,6 @@ export function MultiplayerCanvasNavigation() {
 function Canvas({ sessions, layout, layoutAreas }: { sessions: MultiplayerCanvasSession[]; layout: Layout; layoutAreas?: Record<string, CanvasArea> }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<any>(multiplayerNodes(sessions, [], layout, layoutAreas));
   useEffect(() => setNodes(previous => multiplayerNodes(sessions, previous, layout, layoutAreas)), [sessions, layout, layoutAreas, setNodes]);
-  return <ReactFlow nodes={nodes} edges={[]} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onNodeDragStop={(_event, _node, moved) => saveMultiplayerLayout(nodes.map(node => moved.find(item => item.id === node.id) || node))} fitView minZoom={.3} maxZoom={2} nodesConnectable={false} deleteKeyCode={null} snapToGrid snapGrid={[24, 24]} proOptions={{ hideAttribution: true }}><MultiplayerCanvasNavigation /><Controls showInteractive={false} /></ReactFlow>;
+  return <ReactFlow nodes={nodes} edges={[]} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onNodeDragStop={(_event, _node, moved) => saveMultiplayerLayout(nodes.map(node => moved.find(item => item.id === node.id) || node))} minZoom={.3} maxZoom={2} nodesConnectable={false} deleteKeyCode={null} snapToGrid snapGrid={[24, 24]} proOptions={{ hideAttribution: true }}><MultiplayerCanvasNavigation /><Controls showInteractive={false} /></ReactFlow>;
 }
 export function MultiplayerCanvas(props: { sessions: MultiplayerCanvasSession[]; layout: Layout; layoutAreas?: Record<string, CanvasArea> }) { return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>; }

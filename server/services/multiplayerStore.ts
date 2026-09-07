@@ -214,12 +214,13 @@ export class MultiplayerStore {
     return user.preferences;
   }
   canAccess(user: MultiplayerUser, sessionId: string) {
+    if (user.disabled || !this.user(user.id) || this.user(user.id)?.disabled) return false;
     const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
     return !!grant && (grant.userId === user.id || Object.hasOwn(grant.sharedWith, user.id));
   }
   canControl(user: MultiplayerUser, sessionId: string) {
     const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
-    return !!grant && !grant.localSessionId && (grant.userId === user.id || grant.sharedWith[user.id] === "control");
+    return this.canAccess(user, sessionId) && !!grant && !grant.localSessionId && (grant.userId === user.id || grant.sharedWith[user.id] === "control");
   }
   canPrompt(user: MultiplayerUser, sessionId: string) {
     const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;

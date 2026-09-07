@@ -10,6 +10,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   readSync,
   readdirSync,
   rmSync,
@@ -235,6 +236,10 @@ function readFilePrefix(file: string, maxBytes = 128_000): string {
   return buffer.toString("utf8");
 }
 
+function canonicalTranscriptDirectory(directory: string): string {
+  try { return realpathSync.native(directory); } catch { return resolve(directory); }
+}
+
 function recoverCodexTranscriptId(session: Session): string | null {
   if (!session.cwd || !session.createdAt || !existsSync(CODEX_TRANSCRIPT_ROOT)) return null;
 
@@ -279,7 +284,7 @@ function recoverCodexTranscriptId(session: Session): string | null {
       claimedIds.has(transcriptId) ||
       !transcriptCwd ||
       !firstTimestamp ||
-      resolve(transcriptCwd) !== resolve(session.cwd)
+      canonicalTranscriptDirectory(transcriptCwd) !== canonicalTranscriptDirectory(session.cwd)
     ) {
       continue;
     }
