@@ -23,7 +23,7 @@ export function validSyncDeviceId(value: string) {
   }
   return alphabet.indexOf(raw[54]) % 16 === 0;
 }
-type Device = { id: string; userId: string; name: string; deviceId: string; tokenHash: string; expiresAt: number; items: string[]; createdAt: number };
+type Device = { id: string; userId: string; name: string; deviceId: string; tokenHash: string; expiresAt: number; items: string[]; createdAt: number; publisher?: boolean };
 type Request = { id: string; challenge: string; name: string; deviceId: string; expiresAt: number; userId?: string; credentialId?: string };
 type State = { version: 1; key: string; requests: Record<string, Request>; devices: Record<string, Device> };
 export type SyncPeer = { deviceId: string; name: string };
@@ -90,7 +90,7 @@ export class MultiplayerDevices {
       const previous = Object.values(this.state.devices).find(value => value.deviceId === request.deviceId);
       if (previous && previous.userId !== user.id) throw new MultiplayerError("This computer belongs to another account", 409);
       if (!previous && Object.values(this.state.devices).filter(value => value.userId === user.id).length >= 10) throw new MultiplayerError("Remove an old computer before connecting another", 409);
-      device = { id: previous?.id || randomUUID(), userId: user.id, name: request.name, deviceId: request.deviceId, tokenHash: tokenHash(token), createdAt: previous?.createdAt || Date.now(), expiresAt: Date.now() + DEVICE_LIFETIME, items: previous?.items || [] };
+      device = { id: previous?.id || randomUUID(), userId: user.id, name: request.name, deviceId: request.deviceId, tokenHash: tokenHash(token), createdAt: previous?.createdAt || Date.now(), expiresAt: Date.now() + DEVICE_LIFETIME, items: previous?.items || [], publisher: previous?.publisher };
       this.state.devices[device.id] = device; request.credentialId = device.id; this.save();
     }
     if (device.tokenHash !== tokenHash(token)) throw new MultiplayerError("A newer connection replaced this link", 403);
@@ -118,6 +118,17 @@ export class MultiplayerDevices {
     return { ok: true };
   }
   leave(device: Device, id: string) { device.items = device.items.filter(value => value !== id); this.save(); return { ok: true }; }
+  markPublisher(user: MultiplayerUser, deviceId: string) {
+    const device = Object.values(this.state.devices).find(device => device.deviceId === deviceId && device.userId === user.id);
+    if (user.role !== "owner" || !device) throw new MultiplayerError("Publishing computer not found", 404);
+    device.publisher = true; this.save();
+  }
+  hasLocalRequests(id: string) {
+    return Object.values(this.state.devices).some(device => {
+      const user = this.store.user(device.userId);
+      return !device.publisher && device.expiresAt > Date.now() && device.items.includes(id) && user?.passwordHash && !user.disabled && this.store.canAccessResource(user, id);
+    });
+  }
   /** Each recipient connects only to the item's publishing device(s). This
    * prevents an honest third peer with stale grants continuing a revoked link. */
   plan(device: Device): SyncFolder[] {

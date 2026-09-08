@@ -26,8 +26,17 @@ export class SharedSyncClient {
   private stopped = true;
   private inFlight?: Promise<LocalSyncStatus>;
   private engineStarted = false;
+  authenticationEnded = false;
   private bridges = new Map<string, SharedFileBridge>();
   status: LocalSyncStatus = { state: "disconnected", items: {} };
+  get hasIdentity() { return !!this.state.identity; }
+  get connectionValid() { return !!this.state.identity && this.state.identity.expiresAt > Date.now(); }
+  get connectionAccount() { return this.state.identity ? { origin: this.state.identity.origin, userId: this.state.identity.userId } : null; }
+  keptItems() { return Object.values(this.state.bindings).map(binding => {
+    const item = this.status.items[binding.id];
+    const syncState = this.status.state !== "syncing" ? this.status.state : !item ? "unshared" : item.conflicts.length ? "conflict" : item.blocked.length ? "blocked" : "connected";
+    return { ...item, id: binding.id, name: binding.name, kind: binding.kind, path: this.localPath(binding), syncState };
+  }); }
   constructor(readonly options: SyncthingOptions & { incomingDirectory: string }) {
     mkdirSync(options.directory, { recursive: true, mode: 0o700 }); chmodSync(options.directory, 0o700);
     this.file = join(options.directory, "connection.json");
@@ -59,7 +68,7 @@ export class SharedSyncClient {
       const result = await this.request(`/device-pairing/${request.requestId}/exchange`, "POST", { verifier }, pendingIdentity);
       if (!result.pending) {
         if (this.state.identity && (this.state.identity.userId !== result.userId || this.state.identity.origin !== origin) && Object.keys(this.state.bindings).length) throw new Error("Use a separate local connection for another account");
-        this.state.identity = { origin, token: result.token, userId: result.userId, expiresAt: result.expiresAt }; this.save(); return;
+        this.state.identity = { origin, token: result.token, userId: result.userId, expiresAt: result.expiresAt }; this.authenticationEnded = false; this.save(); return;
       }
       await new Promise(resolve => setTimeout(resolve, 1500));
     }
@@ -94,6 +103,9 @@ export class SharedSyncClient {
     this.bridge(binding); this.state.bindings[id] = binding; this.save();
     return this.localPath(binding);
   }
+  /** Local publisher startup already holds the saved membership. Avoid writing
+   * and re-fetching the same grant on every source scan. */
+  hasItem(id: string) { return Object.hasOwn(this.state.bindings, id); }
   private localPath(binding: Binding) { return binding.onlyFile ? join(binding.localRoot, binding.onlyFile) : binding.localRoot; }
   private staging(id: string) { return join(this.options.directory, "items", id, "staging"); }
   private bridge(binding: Binding) {
@@ -124,11 +136,13 @@ export class SharedSyncClient {
           const binding = this.state.bindings[folder.id];
           items[folder.id] = { ...this.bridge(binding).tick(), path: this.localPath(binding) };
         }
+        this.authenticationEnded = false;
         return this.status = { state: "syncing", items };
       } catch (error) {
         // The engine is also independently supervised against parent crashes.
         await this.engine.stop(); this.engineStarted = false;
-        return this.status = { state: [401, 403].includes((error as { status?: number }).status || 0) ? "disconnected" : "reconnecting", items: {} };
+        this.authenticationEnded = [401, 403].includes((error as { status?: number }).status || 0);
+        return this.status = { state: this.authenticationEnded ? "disconnected" : "reconnecting", items: {} };
       }
     };
     this.inFlight = run(); try { return await this.inFlight; } finally { this.inFlight = undefined; }

@@ -8,12 +8,14 @@ const tool = (name, description, properties = {}, required = []) => ({ name, des
 const sessionId = string("The exact visible session ID returned by session_list.");
 const tools = [
   tool("openui_context", "Identify the current OpenUI session so 'this session' is unambiguous. Use before sending a session when its ID is not given. Never guess from another session's title."),
-  tool("openui_share", "Share selected OpenUI sessions, files or folders with named teammates and notify their OpenUI inbox. Use for 'send this PDF/folder/chat to Mahit'. Private by default. A file shares only that file; a folder includes eligible later additions. Recipients see later saved versions automatically in OpenUI. This does not yet make a synced copy on their computer. Never choose a whole folder when the user names one file, and never infer a path from the agent's working directory. Omit items only to share the current session.", {
+  tool("openui_share", "Share selected OpenUI sessions, files or folders with named teammates and notify their OpenUI inbox. Use for 'send this PDF/folder/chat to Mahit'. Private by default. A file shares only that file; a folder includes eligible later additions. Recipients see saved versions automatically and can use Keep here for ongoing local file sync. Never choose a whole folder when the user names one file, and never infer a path from the agent's working directory. Omit items only to share the current session.", {
     items: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: { kind: { type: "string", enum: ["session", "file", "folder"] }, id: string("Exact existing OpenUI item/session ID. For a local session, omit to use the current session."), path: string("Exact absolute path for a new local file or folder. Never use together with id.") }, required: ["kind"], additionalProperties: false } },
     with: { type: "array", minItems: 1, maxItems: 12, items: string("Exact teammate username or member ID, e.g. mahit") },
     message: string("Optional note for the recipients."),
   }, ["with"]),
   tool("item_list", "List only your OpenUI files/folders and those shared with you. Does not browse a host filesystem."),
+  tool("openui_keep_local", "Keep an explicitly shared file or folder on THIS computer with ongoing two-way sync. Use when the user asks to work on a shared item locally. Requires the Manage agent action. The desktop handles its one-time browser connection; never request or copy passwords or API keys. Does not move an agent session or execute downloaded files. Returns quickly; use openui_local_items to find the local path and connection state.", { id: string("Exact shared item ID"), origin: string("Optional exact OpenUI gateway origin from the item's localSync metadata; defaults to your agent identity's origin") }, ["id"]),
+  tool("openui_local_items", "List this computer's kept OpenUI items with their local paths, sync state and conflicts. Use this to find the user's local working copy instead of guessing a path."),
   tool("item_read", "Read a shared file's text or list a shared folder. Only the explicitly shared item is accessible.", { id: string("Exact item ID from item_list"), path: string("For a folder, exact relative file path from its returned entries. Omit to list its files.") }, ["id"]),
   tool("item_remove", "Remove a file or folder you own from OpenUI and end its shares. The original files stay on disk.", { id: string("Exact item ID from item_list") }, ["id"]),
   tool("openui_revoke", "Stop one person's future access to a session, file or folder you own. Copies already downloaded remain theirs.", { id: string("Exact OpenUI item or session ID"), with: string("Exact username or member ID") }, ["id", "with"]),
@@ -52,7 +54,7 @@ async function call(name, args = {}) {
   if (name === "openui_context") return {
     app: "OpenUI", currentSessionId: currentId || null,
     kind: currentId ? currentId.startsWith("mp-") ? "isolated" : "local" : "unknown",
-    sendTool: "openui_send_session", shareTool: "openui_share",
+    sendTool: "openui_send_session", shareTool: "openui_share", keepTool: "openui_keep_local", localFilesTool: "openui_local_items",
     instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Sharing opens the same conversation and keeps new replies in sync; anyone with access can prompt. Do not resend after each change. The agent still runs on its original computer; project files are not copied. If currentSessionId is null, ask which session; never guess or use the most recent one.",
   };
   if (name === "openui_send_session" && !args.sessionId && !currentId) throw new Error("No current OpenUI session. Ask which session to send, then supply its exact ID from session_list.");
@@ -60,6 +62,20 @@ async function call(name, args = {}) {
   async function request(path, method = "GET", body) {
     const response = await fetch(`${auth.origin}/api/multiplayer${path}`, { method, headers: { Authorization: `Bearer ${auth.token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000), redirect: "error" });
     const result = await response.json(); if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`); return result;
+  }
+  if (["openui_keep_local", "openui_local_items"].includes(name)) {
+    const port = Number(process.env.OPENUI_PORT || 6968);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid local OpenUI port");
+    const me = await request("/me");
+    const intent = name === "openui_keep_local" ? await request("/native-copy-intents", "POST", { id: args.id }) : null;
+    if (args.origin && ![auth.origin, intent?.origin].includes(args.origin)) throw new Error("Choose an item from this OpenUI connection");
+    const origin = `http://localhost:${port}`;
+    const input = intent ? { origin: intent.origin, id: intent.id } : undefined;
+    if (input && !/^item-[a-f0-9-]{36}$/.test(input.id || "")) throw new Error("Choose an exact shared item ID");
+    const response = await fetch(`${origin}/api/file-sync${input ? "/keep" : ""}`, { method: input ? "POST" : "GET", headers: { Origin: origin, "Content-Type": "application/json" }, body: input ? JSON.stringify(input) : undefined, signal: AbortSignal.timeout(5000), redirect: "error" });
+    const result = await response.json();
+    if (!response.ok || (!input && !result.enabled)) throw new Error(result.error || "Open the OpenUI desktop app to keep local copies");
+    return input ? result : { items: result.items.filter(item => item.userId === me.user.id && [auth.origin, me.publicOrigin].includes(item.origin)) };
   }
   async function member(value) {
     if (typeof value !== "string" || !value.trim()) throw new Error("Choose an exact username or member ID");

@@ -20,6 +20,7 @@ import {
   setServerPort,
 } from "./services/sessionManager";
 import { saveState } from "./services/persistence";
+import { NativeFileSync } from "./services/nativeFileSync";
 
 const PREFERRED_PORT = Number(process.env.PORT) || 6968;
 const QUIET = !!process.env.OPENUI_QUIET;
@@ -58,13 +59,26 @@ app.use("*", async (c, next) => {
   await next();
 });
 let multiplayerRuntime: ReturnType<typeof startMultiplayer> | undefined;
+let nativeFileSync: NativeFileSync | undefined;
+export function configureNativeFileSync(manager: NativeFileSync) { nativeFileSync = manager; }
+app.get("/api/file-sync", c => c.json({ enabled: !!nativeFileSync, notice: nativeFileSync?.notice || null, items: nativeFileSync?.items() || [] }));
+app.post("/api/file-sync/keep", async c => {
+  if (!nativeFileSync) return c.json({ error: "Open this item in the OpenUI desktop app" }, 503);
+  try {
+    const body = await c.req.text(); if (body.length > 4096) return c.json({ error: "Invalid shared item" }, 400);
+    const input = JSON.parse(body);
+    // Native notification/pairing keeps running after this quick acknowledgement.
+    void nativeFileSync.keep(input).catch(() => {});
+    return c.json({ accepted: true }, 202);
+  } catch (error) { return c.json({ error: (error as Error).message }, 400); }
+});
 async function multiplayerPort() {
   const port = Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
   try {
     const existing = await fetch(`http://localhost:${port}/api/multiplayer/status`, { signal: AbortSignal.timeout(500) });
     if (existing.ok) return port;
   } catch {}
-  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port, localPort: boundPort }).catch(error => { multiplayerRuntime = undefined; throw error; });
+  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port, localPort: boundPort, nativeSync: nativeFileSync ? true : undefined }).catch(error => { multiplayerRuntime = undefined; throw error; });
   return (await multiplayerRuntime).port;
 }
 app.post("/api/multiplayer/open", async (c) => {

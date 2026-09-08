@@ -1,4 +1,5 @@
 import Multiplayer from "./Multiplayer";
+import { NativeSyncNotice } from "./components/NativeSyncNotice";
 import { MultiplayerNode, MultiplayerCanvasNavigation, canvasNodesForArea, saveMultiplayerLayout, useMultiplayerUI } from "./components/MultiplayerCanvas";
 import { DeleteSessionsDialog } from "./components/DeleteSessionsDialog";
 import { useApplyColorScheme, useColorScheme } from "./theme/useColorScheme";
@@ -680,6 +681,7 @@ function AppContent() {
       <CommandPalette />
       <PRBEInteractionDialog />
       <Multiplayer embedded />
+      <NativeSyncNotice />
     </div>
   );
 }

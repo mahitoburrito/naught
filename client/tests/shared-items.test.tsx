@@ -20,6 +20,24 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it("uses one Keep here link for ongoing copies and leaves one-off download in details", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => response(url.includes("/preview?") ? { name: "plan.md", text: "Shared draft", version: "1", size: 12 } : { entries: [{ path: "plan.md", size: 12 }], state: "ready", exclusions: [], localSync: { origin: "https://work.example.test", scheme: "openui", state: "ready" } })));
+  render(<SharedItemView item={item} onAccessEnded={vi.fn()} />); await flush();
+  const link = screen.getByRole("link", { name: "Keep here" });
+  const url = new URL(link.getAttribute("href")!);
+  expect(url.protocol).toBe("openui:"); expect(url.hostname).toBe("keep");
+  expect(url.searchParams.get("origin")).toBe("https://work.example.test"); expect(url.searchParams.get("item")).toBe(item.id);
+  expect(screen.queryByRole("link", { name: "Download", exact: true })).toBeNull();
+});
+
+it("sends only the shared ID and gateway to the local desktop bridge", async () => {
+  const invoke = vi.fn(async () => ({ accepted: true })); vi.stubGlobal("electronAPI", { isElectron: true, invoke });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => response(url.includes("/preview?") ? { name: "plan.md", text: "Shared draft", version: "1", size: 12 } : { entries: [{ path: "plan.md", size: 12 }], state: "ready", exclusions: [], localSync: { origin: "https://work.example.test", scheme: "openui", state: "ready" } })));
+  render(<SharedItemView item={item} onAccessEnded={vi.fn()} />); await flush();
+  fireEvent.click(screen.getByRole("link", { name: "Keep here" })); await flush();
+  expect(invoke).toHaveBeenCalledWith("file-sync:keep", { origin: "https://work.example.test", id: item.id });
+});
+
 it("shows later saved versions without another Share and removes cached text after revoke", async () => {
   let text = '<img src=x onerror="bad()">'; let revoked = false;
   const request = vi.fn(async (url: string) => revoked ? response({}, 404) : url.includes("/preview?")

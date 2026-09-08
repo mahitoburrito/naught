@@ -47,7 +47,7 @@ export class SyncthingRuntime {
       const tag = new RegExp(`<${name}>[^<]*<\\/${name}>`);
       next = tag.test(next) ? next.replace(tag, `<${name}>${value}</${name}>`) : next + `<${name}>${value}</${name}>`;
     }
-    next += this.options.loopbackOnly ? `<listenAddress>tcp://127.0.0.1:${this.syncPort}</listenAddress>` : "<listenAddress>default</listenAddress>";
+    next += this.options.loopbackOnly ? `<listenAddress>tcp://127.0.0.1:${this.syncPort}</listenAddress>` : `<listenAddress>tcp://0.0.0.0:${this.syncPort}</listenAddress><listenAddress>quic://0.0.0.0:${this.syncPort}</listenAddress><listenAddress>dynamic+https://relays.syncthing.net/endpoint</listenAddress>`;
     xml = xml.replace(/<options>[\s\S]*?<\/options>/, `<options>${next}</options>`);
     writeFileSync(join(directory, "config.xml"), xml, { mode: 0o600 });
     const child = fork(join(__dirname, "syncthingWorker.js"), [this.options.binary, "serve", "--home", directory, "--no-browser", "--no-restart", "--no-upgrade", "--no-port-probing", "--paused"], { stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
@@ -61,7 +61,13 @@ export class SyncthingRuntime {
       const deadline = Date.now() + 12_000;
       while (Date.now() < deadline) {
         if (failure || child.exitCode !== null) throw failure || new Error("File sync stopped during startup");
-        try { this.deviceId = (await this.request("system/status")).myID; if (this.deviceId) return; } catch {}
+        try {
+          this.deviceId = (await this.request("system/status")).myID;
+          if (this.deviceId) {
+            if (this.options.loopbackOnly && this.options.peerAddresses) this.options.peerAddresses[this.deviceId] = [`tcp://127.0.0.1:${this.syncPort}`];
+            return;
+          }
+        } catch {}
         await new Promise(resolve => setTimeout(resolve, 100));
       }
       throw new Error("File sync did not start");

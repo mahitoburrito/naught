@@ -17,6 +17,7 @@ import { IMAGE_MAX_BYTES } from "./services/chatAttachments";
 import { SharedItems } from "./services/sharedItems";
 import { sharedItemRoutes } from "./routes/sharedItems";
 import { MultiplayerDevices } from "./services/multiplayerDevices";
+import { NativeFilePublisher, type NativeSyncOptions } from "./services/nativeFileSync";
 
 const COOKIE = "openui_multiplayer";
 export function multiplayerLocalUrl(port: number) {
@@ -28,7 +29,7 @@ export function multiplayerLocalUrl(port: number) {
 }
 type Client = { userId: string; sessionId: string; token: string; chat?: boolean; updates?: boolean; version?: string; alive?: boolean };
 type Env = { Variables: { user: MultiplayerUser; authenticated: () => boolean } };
-export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge } = {}) {
+export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; nativeSync?: true | NativeSyncOptions } = {}) {
   const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
   const items = new SharedItems(store);
   const devices = new MultiplayerDevices(store);
@@ -37,6 +38,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   const clientDist = options.clientDist || resolve(__dirname, "../../../client/dist");
   const app = new Hono<Env>();
   let port = options.port ?? Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
+  let publisher: NativeFilePublisher | undefined;
+  if (options.nativeSync) items.localSync = id => ({ origin: store.state.publicOrigin || `http://localhost:${port}`, scheme: process.env.OPENUI_LINK_SCHEME || "openui", state: publisher?.status(id) || "preparing" });
   const clients = new Map<WebSocket, Client>();
   // Only invalidate data this account can read. A private session changing must
   // not even ring another account's update stream.
@@ -184,6 +187,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       if (c.req.method === "POST" && (path === "/items/publish" || /^\/items\/item-[a-f0-9-]{36}\/send$/.test(path))) scope = "share";
       if (c.req.method === "DELETE" && /^\/items\/item-[a-f0-9-]{36}\/shares\/[a-f0-9-]{36}$/.test(path)) scope = "share";
       if (c.req.method === "DELETE" && /^\/items\/item-[a-f0-9-]{36}$/.test(path)) scope = "manage";
+      if (c.req.method === "POST" && path === "/native-copy-intents") scope = "manage";
       if (c.req.method === "POST" && path === "/sessions") scope = "create";
       if (c.req.method === "POST" && path === "/handoffs" && automation.record.scopes.includes("create")) scope = "share";
       if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/send$/.test(path)) scope = "share";
@@ -202,6 +206,15 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.get("/api/multiplayer/me", c => {
     const user = c.get("user");
     return c.json({ user: publicUser(user), preferences: user.preferences, layout: user.layout || {}, layoutAreas: user.layoutAreas || {}, publicOrigin: store.state.publicOrigin || "" });
+  });
+  app.post("/api/multiplayer/native-copy-intents", async c => {
+    const id = (await c.req.json())?.id;
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
+    if (typeof id !== "string") throw new MultiplayerError("Choose a shared item");
+    items.get(c.get("user"), id);
+    const local = items.localSync?.(id);
+    if (!local) throw new MultiplayerError("Local sync is not enabled on this host", 503);
+    return c.json({ id, origin: local.origin });
   });
   app.get("/api/multiplayer/device-pairing/:id", c => c.json(devices.preview(c.get("user"), c.req.param("id"))));
   app.post("/api/multiplayer/device-pairing/:id/approve", c => c.json(devices.approve(c.get("user"), c.req.param("id"))));
@@ -475,6 +488,10 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     server.once("error", reject);
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024, perMessageDeflate: false });
+  if (options.nativeSync) {
+    publisher = new NativeFilePublisher(store, devices, `http://localhost:${port}`, options.nativeSync === true ? {} : options.nativeSync);
+    publisher.start();
+  }
   server.on("upgrade", (req, socket, head) => {
     const expected = originForHost(req.headers.host);
     const url = new URL(req.url || "/", "http://localhost");
@@ -548,6 +565,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     }
   }, 10000); timer.unref();
   return { port, store, sandbox, close: async () => {
+    await publisher?.stop();
     unsubscribe(); clearTimeout(updateTimer);
     tunnel.stop();
     process.removeListener("exit", stopTunnel);
@@ -556,7 +574,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   } };
 }
 if (require.main === module) {
-  startMultiplayer().then(runtime => {
+  startMultiplayer({ nativeSync: true }).then(runtime => {
     console.log(`[multiplayer] http://localhost:${runtime.port}/multiplayer`);
     if (!runtime.store.state.users.length) console.log(`[multiplayer] Owner setup key: ${runtime.store.setupFile}`);
     const stop = () => { void runtime.close().then(() => process.exit(0)); };

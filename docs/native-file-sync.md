@@ -1,12 +1,11 @@
 # Native file sync
 
-Status: the desktop-side sync client, pairing API, browser approval and checked
-copy engine are implemented. Two actual local engines pass the integration test.
-This is not yet the one-click desktop flow: automatic engine provisioning,
-the item’s “Keep here” action and native connection management remain to wire.
-Nothing starts a file engine merely by opening the current OpenUI.
+Status: Share prepares the source. **Keep here** creates a local copy and asks
+for one browser approval. Later saved edits sync both ways, including after
+OpenUI restarts. The native app installs a checked, pinned helper as needed.
+Sessions still run on their original host; this moves selected files only.
 
-Example: Ash publishes `plan.md`, grants Mahit access, and binds it locally.
+Example: Ash shares `plan.md` with Mahit.
 Mahit keeps that item in a fresh folder once. Later saved edits travel both ways.
 Sharing the file never expands to its siblings. A folder share includes later
 regular files inside the chosen folder and the same exclusions as live previews.
@@ -82,7 +81,23 @@ and never proxied through the public gateway.
 `keep(id)` creates a fresh incoming copy; `keep(id, exactLocalPath)` explicitly
 binds an existing item. `start()` maintains sync; `stop()` stops it without
 erasing copies. `forget(id)` removes that local subscription, leaving files.
-These are code APIs until desktop/agent actions are wired to them.
+The small **Keep here** link opens the desktop through `openui://keep` with only
+the gateway origin and item ID. It cannot carry a destination path, password or
+shell command. A preview build uses its own `openui-multiplayer` scheme.
+Markdown opens in the existing OpenUI viewer; other items are shown in the file
+manager. Downloads remain available as separate copies in the item details.
+
+`openui_keep_local` handles "keep this here" for an agent with Manage enabled.
+It checks the account and item grant before asking the local desktop to connect.
+`openui_local_items` returns that account's local paths and connection states.
+The desktop's `/api/file-sync` routes stay on its guarded local port; they are
+never forwarded through the public gateway.
+
+The helper is Syncthing v2.1.3. Its official release archive must match a pinned
+SHA-256 before extraction. Only the executable and license are extracted; the
+cached executable is checked before reuse. Nothing runs an install shell.
+macOS ARM64 download, execution, cache reuse and tamper repair are tested.
+Other platform archive hashes are pinned; their native execution is untested.
 
 ## Evidence and remaining work
 
@@ -97,21 +112,32 @@ Separate tests cover proof mismatch, credential scope/retry/revocation,
 unsafe paths, conflicts, backups, one-file scope and supervisor termination.
 No Mahit device, live agent, paid model or real project was used.
 
-Current validation: 47 client tests, 24 backend tests and the actual two-engine
-integration test pass (72 total), plus both TypeScript checks and the client
-production build. Supervisor tests verify parent loss and expired permission
-renewals terminate the child process. Preview reads also reject named pipes
-without blocking the host server.
+`scripts/test-keep-here.mjs` covers automatic source publishing, one approval,
+repeat Keep requests, desktop and host restarts, two-way edits and unsharing.
+`scripts/test-native-sync-tools.mjs` checks agent permissions and excludes other
+local accounts from returned paths. `scripts/test-syncthing-install.mjs` tests
+the checked download and modified-cache repair with explicit download opt-in.
+Supervisor tests verify parent loss and expired permission renewals terminate
+the child process. Preview reads reject named pipes without blocking the host.
+
+Validation: 52 client tests, 25 backend/tool tests, three native-flow checks and
+two installer checks pass, with both TypeScript checks and the production build.
+An actual packaged macOS app also passed a browser Keep here click, OS app-link
+delivery, the Connect dialog in an already-open tab, automatic helper install,
+opening the local Markdown pane, two-way edits and reuse of the same approval.
+Open Markdown panes also refresh saved changes without another Reload click.
+That run used two engines and two fake accounts on one physical Mac.
 
 Run the real test with `OPENUI_TEST_SYNCTHING_BINARY` pointing to a verified
 engine and `node --test scripts/test-multiplayer-native-sync.mjs` after the
 Electron TypeScript build. It skips explicitly if the binary is absent.
-The engine is not bundled or automatically installed yet. Public discovery,
-relay/NAT and two physical machines still need integration verification.
+Public discovery and relays are configured. Two physical machines, WAN recovery
+and a stable public gateway address still need integration verification. A
+temporary tunnel address changing is not covered by the same-origin restart test.
 
-Next: verified engine packaging, one native OpenUI connection flow, the small
-Keep here action, visible conflict/reconnect state, persistent publisher binding,
-and recipient publishing. Session/agent checkpoint handoff, enforced tool/file
+Next: persistent on-canvas conflict/reconnect state, explicit publisher
+reconnection after device removal/expiry, and recipient publishing.
+Session/agent checkpoint handoff, enforced tool/file
 isolation and independently editable UI packages remain separate unfinished
 parts of the larger multiplayer goal.
 

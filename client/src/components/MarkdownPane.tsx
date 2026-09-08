@@ -35,12 +35,16 @@ export function MarkdownPane({ path, isActive, onClose, onClick }: Props) {
   const [showRaw, setShowRaw] = useState(false);
   const [copied, setCopied] = useState(false);
   const reqIdRef = useRef(0);
+  const requestRef = useRef<AbortController | null>(null);
 
-  const load = () => {
+  const load = (quiet = false) => {
+    if (quiet && requestRef.current) return;
     const id = ++reqIdRef.current;
-    setLoading(true);
-    setError(null);
-    fetch(`/api/files/read?path=${encodeURIComponent(path)}`)
+    requestRef.current?.abort();
+    const controller = new AbortController(); requestRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    if (!quiet) { setLoading(true); setError(null); }
+    fetch(`/api/files/read?path=${encodeURIComponent(path)}`, { signal: controller.signal, cache: "no-store" })
       .then((r) => r.json())
       .then((d) => {
         if (id !== reqIdRef.current) return;
@@ -48,20 +52,24 @@ export function MarkdownPane({ path, isActive, onClose, onClick }: Props) {
           setError(d.error);
           setData(null);
         } else {
-          setData(d);
+          setError(null);
+          setData(previous => previous?.path === d.path && previous?.modified === d.modified && previous?.content === d.content ? previous : d);
         }
       })
       .catch((e) => {
         if (id !== reqIdRef.current) return;
-        setError(e.message || "Failed to load");
+        setError(quiet ? "Waiting for the file connection…" : e.message || "Failed to load");
       })
       .finally(() => {
-        if (id === reqIdRef.current) setLoading(false);
+        clearTimeout(timeout);
+        if (id === reqIdRef.current) { requestRef.current = null; setLoading(false); }
       });
   };
 
   useEffect(() => {
     load();
+    const timer = setInterval(() => load(true), 1500);
+    return () => { clearInterval(timer); ++reqIdRef.current; requestRef.current?.abort(); requestRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 

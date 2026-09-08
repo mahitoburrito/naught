@@ -1,7 +1,8 @@
 import { app, BrowserWindow, shell, dialog, ipcMain } from "electron";
 import { join } from "path";
-import { existsSync, readFileSync } from "fs";
-import { startServer } from "../server/index";
+import { existsSync, readFileSync, lstatSync } from "fs";
+import { startServer, configureNativeFileSync } from "../server/index";
+import { NativeFileSync, parseKeepLink, type KeepRequest } from "../server/services/nativeFileSync";
 import { getActiveSessionCount } from "../server/services/sessionManager";
 import { autoUpdater } from "electron-updater";
 import { initPRBE, cleanupPRBE } from "./prbe";
@@ -27,6 +28,22 @@ loadDefaultConfig();
 let mainWindow: BrowserWindow | null = null;
 let serverPort = Number(process.env.PORT) || 6968;
 const isDev = process.env.NODE_ENV === "development" || !app.isPackaged;
+const linkScheme = process.env.OPENUI_LINK_SCHEME || "openui";
+let fileSync: NativeFileSync | undefined;
+const pendingKeeps: KeepRequest[] = [];
+function handleKeepLink(url: string) {
+  try {
+    const request = parseKeepLink(url, linkScheme);
+    if (fileSync) void fileSync.keep(request).catch(() => {});
+    else if (pendingKeeps.length < 20) pendingKeeps.push(request);
+    if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+  } catch { /* Other app links cannot trigger filesystem or shell actions. */ }
+}
+// macOS can deliver its launch URL before app.ready.
+app.on("open-url", (event, url) => { event.preventDefault(); handleKeepLink(url); });
+const primaryInstance = process.platform === "darwin" || !app.isPackaged || app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
+app.on("second-instance", (_event, args) => { for (const arg of args) if (arg.startsWith(`${linkScheme}://`)) handleKeepLink(arg); });
 
 // CI release builds carry resources/build-info.json with channel "release"
 // (written by the release workflow); local `npm run pack` builds don't.
@@ -84,6 +101,7 @@ function createWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try {
       const target = new URL(url);
+      if (target.protocol === `${linkScheme}:`) { handleKeepLink(url); return; }
       if (target.protocol === "http:" || target.protocol === "https:") {
         mainWindow.webContents.send("browser:open-requested", target.toString());
         return;
@@ -161,6 +179,22 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (!primaryInstance) return;
+  if (app.isPackaged) app.setAsDefaultProtocolClient(linkScheme);
+  fileSync = new NativeFileSync({
+    openBrowser: url => shell.openExternal(url),
+    notify: notice => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("file-sync:notice", notice); },
+    openLocal: async path => {
+      if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+      if (/\.(md|markdown)$/i.test(path) && lstatSync(path).isFile()) {
+        const response = await fetch(`http://localhost:${serverPort}/api/files/open-markdown`, { method: "POST", headers: { Origin: `http://localhost:${serverPort}`, "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+        if (response.ok) return;
+      }
+      // Reveal other files; never execute a downloaded file or HTML document.
+      shell.showItemInFolder(path);
+    },
+  });
+  configureNativeFileSync(fileSync);
   // Set the launch CWD to the user's home directory by default
   process.env.LAUNCH_CWD = process.env.LAUNCH_CWD || app.getPath("home");
 
@@ -182,6 +216,17 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
+  ipcMain.handle("file-sync:state", event => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Untrusted OpenUI window");
+    return fileSync?.notice || null;
+  });
+  ipcMain.handle("file-sync:keep", (event, input) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Untrusted OpenUI window");
+    void fileSync!.keep(input).catch(() => {}); return { accepted: true };
+  });
+  void fileSync.restore();
+  for (const request of pendingKeeps.splice(0)) void fileSync.keep(request).catch(() => {});
+  for (const arg of process.argv) if (arg.startsWith(`${linkScheme}://`)) handleKeepLink(arg);
 
   // Initialize PRBE debug agent
   initPRBE(mainWindow!, serverPort);
@@ -236,6 +281,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  void fileSync?.stop();
   destroyBrowserView();
   cleanupPRBE();
   installPendingUpdateOnQuit();

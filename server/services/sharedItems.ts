@@ -14,6 +14,7 @@ export type SharedEntry = { path: string; size: number; modifiedAt: number };
 type Inventory = { entries: SharedEntry[]; version: string; state: "ready" | "unavailable"; error?: string };
 
 export class SharedItems {
+  localSync?: (id: string) => { origin: string; scheme: string; state: string };
   constructor(readonly store: MultiplayerStore) {}
 
   get(user: MultiplayerUser, id: string): SharedItemGrant {
@@ -74,6 +75,7 @@ export class SharedItems {
     const item = this.get(user, id);
     return { id, name: item.name, kind: item.kind, agent: "", ownerId: item.userId, ownerName: this.store.user(item.userId)?.name || "Teammate",
       createdAt: item.createdAt, area: this.store.area(id), permission: item.userId === user.id ? "owner" : "prompt",
+      localSync: this.localSync?.(id),
       sharedWith: item.userId === user.id ? item.sharedWith : undefined };
   }
   list(user: MultiplayerUser) {

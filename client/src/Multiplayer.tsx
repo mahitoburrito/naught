@@ -18,7 +18,6 @@ type Preferences = { theme: "dark" | "light"; fontSize: number; instructions: st
 type Session = MultiplayerCanvasSession;
 type Me = { user: User; preferences: Preferences; publicOrigin: string; layout?: Record<string, { x: number; y: number }>; layoutAreas?: Record<string, CanvasArea> };
 type SessionNotification = { id: string; sessionId: string; sessionName: string; senderName: string; kind: "shared" | "created" | "item"; message: string; createdAt: number; readAt?: number; area: CanvasArea };
-const incomingLink = new URLSearchParams(location.hash.slice(1));
 async function api(path: string, method = "GET", body?: unknown, signal?: AbortSignal) {
   const res = await fetch(`/api/multiplayer${path}`, { method, signal, headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await res.json().catch(() => ({ error: res.statusText || "Request failed" }));
@@ -27,12 +26,24 @@ async function api(path: string, method = "GET", body?: unknown, signal?: AbortS
 }
 export default function Multiplayer({ embedded = false }: { embedded?: boolean }) {
   const ui = useMultiplayerUI();
+  const [incomingLink, setIncomingLink] = useState(() => new URLSearchParams(location.hash.slice(1)));
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => { if (!embedded) { document.documentElement.dataset.theme = me?.preferences.theme || "light"; document.documentElement.style.colorScheme = me?.preferences.theme || "light"; } }, [embedded, me?.preferences.theme]);
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [pairingId, setPairingId] = useState(incomingLink.get("connect"));
   const [link, setLink] = useState({ setup: incomingLink.get("setup"), invite: incomingLink.get("invite") });
+  useEffect(() => {
+    const receiveLink = () => {
+      const next = new URLSearchParams(location.hash.slice(1));
+      if (!next.size) return;
+      setIncomingLink(next); setPairingId(next.get("connect"));
+      if (next.has("setup") || next.has("invite")) setLink({ setup: next.get("setup"), invite: next.get("invite") });
+      history.replaceState(null, "", location.pathname);
+    };
+    window.addEventListener("hashchange", receiveLink);
+    return () => window.removeEventListener("hashchange", receiveLink);
+  }, []);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [members, setMembers] = useState<User[]>([]);
   const selectedId = ui.activeId;
@@ -110,8 +121,9 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
     const id = incomingLink.get("session");
     const session = sessions.find(item => item.id === id);
     if (!session) return;
-    incomingLink.delete("session"); setSelectedId(session.id); ui.navigate(sessionArea(session));
-  }, [sessions]);
+    setIncomingLink(previous => { const next = new URLSearchParams(previous); next.delete("session"); return next; });
+    setSelectedId(session.id); ui.navigate(sessionArea(session));
+  }, [sessions, incomingLink]);
   useEffect(() => { if (panel === "tools" && me) void api("/automation").then(items => setToolScopes(items[0]?.scopes || [])).catch(e => setError(e.message)); }, [panel, me?.user.id]);
   useEffect(() => { if (panel === "team" && me) void api("/me").then(setMe).catch(e => setError(e.message)); }, [panel, me?.user.id]);
   function closePanel() { setPanel(null); useMultiplayerUI.setState({ shareTarget: null }); }
@@ -191,7 +203,7 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
             setToolScopes(result.scopes); setToolToken(result.token || ""); setNotice(result.installed ? "Agent tools enabled on this computer. Your key expires in seven days." : "Agent key created. Save it on your own computer.");
           }); }}>
             <p className="mp-caption">Reading your visible sessions and people is included.</p>
-            {[["create", "Open sessions for me or a teammate"], ["share", "Send my sessions, notify teammates and remove access"], ["control", "Prompt shared sessions"], ["manage", "Rename, pause, resume and delete my sessions"], ["settings", "Change my settings and card positions"]].map(([scope, label]) => <label key={scope} style={{ flexDirection: "row", alignItems: "center" }}><input type="checkbox" name="scope" value={scope} defaultChecked={toolScopes.includes(scope)} style={{ width: "auto" }} />{label}</label>)}
+            {[["create", "Open sessions for me or a teammate"], ["share", "Send my sessions, notify teammates and remove access"], ["control", "Prompt shared sessions"], ["manage", "Manage my sessions and keep local shared copies"], ["settings", "Change my settings and card positions"]].map(([scope, label]) => <label key={scope} style={{ flexDirection: "row", alignItems: "center" }}><input type="checkbox" name="scope" value={scope} defaultChecked={toolScopes.includes(scope)} style={{ width: "auto" }} />{label}</label>)}
             <button className="mp-primary" disabled={busy}>Enable chosen tools</button>
           </form>
           {!!toolScopes.length && <button className="mp-danger" style={{ marginTop: 16 }} disabled={busy} onClick={() => void action(async () => { await api("/automation", "DELETE"); setToolScopes([]); setToolToken(""); setNotice("Agent access is off. Old keys no longer work."); })}>Turn off agent access</button>}

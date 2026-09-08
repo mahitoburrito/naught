@@ -20,7 +20,10 @@ export class SharedFileBridge {
     for (const root of [localRoot, stagingRoot]) {
       if (!isAbsolute(root) || realpathSync(root) !== root || lstatSync(root).isSymbolicLink() || !lstatSync(root).isDirectory()) throw new Error("Choose a real local folder");
     }
-    if (localRoot === stagingRoot || localRoot.startsWith(stagingRoot + sep) || stagingRoot.startsWith(localRoot + sep)) throw new Error("Working and sync folders must be separate");
+    // A single file can live above the private helper directory (for example,
+    // ~/plan.md above ~/.openui). Its exact-name filter still excludes siblings.
+    // Folder shares must never contain staging or recursively copy themselves.
+    if (localRoot === stagingRoot || localRoot.startsWith(stagingRoot + sep) || (!onlyFile && stagingRoot.startsWith(localRoot + sep))) throw new Error("Working and sync folders must be separate");
     const home = realpathSync(homedir());
     if (localRoot.split(sep).some(excluded) || (!onlyFile && (localRoot === sep || home === localRoot || home.startsWith(localRoot + sep)))) throw new Error("Choose one project, not a home or private folder");
     if (onlyFile && (onlyFile.includes("/") || onlyFile.includes("\\") || excluded(onlyFile) || !this.valid(onlyFile))) throw new Error("Invalid shared file");

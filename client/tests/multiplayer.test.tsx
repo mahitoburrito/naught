@@ -101,3 +101,15 @@ it("shares the current chat with one action and no permission picker", async () 
   expect(request).toHaveBeenCalledWith("/api/multiplayer/local-sessions/native-current/share", expect.objectContaining({ method: "POST", body: JSON.stringify({ userId: "mahit" }) }));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("opens a new device link in an already-open OpenUI tab", async () => {
+  const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.includes("/device-pairing/") ? { name: "Mahit’s computer", deviceId: "ABCDEFG-REST", approved: false } : path.endsWith("/sessions") || path.endsWith("/notifications") || path.endsWith("/items") || path.endsWith("/members") ? [] : {} })));
+  render(<Multiplayer embedded />); await flush();
+  expect(screen.queryByRole("dialog", { name: "Connect your computer" })).toBeNull();
+  act(() => { history.replaceState(null, "", "#connect=new-request"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  await flush();
+  expect(screen.getByRole("dialog", { name: "Connect your computer" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Connect", exact: true })).toBeTruthy();
+  expect(location.hash).toBe("");
+});

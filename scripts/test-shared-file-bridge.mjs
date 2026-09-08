@@ -42,12 +42,14 @@ test('checked copies preserve conflicts, exclude unsafe files, resume and stop i
 });
 
 test('one-file binding never adopts siblings or incoming extra files', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'openui-one-file-'))); const local = join(root, 'local'), stage = join(root, 'stage');
-  await mkdir(local); await mkdir(stage);
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'openui-one-file-'))); const local = root, stage = join(root, '.openui-helper', 'stage');
+  await mkdir(stage, { recursive: true });
   try {
     await writeFile(join(local, 'chosen.md'), 'chosen'); await writeFile(join(local, 'sibling.txt'), 'PRIVATE');
     const bridge = new SharedFileBridge(local, stage, join(root, 'state', 'journal.json'), 'chosen.md'); bridge.tick();
+    assert.throws(() => new SharedFileBridge(local, stage, join(root, 'folder.json')), /must be separate/);
     await assert.rejects(readFile(join(stage, 'sibling.txt')));
+    assert.deepEqual((await readdir(stage)).filter(name => !name.startsWith('.openui')), ['chosen.md']);
     await writeFile(join(stage, 'extra.txt'), 'Remote extra'); await writeFile(join(stage, 'chosen.md'), 'Later chosen'); bridge.tick();
     assert.equal(await readFile(join(local, 'chosen.md'), 'utf8'), 'Later chosen'); await assert.rejects(readFile(join(local, 'extra.txt')));
   } finally { await rm(root, { recursive: true, force: true }); }
