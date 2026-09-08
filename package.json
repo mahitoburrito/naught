@@ -60,6 +60,7 @@
     "test:multiplayer:native-sync": "npm run build:electron && node --test scripts/test-multiplayer-native-sync.mjs scripts/test-keep-here.mjs scripts/test-remote-publishing.mjs",
     "test:multiplayer:install": "npm run build:electron && node --test scripts/test-syncthing-install.mjs",
     "test:multiplayer:checkpoint": "npm run build:electron && node --test scripts/test-codex-checkpoint.mjs scripts/test-codex-checkpoint-native.mjs",
+    "test:multiplayer:runner": "npm run build:electron && node --test scripts/test-session-runner-coordinator.mjs",
     "test:multiplayer:sandbox": "npm run build:electron && node --test scripts/test-multiplayer-sandbox.mjs",
     "test:multiplayer:live": "npm run build:electron && node scripts/test-multiplayer-live.mjs",
     "pack:multiplayer": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir --config build/multiplayer.cjs",

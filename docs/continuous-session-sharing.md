@@ -5,9 +5,11 @@ file-sync client passes a real two-engine test. **Keep in sync**, one-time
 approval and checked helper install are wired. The installed desktop can use
 its own UI and login against the shared account service. See [native file sync](native-file-sync.md)
 and [desktop connections](desktop-connections.md).
-Session migration below remains proposed. The agent still runs on its original host.
-The first [native Codex checkpoint primitives](native-session-checkpoint.md) now
-pass an isolated runner test; the shared-session move is not wired to them yet.
+Session migration below is not exposed to users yet. The agent still runs on
+its original host. The [native Codex checkpoint primitives](native-session-checkpoint.md)
+pass an isolated runner test. A [durable coordinator](session-runner-coordinator.md)
+now routes the same shared session through tested adapters; a production desktop
+adapter still needs to connect those parts.
 
 The current sharing flow says **Share once. New replies stay in sync.** It shows
 **Chat in sync**, reconnects automatically and identifies the host computer.
@@ -83,7 +85,9 @@ different project states without noticing.
 5. Once the destination is ready, the server changes the active runner and
    releases queued prompts. Both interfaces continue showing the same session.
 
-A failed handoff leaves the prior checkpoint and runner assignment intact.
+A failure before retirement cancels safely and can restore the source. Once
+retirement begins, recovery must finish the saved move or stay stopped; it must
+never guess that the old computer has stopped because its reply is missing.
 Never silently substitute a new agent with an incomplete summary for a promised
 native resume. If a provider/version cannot resume faithfully, explain that and
 offer an explicit new continuation with the saved context.

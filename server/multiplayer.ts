@@ -18,6 +18,7 @@ import { SharedItems } from "./services/sharedItems";
 import { sharedItemRoutes } from "./routes/sharedItems";
 import { MultiplayerDevices } from "./services/multiplayerDevices";
 import { NativeFilePublisher, type NativeSyncOptions } from "./services/nativeFileSync";
+import { SessionRunnerCoordinator, type SessionRunnerHost } from "./services/sessionRunnerCoordinator";
 
 const COOKIE = "openui_multiplayer";
 export function multiplayerLocalUrl(port: number) {
@@ -29,11 +30,12 @@ export function multiplayerLocalUrl(port: number) {
 }
 type Client = { userId: string; sessionId: string; token: string; chat?: boolean; updates?: boolean; version?: string; alive?: boolean };
 type Env = { Variables: { user: MultiplayerUser; authenticated: () => boolean } };
-export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; nativeSync?: true | NativeSyncOptions } = {}) {
+export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; nativeSync?: true | NativeSyncOptions; runnerHosts?: SessionRunnerHost[] } = {}) {
   const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
   const items = new SharedItems(store);
   const devices = new MultiplayerDevices(store);
   const sandbox = options.sandbox || new MultiplayerSandbox();
+  const runners = new SessionRunnerCoordinator(store, options.runnerHosts);
   const localChat = options.localChat || new LocalSessionChat(options.localPort || Number(process.env.OPENUI_LOCAL_PORT || 6968));
   const clientDist = options.clientDist || resolve(__dirname, "../../../client/dist");
   const app = new Hono<Env>();
@@ -48,12 +50,13 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       id, name: grant.name, agent: grant.agent, ownerId: grant.userId, paused: !!grant.paused, area: store.area(id),
       permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
       sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
+      runner: runners.summary(id),
     }));
     return createHash("sha256").update(JSON.stringify({ sessions, items: items.list(user), notifications: store.notifications(user),
       members: store.state.users.filter(member => !member.disabled).map(publicUser) })).digest("hex");
   }
   let updateTimer: ReturnType<typeof setTimeout> | undefined;
-  const unsubscribe = store.subscribe(() => {
+  function scheduleAccountUpdate() {
     if (updateTimer) return;
     updateTimer = setTimeout(() => {
       updateTimer = undefined;
@@ -69,7 +72,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       }
     }, 40);
     updateTimer.unref();
-  });
+  }
+  const unsubscribe = store.subscribe(scheduleAccountUpdate);
   const controllers = new Map<string, WebSocket>();
   const launching = new Set<string>();
   const attaching = new Map<string, Promise<void>>();
@@ -112,8 +116,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   function revokeInvalidClients() {
     for (const [ws, client] of clients) {
       const user = store.authenticate(client.token);
-      if (!user || (!client.updates && !store.canAccess(user, client.sessionId))) ws.close(1008, "Access removed");
-      if (controllers.get(client.sessionId) === ws && (!user || !store.canControl(user, client.sessionId))) {
+      if (!user || (!client.updates && (!store.canAccess(user, client.sessionId) || (!client.chat && !runners.terminalAllowed(client.sessionId))))) ws.close(1008, "Access removed");
+      if (controllers.get(client.sessionId) === ws && (!user || !store.canControl(user, client.sessionId) || !runners.terminalAllowed(client.sessionId))) {
         controllers.delete(client.sessionId); controllerNotice(client.sessionId);
       }
     }
@@ -122,8 +126,9 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!store.canAccess(user, id) || store.state.grants[id].userId !== user.id) throw new MultiplayerError("Session not found", 404);
   }
   function owner(user: MultiplayerUser) { if (user.role !== "owner") throw new MultiplayerError("Only the workspace host can do that", 403); }
-  sandbox.onOutput = (id, data) => broadcast(id, { type: "output", data });
-  sandbox.onExit = id => broadcast(id, { type: "ended" });
+  runners.onChange = id => { scheduleAccountUpdate(); revokeInvalidClients(); broadcast(id, { type: "chat-updated" }); };
+  sandbox.onOutput = (id, data) => { if (runners.terminalAllowed(id)) broadcast(id, { type: "output", data }); };
+  sandbox.onExit = id => { if (runners.terminalAllowed(id)) broadcast(id, { type: "ended" }); };
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
@@ -194,6 +199,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/send$/.test(path)) scope = "share";
       if (c.req.method === "POST" && /^\/local-sessions\/[A-Za-z0-9_-]+\/share$/.test(path)) scope = "share";
       if (c.req.method === "GET" && /^\/sessions\/mp-[a-f0-9-]{36}\/messages$/.test(path)) scope = "read";
+      if (c.req.method === "GET" && /^\/sessions\/mp-[a-f0-9-]{36}\/move$/.test(path)) scope = "read";
+      if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/move(\/cancel)?$/.test(path) && automation.record.scopes.includes("create")) scope = "control";
       if (["PUT", "DELETE"].includes(c.req.method) && /^\/sessions\/mp-[a-f0-9-]{36}\/shares\/[a-f0-9-]{36}$/.test(path)) scope = "share";
       if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/(input|prompt)$/.test(path)) scope = "control";
       if (["PATCH", "DELETE"].includes(c.req.method) && /^\/sessions\/mp-[a-f0-9-]{36}$/.test(path)) scope = "manage";
@@ -306,7 +313,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       status: grant.localSessionId ? localInfo.get(id)?.status || "disconnected" : grant.paused ? "disconnected" : "idle",
       permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
       paused: !!grant.paused,
-      hostName: store.state.users.find(member => member.role === "owner")?.name || "Host",
+      hostName: runners.summary(id)?.hostName || store.state.users.find(member => member.role === "owner")?.name || "Host",
+      runner: runners.summary(id),
       area: store.area(id), handoff: grant.handoff,
       sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
     })));
@@ -367,6 +375,21 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!store.canAccess(user, id)) throw new MultiplayerError("Session not found", 404);
     return store.state.grants[id];
   }
+  // Backend adapters are registered by trusted code. A browser can choose only
+  // its own registered computer; it cannot supply an execution URL or path.
+  app.get("/api/multiplayer/sessions/:id/move", c => {
+    visibleChat(c.get("user"), c.req.param("id"));
+    return c.json(runners.status(c.req.param("id"), c.get("user").id));
+  });
+  app.post("/api/multiplayer/sessions/:id/move", async c => {
+    const input = await c.req.json();
+    if (!input || Object.keys(input).some(key => !["requestId", "hostId"].includes(key))) throw new MultiplayerError("Choose a connected computer");
+    return c.json(await runners.move(c.req.param("id"), c.get("user").id, input.requestId, input.hostId, c.get("authenticated")));
+  });
+  app.post("/api/multiplayer/sessions/:id/move/cancel", async c => {
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
+    return c.json(await runners.cancel(c.req.param("id"), c.get("user").id));
+  });
   function sharedAttachment(id: string, attachment: any) {
     return { id: attachment.id, name: attachment.name, filePath: "", url: `/api/multiplayer/sessions/${id}/images/${encodeURIComponent(attachment.id)}` };
   }
@@ -381,8 +404,13 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       if (!authenticated() || !store.canPrompt(user, id)) throw new MultiplayerError("Access ended", 403);
       const grant = store.state.grants[id];
       if (grant.paused) throw new MultiplayerError("This session is paused", 409);
-      if (grant.localSessionId) await localChat.prompt(grant.localSessionId, text, attachments as string[]);
-      else await sandbox.prompt(id, grant.agent, text, attachments as string[]);
+      await runners.withRunner(id, user.id, authenticated, async (host, binding, generation) => {
+        const current = store.state.grants[id];
+        if (current.paused) throw new MultiplayerError("This session is paused", 409);
+        if (host && binding) await host.prompt(binding, text, attachments as string[] || [], generation);
+        else if (current.localSessionId) await localChat.prompt(current.localSessionId, text, attachments as string[]);
+        else await sandbox.prompt(id, current.agent, text, attachments as string[]);
+      });
     });
     queue.tail = result;
     try { await result; } finally { if (!--queue.count) promptQueues.delete(id); }
@@ -394,7 +422,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   });
   app.get("/api/multiplayer/sessions/:id/messages", async c => {
     const id = c.req.param("id"), user = c.get("user"), grant = visibleChat(user, id);
-    const result = grant.localSessionId ? await localChat.messages(grant.localSessionId) : await sandbox.messages(id, grant.agent);
+    const runner = runners.routed(id);
+    const result = runner ? await runner.host.messages(runner.binding) : grant.localSessionId ? await localChat.messages(grant.localSessionId) : await sandbox.messages(id, grant.agent);
     if (!c.get("authenticated")() || !store.canAccess(user, id)) throw new MultiplayerError("Session not found", 404);
     const body = JSON.stringify({ available: !!result.available, state: result.state, working: result.working, canPrompt: store.canPrompt(user, id),
       messages: (result.messages || []).map((message: any) => ({ ...message, attachments: message.attachments?.map((attachment: any) => sharedAttachment(id, attachment)), startup: message.startup ? { ...message.startup, cwd: "Shared session" } : undefined })) });
@@ -411,7 +440,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const user = c.get("user"), id = c.req.param("id"), grant = visibleChat(user, id);
     const imageId = c.req.param("imageId");
     if (!/^[a-f0-9-]{36}\.(png|jpg|gif|webp)$/.test(imageId)) throw new MultiplayerError("Image not found", 404);
-    const result = grant.localSessionId ? await localChat.image(grant.localSessionId, imageId) : await sandbox.image(id, imageId);
+    const runner = runners.routed(id);
+    const result = runner ? await runner.host.image(runner.binding, imageId) : grant.localSessionId ? await localChat.image(grant.localSessionId, imageId) : await sandbox.image(id, imageId);
     const bytes = await result.arrayBuffer();
     if (!c.get("authenticated")() || !store.canAccess(user, id)) throw new MultiplayerError("Session not found", 404);
     c.header("Content-Type", result.headers.get("Content-Type") || "application/octet-stream");
@@ -422,7 +452,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!store.canPrompt(user, id)) throw new MultiplayerError("Session not found", 404);
     const form = await c.req.formData();
     if (!c.get("authenticated")() || !store.canPrompt(user, id)) throw new MultiplayerError("Access ended", 403);
-    const result = grant.localSessionId ? await localChat.upload(grant.localSessionId, form) : await sandbox.upload(id, form);
+    const result = await runners.withRunner(id, user.id, c.get("authenticated"), async (host, binding) => host && binding ? host.upload(binding, form) : grant.localSessionId ? localChat.upload(grant.localSessionId, form) : sandbox.upload(id, form));
     if (!c.get("authenticated")() || !store.canPrompt(user, id)) throw new MultiplayerError("Access ended", 403);
     return c.json({ attachment: sharedAttachment(id, result.attachment) });
   });
@@ -470,8 +500,16 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (grant.localSessionId) throw new MultiplayerError("Manage this session in its original chat", 403);
     const name = input.name === undefined ? grant.name : textField(input.name, "session name", 120);
     if (input.paused !== undefined && typeof input.paused !== "boolean") throw new MultiplayerError("Invalid pause value");
-    if (input.paused !== undefined && !!grant.paused !== input.paused) { await sandbox.pause(id, input.paused); grant.paused = input.paused; }
-    grant.name = name; store.save(); return c.json({ ok: true });
+    await runners.withRunner(id, c.get("user").id, c.get("authenticated"), async (host, binding, generation) => {
+      owns(c.get("user"), id);
+      if (input.paused !== undefined && !!grant.paused !== input.paused) {
+        if (host && binding) await host.pause(binding, input.paused, generation);
+        else await sandbox.pause(id, input.paused);
+        grant.paused = input.paused;
+      }
+      grant.name = name; store.save();
+    });
+    return c.json({ ok: true });
   });
   app.post("/api/multiplayer/sessions/:id/input", async c => {
     const user = c.get("user"), id = c.req.param("id");
@@ -481,7 +519,14 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const input = await c.req.json();
     const text = textField(input.text, "input", 8000);
     if (input.submit !== undefined && typeof input.submit !== "boolean") throw new MultiplayerError("Invalid submit flag");
-    await sandbox.attach(id); sandbox.input(id, text + (input.submit ? "\r" : "")); return c.json({ ok: true });
+    await runners.withRunner(id, user.id, c.get("authenticated"), async () => {
+      if (!runners.terminalAllowed(id)) throw new MultiplayerError("Use this session's chat on its current computer", 409);
+      await sandbox.attach(id);
+      if (!c.get("authenticated")() || !store.canControl(user, id)) throw new MultiplayerError("Access ended", 403);
+      if (!runners.terminalAllowed(id) || store.state.grants[id].paused || controllers.has(id)) throw new MultiplayerError("Terminal control changed", 409);
+      sandbox.input(id, text + (input.submit ? "\r" : ""));
+    });
+    return c.json({ ok: true });
   });
   app.delete("/api/multiplayer/sessions/:id/shares/:userId", c => {
     const id = c.req.param("id"); owns(c.get("user"), id);
@@ -490,8 +535,12 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   });
   app.delete("/api/multiplayer/sessions/:id", async c => {
     const id = c.req.param("id"); owns(c.get("user"), id);
-    if (!store.state.grants[id].localSessionId) await sandbox.remove(id);
-    delete store.state.grants[id]; store.removeNotifications(id); store.save(); revokeInvalidClients();
+    await runners.withRunner(id, c.get("user").id, c.get("authenticated"), async (host, binding) => {
+      owns(c.get("user"), id);
+      if (host && binding) await host.retire(binding, `delete-${id}`);
+      else if (!store.state.grants[id].localSessionId) await sandbox.remove(id);
+      delete store.state.grants[id]; store.removeNotifications(id); store.save(); revokeInvalidClients();
+    });
     return c.json({ ok: true });
   });
   app.all("/api/*", c => c.json({ error: "Not found" }, 404));
@@ -520,7 +569,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const user = store.authenticate(token); const id = url.searchParams.get("sessionId") || "";
     const chat = url.searchParams.get("chat") === "1";
     const updates = url.searchParams.get("updates") === "1";
-    const allowed = !!user && (updates ? !id && !chat : store.canAccess(user, id) && (chat || !store.state.grants[id]?.localSessionId));
+    const allowed = !!user && (updates ? !id && !chat : store.canAccess(user, id) && (chat || (!store.state.grants[id]?.localSessionId && runners.terminalAllowed(id))));
     if (!expected || req.headers.origin !== expected || url.pathname !== "/ws" || !user || !allowed || clients.size >= 128) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); return;
     }
@@ -554,6 +603,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
             }).catch(error => sendTerminalMessage(ws, { type: "chat-input-error", requestId: value.requestId, message: error.message }));
             return;
           }
+          if (!runners.terminalAllowed(id)) { ws.close(1008, "Session moved"); return; }
           if (value.type === "takeControl" || value.type === "releaseControl") {
             if (!store.canControl(current, id) || binary) throw new MultiplayerError("Watch only");
             if (value.type === "takeControl") controllers.set(id, ws);
@@ -571,8 +621,11 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       sendTerminalMessage(ws, { type: "output", data: terminalOutputToPlainText(sandbox.replay(id)).replace(/\n/g, "\r\n") });
       controllerNotice(id);
       let pending = attaching.get(id);
-      if (!pending) { pending = sandbox.attach(id).finally(() => attaching.delete(id)); attaching.set(id, pending); }
-      void pending.then(() => sendTerminalMessage(ws, { type: "ready" })).catch(() => { sendTerminalMessage(ws, { type: "error", message: "The sandbox is stopped or unavailable." }); ws.close(1011, "Sandbox unavailable"); });
+      if (!pending) { pending = runners.withRunner(id, user.id, () => store.authenticate(token)?.id === user.id, async () => {
+        if (!runners.terminalAllowed(id)) throw new MultiplayerError("Session moved", 409);
+        await sandbox.attach(id);
+      }).finally(() => attaching.delete(id)); attaching.set(id, pending); }
+      void pending.then(() => { if (!runners.terminalAllowed(id) || !store.authenticate(token) || !store.canAccess(user, id)) ws.close(1008, "Session moved or access ended"); else sendTerminalMessage(ws, { type: "ready" }); }).catch(() => { sendTerminalMessage(ws, { type: "error", message: "The sandbox is stopped or unavailable." }); ws.close(1011, "Sandbox unavailable"); });
     });
   });
   const timer = setInterval(() => {
@@ -585,7 +638,9 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       if (client.chat || client.updates) sendTerminalMessage(ws, { type: "heartbeat" });
     }
   }, 10000); timer.unref();
-  return { port, store, sandbox, close: async () => {
+  for (const id of runners.pending()) void runners.recover(id).catch(() => { /* Stay fenced until the matching computer reconnects. */ });
+  return { port, store, sandbox, runners, close: async () => {
+    await runners.close();
     await publisher?.stop();
     unsubscribe(); clearTimeout(updateTimer);
     tunnel.stop();

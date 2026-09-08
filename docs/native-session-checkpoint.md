@@ -1,8 +1,9 @@
 # Moving a native Codex session
 
 Status: native capture and staging work inside isolated runners. The same Codex
-thread can resume in a second runner with its earlier model context. The shared
-OpenUI session coordinator and **Run here** UI are not connected to this yet.
+thread can resume in a second runner with its earlier model context. A durable
+shared-session coordinator is now wired into the gateway and tested with trusted
+test adapters. Production desktop adapters and **Run here** UI remain unwired.
 The existing Share action still runs the agent on its original host.
 
 Example: a test Codex completed Ash's turn. Another isolated Codex resumed that
@@ -70,11 +71,12 @@ exposing a general native move to users.
 
 ## Work still required
 
-The coordinator must keep the same public OpenUI session ID, authorize the
-recipient at each step, queue prompts, record a durable runner generation, and
-positively retire the old runner before enabling the new one. A timeout alone
-cannot prove the old runner stopped. It must also handle cancellation,
-revocation and host/service restarts without activating two runners.
+The [runner coordinator](session-runner-coordinator.md) keeps the same public
+OpenUI ID and fences prompts during a move. Its durable journal and gateway
+routes pass tests for retries, lost replies, cancellation, access removal and
+journal reload. Those tests use simulated runner adapters; they do not yet
+connect the native checkpoint primitives to a real paired desktop. A timeout
+alone cannot prove the old runner stopped.
 
 The selected project files must be current on the receiver before activation.
 Attach the existing scoped file-sync binding, preserve conflicts and use the
