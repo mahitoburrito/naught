@@ -56,7 +56,7 @@
     "test:chat": "npm run build:electron && node --test scripts/test-chat-transcript.mjs && npm --prefix client run test:chat",
     "multiplayer": "node dist/electron/server/multiplayer.js",
     "multiplayer:image": "docker build -t openui-multiplayer:1 resources/multiplayer",
-    "test:multiplayer": "npm run build:electron && node --test scripts/test-multiplayer.mjs scripts/test-multiplayer-handoff.mjs scripts/test-multiplayer-desktop.mjs scripts/test-multiplayer-chat.mjs scripts/test-multiplayer-sync.mjs scripts/test-multiplayer-items.mjs scripts/test-multiplayer-devices.mjs scripts/test-shared-file-bridge.mjs scripts/test-syncthing-supervisor.mjs scripts/test-multiplayer-privacy-review.mjs scripts/test-codex-startup.mjs scripts/test-native-sync-tools.mjs",
+    "test:multiplayer": "npm run build:electron && node --test scripts/test-multiplayer.mjs scripts/test-multiplayer-handoff.mjs scripts/test-multiplayer-desktop.mjs scripts/test-multiplayer-chat.mjs scripts/test-multiplayer-sync.mjs scripts/test-multiplayer-items.mjs scripts/test-multiplayer-devices.mjs scripts/test-shared-file-bridge.mjs scripts/test-syncthing-supervisor.mjs scripts/test-multiplayer-privacy-review.mjs scripts/test-codex-startup.mjs scripts/test-native-sync-tools.mjs scripts/test-desktop-connections.mjs scripts/test-desktop-connection-server.mjs",
     "test:multiplayer:native-sync": "npm run build:electron && node --test scripts/test-multiplayer-native-sync.mjs scripts/test-keep-here.mjs",
     "test:multiplayer:install": "npm run build:electron && node --test scripts/test-syncthing-install.mjs",
     "test:multiplayer:sandbox": "npm run build:electron && node --test scripts/test-multiplayer-sandbox.mjs",

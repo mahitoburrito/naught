@@ -1,8 +1,9 @@
 import { app, BrowserWindow, shell, dialog, ipcMain } from "electron";
 import { join } from "path";
 import { existsSync, readFileSync, lstatSync } from "fs";
-import { startServer, configureNativeFileSync } from "../server/index";
+import { startServer, configureNativeFileSync, configureDesktopConnections } from "../server/index";
 import { NativeFileSync, parseKeepLink, type KeepRequest } from "../server/services/nativeFileSync";
+import { DesktopConnections, parseDesktopOpenLink, type DesktopOpenRequest } from "../server/services/desktopConnections";
 import { getActiveSessionCount } from "../server/services/sessionManager";
 import { autoUpdater } from "electron-updater";
 import { initPRBE, cleanupPRBE } from "./prbe";
@@ -30,12 +31,20 @@ let serverPort = Number(process.env.PORT) || 6968;
 const isDev = process.env.NODE_ENV === "development" || !app.isPackaged;
 const linkScheme = process.env.OPENUI_LINK_SCHEME || "openui";
 let fileSync: NativeFileSync | undefined;
+let desktopConnections: DesktopConnections | undefined;
 const pendingKeeps: KeepRequest[] = [];
+const pendingOpens: DesktopOpenRequest[] = [];
 function handleKeepLink(url: string) {
   try {
-    const request = parseKeepLink(url, linkScheme);
-    if (fileSync) void fileSync.keep(request).catch(() => {});
-    else if (pendingKeeps.length < 20) pendingKeeps.push(request);
+    if (new URL(url).hostname === "open") {
+      const request = parseDesktopOpenLink(url, linkScheme);
+      if (desktopConnections) desktopConnections.open(request);
+      else if (pendingOpens.length < 20) pendingOpens.push(request);
+    } else {
+      const request = parseKeepLink(url, linkScheme);
+      if (fileSync) void fileSync.keep(request).catch(() => {});
+      else if (pendingKeeps.length < 20) pendingKeeps.push(request);
+    }
     if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
   } catch { /* Other app links cannot trigger filesystem or shell actions. */ }
 }
@@ -181,8 +190,11 @@ function createWindow() {
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
   if (app.isPackaged) app.setAsDefaultProtocolClient(linkScheme);
+  desktopConnections = new DesktopConnections(process.env.OPENUI_CONNECTIONS_DIR || join(app.getPath("home"), ".openui-connections"));
+  configureDesktopConnections(desktopConnections);
+  desktopConnections.on("change", value => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desktop:connections", value); });
   fileSync = new NativeFileSync({
-    openBrowser: url => shell.openExternal(url),
+    openBrowser: async url => { if (!await desktopConnections!.approveFilePairing(url)) await shell.openExternal(url); },
     notify: notice => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("file-sync:notice", notice); },
     openLocal: async path => {
       if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
@@ -225,6 +237,7 @@ app.whenReady().then(async () => {
     void fileSync!.keep(input).catch(() => {}); return { accepted: true };
   });
   void fileSync.restore();
+  for (const request of pendingOpens.splice(0)) desktopConnections.open(request);
   for (const request of pendingKeeps.splice(0)) void fileSync.keep(request).catch(() => {});
   for (const arg of process.argv) if (arg.startsWith(`${linkScheme}://`)) handleKeepLink(arg);
 

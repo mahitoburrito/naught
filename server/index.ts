@@ -21,6 +21,7 @@ import {
 } from "./services/sessionManager";
 import { saveState } from "./services/persistence";
 import { NativeFileSync } from "./services/nativeFileSync";
+import { DesktopConnections } from "./services/desktopConnections";
 
 const PREFERRED_PORT = Number(process.env.PORT) || 6968;
 const QUIET = !!process.env.OPENUI_QUIET;
@@ -60,7 +61,25 @@ app.use("*", async (c, next) => {
 });
 let multiplayerRuntime: ReturnType<typeof startMultiplayer> | undefined;
 let nativeFileSync: NativeFileSync | undefined;
+let desktopConnections: DesktopConnections | undefined;
 export function configureNativeFileSync(manager: NativeFileSync) { nativeFileSync = manager; }
+export function configureDesktopConnections(manager: DesktopConnections) { desktopConnections = manager; }
+app.get("/api/desktop-connections", c => c.json(desktopConnections?.snapshot() || { enabled: false, active: null, connections: [] }));
+app.post("/api/desktop-connections/open", async c => {
+  if (!desktopConnections) return c.json({ error: "Open the desktop app to connect" }, 503);
+  try { const raw = await c.req.text(); if (raw.length > 4096) throw new Error("Invalid connection"); return c.json(desktopConnections.open(JSON.parse(raw))); }
+  catch (error) { return c.json({ error: (error as Error).message }, 400); }
+});
+app.post("/api/desktop-connections/select", async c => {
+  if (!desktopConnections) return c.json({ error: "Open the desktop app to connect" }, 503);
+  try { return c.json(desktopConnections.select((await c.req.json()).id)); }
+  catch (error) { return c.json({ error: (error as Error).message }, 400); }
+});
+app.delete("/api/desktop-connections/:id", c => {
+  if (!desktopConnections) return c.json({ error: "Open the desktop app to connect" }, 503);
+  try { return c.json(desktopConnections.remove(c.req.param("id"))); }
+  catch (error) { return c.json({ error: (error as Error).message }, 400); }
+});
 app.get("/api/file-sync", c => c.json({ enabled: !!nativeFileSync, notice: nativeFileSync?.notice || null, items: nativeFileSync?.items() || [] }));
 app.post("/api/file-sync/keep", async c => {
   if (!nativeFileSync) return c.json({ error: "Open this item in the OpenUI desktop app" }, 503);
@@ -82,12 +101,14 @@ async function multiplayerPort() {
   return (await multiplayerRuntime).port;
 }
 app.post("/api/multiplayer/open", async (c) => {
+  if (desktopConnections?.active) return c.json({ url: desktopConnections.active.origin + "/multiplayer" });
   try { return c.json({ url: multiplayerLocalUrl(await multiplayerPort()) }); }
   catch { return c.json({ error: "Could not open multiplayer. Check whether port 6978 is already in use." }, 500); }
 });
 app.post("/api/multiplayer/automation/local", async c => {
-  const port = await multiplayerPort();
-  const response = await fetch(`http://localhost:${port}/api/multiplayer/automation`, {
+  const remote = desktopConnections?.active;
+  const port = remote ? undefined : await multiplayerPort();
+  const response = remote ? await desktopConnections!.forward("/api/multiplayer/automation", "POST", new Headers(c.req.raw.headers), await c.req.arrayBuffer()) : await fetch(`http://localhost:${port}/api/multiplayer/automation`, {
     method: "POST", headers: { Origin: `http://localhost:${port}`, Cookie: c.req.header("cookie") || "", "Content-Type": "application/json" }, body: await c.req.text(),
   });
   if (!response.ok) return response;
@@ -95,17 +116,21 @@ app.post("/api/multiplayer/automation/local", async c => {
   const directory = process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, "tool-identity.json");
-  writeFileSync(`${path}.tmp`, JSON.stringify({ origin: `http://localhost:${port}`, token: result.token, userId: result.userId }), { mode: 0o600 });
+  writeFileSync(`${path}.tmp`, JSON.stringify({ origin: remote?.origin || `http://localhost:${port}`, token: result.token, userId: result.userId }), { mode: 0o600 });
   chmodSync(`${path}.tmp`, 0o600); renameSync(`${path}.tmp`, path);
   return c.json({ installed: true, scopes: result.scopes, expiresAt: result.expiresAt });
 });
 app.all("/api/multiplayer/*", async c => {
-  const port = await multiplayerPort();
   const method = c.req.method;
-  const headers = new Headers({ Origin: `http://localhost:${port}` });
-  for (const key of ["cookie", "content-type", "authorization", "if-none-match"]) { const value = c.req.header(key); if (value) headers.set(key, value); }
   const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
   if (body && body.byteLength > (c.req.path.endsWith("/upload-image") ? 20 * 1024 * 1024 + 65536 : c.req.path.endsWith("/prompt") ? 65536 : 32768)) return c.json({ error: "Request too large" }, 413);
+  if (desktopConnections?.active) {
+    try { return await desktopConnections.forward(`${c.req.path}${new URL(c.req.url).search}`, method, new Headers(c.req.raw.headers), body); }
+    catch (error) { return c.json({ error: (error as Error).message || "OpenUI connection unavailable" }, 503); }
+  }
+  const port = await multiplayerPort();
+  const headers = new Headers({ Origin: `http://localhost:${port}` });
+  for (const key of ["cookie", "content-type", "authorization", "if-none-match"]) { const value = c.req.header(key); if (value) headers.set(key, value); }
   return fetch(`http://localhost:${port}${c.req.path}${new URL(c.req.url).search}`, { method, headers, body });
 });
 
@@ -205,13 +230,21 @@ export async function startServer(): Promise<number> {
     const httpServer = (server as any).server || server;
     const wss = new WebSocketServer({ noServer: true, maxPayload: TERMINAL_WS_MAX_PAYLOAD_BYTES });
     const multiplayerWss = new WebSocketServer({ noServer: true, maxPayload: TERMINAL_WS_MAX_PAYLOAD_BYTES, perMessageDeflate: false });
+    let streamGeneration = 0;
+    const closeMultiplayerStreams = () => { ++streamGeneration; for (const ws of multiplayerWss.clients) ws.close(1012, "OpenUI connection changed"); };
+    desktopConnections?.on("change", closeMultiplayerStreams);
+    desktopConnections?.on("credentials", closeMultiplayerStreams);
+    httpServer.once("close", () => { desktopConnections?.off("change", closeMultiplayerStreams); desktopConnections?.off("credentials", closeMultiplayerStreams); });
     httpServer.on("upgrade", (req: IncomingMessage, socket: any, head: Buffer) => {
       const url = new URL(req.url || "/", "http://localhost");
       if (url.pathname === "/ws" && url.searchParams.get("multiplayer") === "1") {
         if (!loopbackHost(req.headers.host, actualPort) || !trustedBrowserOrigin(req.headers.origin, actualPort)) { socket.destroy(); return; }
-        void multiplayerPort().then(port => {
+        const generation = streamGeneration;
+        const destination = Promise.resolve().then(() => desktopConnections?.active ? desktopConnections.websocket(req.url || "/ws") : multiplayerPort().then(port => ({ url: `ws://localhost:${port}${req.url}`, headers: { Origin: `http://localhost:${port}`, Cookie: req.headers.cookie || "" } })));
+        void destination.then(target => {
+          if (generation !== streamGeneration) { socket.destroy(); return; }
           multiplayerWss.handleUpgrade(req, socket, head, downstream => {
-            const upstream = new WebSocket(`ws://localhost:${port}${req.url}`, { headers: { Origin: `http://localhost:${port}`, Cookie: req.headers.cookie || "" }, maxPayload: TERMINAL_WS_MAX_PAYLOAD_BYTES });
+            const upstream = new WebSocket(target.url, { headers: target.headers, maxPayload: TERMINAL_WS_MAX_PAYLOAD_BYTES });
             downstream.on("message", (data, binary) => { if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary }); });
             upstream.on("message", (data, binary) => { if (downstream.readyState === WebSocket.OPEN) { if (downstream.bufferedAmount > 16 * 1024 * 1024) downstream.close(1013, "Slow client"); else downstream.send(data, { binary }); } });
             upstream.on("error", () => downstream.close(1011, "Multiplayer unavailable"));

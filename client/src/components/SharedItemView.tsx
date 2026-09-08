@@ -6,16 +6,49 @@ type Entry = { path: string; size: number; modifiedAt: number };
 type Inventory = { entries: Entry[]; version: string; state: "ready" | "unavailable"; error?: string; exclusions: string[]; localSync?: { origin: string; scheme: string; state: string } };
 type Preview = { name: string; text: string | null; image?: boolean; version: string; size: number };
 
-export function SharedItemView({ item, onAccessEnded, onShare, onRemove }: { item: MultiplayerCanvasSession; onAccessEnded: () => void; onShare?: () => void; onRemove?: () => void }) {
+export function SharedItemView({ item, accountId, remote = false, onAccessEnded, onShare, onRemove }: { item: MultiplayerCanvasSession; accountId?: string; remote?: boolean; onAccessEnded: () => void; onShare?: () => void; onRemove?: () => void }) {
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [path, setPath] = useState(item.kind === "file" ? item.name : "");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
+  const [localState, setLocalState] = useState<string | null>(null);
   const onEnd = useRef(onAccessEnded); onEnd.current = onAccessEnded;
   const prefix = `/api/multiplayer/items/${encodeURIComponent(item.id)}`;
-  const canKeep = !!inventory?.localSync && ["openui", "openui-multiplayer"].includes(inventory.localSync.scheme) && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(window.electronAPI?.isElectron && item.permission === "owner");
+  const canKeep = !!inventory?.localSync && ["openui", "openui-multiplayer"].includes(inventory.localSync.scheme) && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(window.electronAPI?.isElectron && !remote && item.permission === "owner");
   const keepLink = inventory?.localSync ? `${inventory.localSync.scheme}://keep?origin=${encodeURIComponent(inventory.localSync.origin)}&item=${encodeURIComponent(item.id)}` : "";
+  const localOrigin = inventory?.localSync?.origin;
+
+  useEffect(() => {
+    setLocalState(null);
+    if (!window.electronAPI?.isElectron || !localOrigin || !accountId) return;
+    let disposed = false, busy = false;
+    let controller: AbortController | undefined;
+    const refresh = async () => {
+      if (disposed || busy) return;
+      busy = true; const request = new AbortController(); controller = request;
+      const timeout = setTimeout(() => request.abort(), 8000);
+      try {
+        const response = await fetch("/api/file-sync", { signal: request.signal, cache: "no-store" });
+        if (!response.ok) throw new Error("Could not check sync");
+        const data = await response.json();
+        const copy = data.items?.find((copy: { id: string; origin: string; userId: string }) => copy.id === item.id && copy.origin === localOrigin && copy.userId === accountId);
+        if (!disposed) setLocalState(copy?.syncState || null);
+      } catch { if (!disposed) setLocalState(previous => previous ? "reconnecting" : null); }
+      finally { clearTimeout(timeout); busy = false; }
+    };
+    void refresh(); const timer = setInterval(refresh, 1500);
+    return () => { disposed = true; controller?.abort(); clearInterval(timer); };
+  }, [localOrigin, accountId, item.id]);
+
+  const localLabels: Record<string, string> = {
+    connected: "Saved edits sync both ways",
+    reconnecting: "Waiting for the connection · your copy stays here",
+    disconnected: "Sync stopped · reconnect to send new edits",
+    unshared: "Sharing ended · your copy stays here",
+    conflict: "Both copies changed · edits kept for review",
+    blocked: "Some files need attention · your copy stays here",
+  };
 
   useEffect(() => {
     let disposed = false, inFlight = false;
@@ -70,17 +103,17 @@ export function SharedItemView({ item, onAccessEnded, onShare, onRemove }: { ite
   }, [prefix, path]);
 
   return <section className="mp-item-view">
-    <div className="mp-item-toolbar"><span role="status">{error || previewError || (!inventory || (path && !preview) ? "Opening shared item…" : "Live preview · changes appear automatically")}</span>
+    <div className="mp-item-toolbar"><span role="status">{error || previewError || (localState && localLabels[localState]) || (!inventory || (path && !preview) ? "Opening shared item…" : "Saved changes appear automatically")}</span>
       {onShare && <button aria-label="Share item" title="Share this item" onClick={onShare}><Codicon name="link-external" size={16} /></button>}
-      {canKeep && <a href={keepLink} title="Keep a local copy in OpenUI. Saved edits sync both ways." onClick={event => {
+      {canKeep && <a href={keepLink} title="Keep a copy on this computer. Saved edits sync both ways while connected." onClick={event => {
         if (window.electronAPI?.isElectron) { event.preventDefault(); void window.electronAPI.invoke("file-sync:keep", { origin: inventory!.localSync!.origin, id: item.id }).catch(() => setError("Could not open local sync. Try again.")); }
-      }}>Keep here</a>}
+      }}>{localState === "disconnected" ? "Reconnect sync" : localState ? "Open local copy" : "Keep in sync"}</a>}
       {path && !canKeep && <a href={`${prefix}/content?path=${encodeURIComponent(path)}`} download={preview?.name || path.split("/").pop()}>Download</a>}
     </div>
     <div className="mp-item-body">
       {item.kind === "folder" && <nav className="mp-item-files" aria-label="Shared files">{inventory?.entries.map(entry => <button key={entry.path} aria-pressed={entry.path === path} onClick={() => setPath(entry.path)} title={entry.path}><Codicon name="file" size={14} /><span>{entry.path}</span></button>)}{inventory && !inventory.entries.length && <p>No shared files yet</p>}</nav>}
       <div className="mp-item-preview">{preview ? preview.image ? <img src={`${prefix}/content?path=${encodeURIComponent(path)}&inline=1&v=${preview.version}`} alt={preview.name} /> : preview.text !== null ? <pre>{preview.text}</pre> : <p>Download this file to open it.</p> : <p>{path ? "Opening file…" : "Choose a file to preview."}</p>}</div>
     </div>
-    <details className="mp-item-scope"><summary>{item.kind === "folder" ? "What’s shared" : "Only this file is shared"}</summary><p>{item.kind === "folder" ? "Eligible files in this folder, including later additions. Shortcuts, logins and these paths stay out:" : "The parent folder and other files stay private. A download is a separate copy."}</p>{canKeep && <p>Keep here creates a local copy with ongoing sync. Connect your computer once; later saved edits travel both ways.</p>}{path && canKeep && <a href={`${prefix}/content?path=${encodeURIComponent(path)}`} download={preview?.name || path.split("/").pop()}>Download a separate copy</a>}{item.kind === "folder" && <p>{inventory?.exclusions.join(", ")}</p>}{onRemove && <button className="mp-item-remove" onClick={onRemove} title="Stop sharing and remove this card. The original files stay on disk.">Remove from OpenUI</button>}</details>
+    <details className="mp-item-scope"><summary>{item.kind === "folder" ? "What’s shared" : "Only this file is shared"}</summary><p>{item.kind === "folder" ? "Eligible files in this folder, including later additions. Shortcuts, logins and these paths stay out:" : "The parent folder and other files stay private. A download is a separate copy."}</p>{canKeep && <p>Keep in sync saves a copy on this computer. Connect once; edits you save travel both ways while connected.</p>}{path && canKeep && <a href={`${prefix}/content?path=${encodeURIComponent(path)}`} download={preview?.name || path.split("/").pop()}>Download a separate copy</a>}{item.kind === "folder" && <p>{inventory?.exclusions.join(", ")}</p>}{onRemove && <button className="mp-item-remove" onClick={onRemove} title="Stop sharing and remove this card. The original files stay on disk.">Remove from OpenUI</button>}</details>
   </section>;
 }

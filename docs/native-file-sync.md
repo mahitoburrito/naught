@@ -1,7 +1,8 @@
 # Native file sync
 
-Status: Share prepares the source. **Keep here** creates a local copy and asks
-for one browser approval. Later saved edits sync both ways, including after
+Status: Share prepares the source. **Keep in sync** creates a local copy. A
+signed-in remote desktop approves that account's connection automatically;
+otherwise the browser asks once. Later saved edits sync both ways, including after
 OpenUI restarts. The native app installs a checked, pinned helper as needed.
 Sessions still run on their original host; this moves selected files only.
 
@@ -81,7 +82,7 @@ and never proxied through the public gateway.
 `keep(id)` creates a fresh incoming copy; `keep(id, exactLocalPath)` explicitly
 binds an existing item. `start()` maintains sync; `stop()` stops it without
 erasing copies. `forget(id)` removes that local subscription, leaving files.
-The small **Keep here** link opens the desktop through `openui://keep` with only
+The small **Keep in sync** link opens the desktop through `openui://keep` with only
 the gateway origin and item ID. It cannot carry a destination path, password or
 shell command. A preview build uses its own `openui-multiplayer` scheme.
 Markdown opens in the existing OpenUI viewer; other items are shown in the file
@@ -120,9 +121,10 @@ the checked download and modified-cache repair with explicit download opt-in.
 Supervisor tests verify parent loss and expired permission renewals terminate
 the child process. Preview reads reject named pipes without blocking the host.
 
-Validation: 52 client tests, 25 backend/tool tests, three native-flow checks and
-two installer checks pass, with both TypeScript checks and the production build.
-An actual packaged macOS app also passed a browser Keep here click, OS app-link
+Current validation: 54 client tests, 28 backend/tool tests and three real
+native-flow checks pass, with both TypeScript checks and the production build.
+The prior helper-install phase also passed its two installer checks.
+An actual packaged macOS app also passed a browser Keep in sync click, OS app-link
 delivery, the Connect dialog in an already-open tab, automatic helper install,
 opening the local Markdown pane, two-way edits and reuse of the same approval.
 Open Markdown panes also refresh saved changes without another Reload click.
@@ -135,10 +137,14 @@ Public discovery and relays are configured. Two physical machines, WAN recovery
 and a stable public gateway address still need integration verification. A
 temporary tunnel address changing is not covered by the same-origin restart test.
 
-Next: persistent on-canvas conflict/reconnect state, explicit publisher
+The shared file pane now shows account-scoped local connection/conflict state.
+Its single action becomes **Open local copy** or **Reconnect sync**. "Saved edits
+sync both ways" describes ongoing sync, not proof that every file has arrived.
+
+Next: persistent card-level conflict/reconnect state, explicit publisher
 reconnection after device removal/expiry, and recipient publishing.
 Session/agent checkpoint handoff, enforced tool/file
-isolation and independently editable UI packages remain separate unfinished
+isolation and a distributable personal UI extension system remain separate unfinished
 parts of the larger multiplayer goal.
 
 Probe context: the team’s [device-auth tests](https://github.com/prbe-ai/research-os/blob/c6ac6ed0fe27c16cc15270f64199dccf982dfdfd/tests/integration/test_device_auth_grants.py)

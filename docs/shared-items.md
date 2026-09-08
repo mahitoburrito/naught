@@ -2,7 +2,7 @@
 
 The current build shares files and folders into the existing Mine / Shared
 canvas. These are live previews of the original files. A download is a separate
-copy. **Keep here** adds a local copy with ongoing two-way sync in the desktop.
+copy. **Keep in sync** adds a local copy with ongoing two-way sync in the desktop.
 
 Example: `openui_share({items:[{kind:"file",path:"/project/plan.md"}],with:["mahit"]})`.
 Mahit gets an OpenUI notification for that file. Later saved changes appear in

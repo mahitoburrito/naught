@@ -143,7 +143,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     console.error("[multiplayer] Request failed:", error.message);
     return c.json({ error: "The operation failed. Check the host’s multiplayer log." }, 500);
   });
-  app.get("/api/multiplayer/status", c => c.json({ needsSetup: !store.state.users.length }));
+  app.get("/api/multiplayer/status", c => c.json({ needsSetup: !store.state.users.length, desktopLinkScheme: process.env.OPENUI_LINK_SCHEME || "openui" }));
   app.post("/api/multiplayer/:action{setup|accept|login}", async c => {
     const input = await c.req.json();
     if (!input || typeof input !== "object") throw new MultiplayerError("Invalid sign-in");

@@ -1,4 +1,4 @@
-import Multiplayer from "./Multiplayer";
+import { NativeMultiplayer } from "./components/NativeMultiplayer";
 import { NativeSyncNotice } from "./components/NativeSyncNotice";
 import { MultiplayerNode, MultiplayerCanvasNavigation, canvasNodesForArea, saveMultiplayerLayout, useMultiplayerUI } from "./components/MultiplayerCanvas";
 import { DeleteSessionsDialog } from "./components/DeleteSessionsDialog";
@@ -680,7 +680,7 @@ function AppContent() {
       <AgentActivityCenter />
       <CommandPalette />
       <PRBEInteractionDialog />
-      <Multiplayer embedded />
+      <NativeMultiplayer />
       <NativeSyncNotice />
     </div>
   );

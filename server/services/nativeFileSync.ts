@@ -128,7 +128,7 @@ export class NativeFileSync {
       // all folder files are current merely because its directory exists.
       const openWhenReady = async () => {
         if (this.stopped) return;
-        if (client.authenticationEnded) { this.opening.delete(itemKey); this.announce({ state: "error", text: "This computer connection ended. Open Keep here to reconnect." }); return; }
+        if (client.authenticationEnded) { this.opening.delete(itemKey); this.announce({ state: "error", text: "This computer connection ended. Open Keep in sync to reconnect." }); return; }
         if (client.keptItems().find(item => item.id === request.id)?.syncState === "unshared") { this.opening.delete(itemKey); this.announce({ state: "error", text: "Sharing ended for this item. Any saved copy stays on this computer." }); return; }
         if (!existsSync(path)) { const timer = setTimeout(openWhenReady, 1500); timer.unref(); this.opening.set(itemKey, timer); return; }
         this.opening.delete(itemKey);

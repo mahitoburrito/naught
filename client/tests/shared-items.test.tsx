@@ -20,10 +20,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("uses one Keep here link for ongoing copies and leaves one-off download in details", async () => {
+it("uses one Keep in sync link for ongoing copies and leaves one-off download in details", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => response(url.includes("/preview?") ? { name: "plan.md", text: "Shared draft", version: "1", size: 12 } : { entries: [{ path: "plan.md", size: 12 }], state: "ready", exclusions: [], localSync: { origin: "https://work.example.test", scheme: "openui", state: "ready" } })));
   render(<SharedItemView item={item} onAccessEnded={vi.fn()} />); await flush();
-  const link = screen.getByRole("link", { name: "Keep here" });
+  const link = screen.getByRole("link", { name: "Keep in sync" });
   const url = new URL(link.getAttribute("href")!);
   expect(url.protocol).toBe("openui:"); expect(url.hostname).toBe("keep");
   expect(url.searchParams.get("origin")).toBe("https://work.example.test"); expect(url.searchParams.get("item")).toBe(item.id);
@@ -34,8 +34,30 @@ it("sends only the shared ID and gateway to the local desktop bridge", async () 
   const invoke = vi.fn(async () => ({ accepted: true })); vi.stubGlobal("electronAPI", { isElectron: true, invoke });
   vi.stubGlobal("fetch", vi.fn(async (url: string) => response(url.includes("/preview?") ? { name: "plan.md", text: "Shared draft", version: "1", size: 12 } : { entries: [{ path: "plan.md", size: 12 }], state: "ready", exclusions: [], localSync: { origin: "https://work.example.test", scheme: "openui", state: "ready" } })));
   render(<SharedItemView item={item} onAccessEnded={vi.fn()} />); await flush();
-  fireEvent.click(screen.getByRole("link", { name: "Keep here" })); await flush();
+  fireEvent.click(screen.getByRole("link", { name: "Keep in sync" })); await flush();
   expect(invoke).toHaveBeenCalledWith("file-sync:keep", { origin: "https://work.example.test", id: item.id });
+});
+
+it("shows ongoing local sync for this account, including reconnect and conflicts", async () => {
+  vi.stubGlobal("electronAPI", { isElectron: true, invoke: vi.fn(async () => ({ accepted: true })) });
+  const origin = "https://work.example.test";
+  let copies = [{ id: item.id, origin, userId: "another-account", syncState: "connected" }];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => response(url === "/api/file-sync" ? { items: copies } : url.includes("/preview?") ? { name: "plan.md", text: "Shared draft", version: "1", size: 12 } : { entries: [{ path: "plan.md" }], state: "ready", exclusions: [], localSync: { origin, scheme: "openui", state: "ready" } })));
+  render(<SharedItemView item={{ ...item, permission: "owner" }} accountId="mahit" remote onAccessEnded={vi.fn()} />); await flush();
+  expect(screen.getByRole("link", { name: "Keep in sync" })).toBeTruthy();
+  copies = [{ id: item.id, origin, userId: "mahit", syncState: "connected" }];
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.getByRole("link", { name: "Open local copy" })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Saved edits sync both ways");
+  copies[0].syncState = "reconnecting";
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.getByRole("status").textContent).toContain("Waiting for the connection");
+  copies[0].syncState = "conflict";
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.getByRole("status").textContent).toContain("edits kept for review");
+  copies[0].syncState = "disconnected";
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.getByRole("link", { name: "Reconnect sync" })).toBeTruthy();
 });
 
 it("shows later saved versions without another Share and removes cached text after revoke", async () => {

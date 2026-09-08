@@ -66,9 +66,38 @@ People. Do not expose the desktop's local server port. Invite links expire after
 
 `npm run pack:multiplayer` builds a separately named **OpenUI Multiplayer** app.
 It uses the existing desktop UI with fresh local canvas storage, so it can run
-beside a live OpenUI without interrupting its terminals. Account/session data
-still lives in `~/.openui-multiplayer`. The normal build keeps its existing entry
+beside a live OpenUI without interrupting its terminals. Its preview accounts
+live in `~/.openui-multiplayer-preview`; desktop sign-ins and file-sync state also
+use separate preview directories. The normal build keeps `~/.openui-multiplayer`, its existing entry
 point, local canvas and storage.
+
+## Your own desktop, the same shared work
+
+Open a shared chat in the browser, then use its small **Open in my desktop**
+button. The installed OpenUI opens that item and asks for your login once.
+Later links keep using your own login. The same chat updates live and everyone
+with access can prompt it. Your installed UI, local cards and appearance stay
+yours; the other computer supplies account data, not desktop UI code.
+
+Example: Ash sends a chat. Mahit's desktop opens it as Mahit, even when the
+link came from Ash's signed-in browser. The agent still runs on Ash's computer.
+
+For selected files and folders, **Keep in sync** saves a fresh local copy.
+The signed-in desktop approves its file connection automatically; otherwise
+the browser asks once. Saved edits keep traveling both ways. The file pane
+shows connection or conflict state, and the same control becomes **Open local
+copy**. A download remains a separate copy.
+
+People has a collapsed connection picker. Choose **This computer** to return
+to local accounts. **Forget this sign-in** removes the saved desktop login;
+file sync uses a separate device key and keeps running. **People → My computers
+→ Disconnect** stops future file sync without deleting received copies.
+
+Saved sign-ins require the same HTTPS address after reconnect or restart.
+Changing a temporary tunnel address requires connecting the new address.
+Only the multiplayer API crosses this connection. Native terminals, arbitrary
+local file routes and source-path publishing remain on their own host.
+See [desktop connections](desktop-connections.md) for boundaries and checks.
 
 ## Privacy and control
 
