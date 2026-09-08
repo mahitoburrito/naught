@@ -73,7 +73,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   // Only invalidate data this account can read. A private session changing must
   // not even ring another account's update stream.
   function accountVersion(user: MultiplayerUser) {
-    const sessions = Object.entries(store.state.grants).filter(([id, grant]) => store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared" || !!grant.pendingShares)).map(([id, grant]) => ({
+    const sessions = Object.entries(store.state.grants).filter(([id]) => store.canAccess(user, id)).map(([id, grant]) => ({
       id, name: grant.name, agent: grant.agent, ownerId: grant.userId, paused: !!grant.paused, area: store.area(id),
       permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
       sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
@@ -381,13 +381,15 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.route("/api/multiplayer/items", sharedItemRoutes(items, host => !!originForHost(host)?.startsWith("http://")));
   app.get("/api/multiplayer/sessions", async c => {
     const user = c.get("user");
-    const visible = Object.entries(store.state.grants).filter(([id, grant]) => store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared" || !!grant.pendingShares));
+    // Keep the owner's private alias visible after cancelled preparation. It
+    // still routes to the original chat, so Cancel never strands an empty pane.
+    const visible = Object.entries(store.state.grants).filter(([id]) => store.canAccess(user, id));
     const localInfo = new Map<string, any>();
     await Promise.all(visible.filter(([, grant]) => grant.localSessionId).map(async ([id, grant]) => {
       try { localInfo.set(id, await localChat.info(grant.localSessionId!)); } catch {}
     }));
     if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
-    return c.json(visible.filter(([id, grant]) => store.state.grants[id] === grant && store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared" || !!grant.pendingShares)).map(([id, grant]) => ({
+    return c.json(visible.filter(([id, grant]) => store.state.grants[id] === grant && store.canAccess(user, id)).map(([id, grant]) => ({
       id, name: localInfo.get(id)?.name || grant.name, agent: grant.agent, ownerId: grant.userId, ownerName: store.user(grant.userId)?.name, createdAt: grant.createdAt,
       kind: grant.localSessionId ? "local" : "isolated", sourceSessionId: grant.userId === user.id ? grant.sourceSessionId || grant.localSessionId : undefined,
       status: grant.localSessionId ? localInfo.get(id)?.status || "disconnected" : grant.paused ? "disconnected" : "idle",
