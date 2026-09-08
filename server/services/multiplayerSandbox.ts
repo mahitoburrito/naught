@@ -137,6 +137,49 @@ export class MultiplayerSandbox {
   input(id: string, data: string) { this.terminals.get(id)?.write(data); }
   resize(id: string, cols: number, rows: number) { this.terminals.get(id)?.resize(cols, rows); }
   async pause(id: string, paused: boolean) { await docker([paused ? "pause" : "unpause", sandboxNames(id).container]); }
+  async inspectRunner(id: string) {
+    const name = sandboxNames(id).container;
+    // A successful list is required to establish absence. A Docker failure is
+    // never interpreted as a stopped runner.
+    const ids = await docker(["container", "ls", "-a", "--no-trunc", "--filter", `name=^/${name}$`, "--format", "{{.ID}}"]);
+    if (!ids) return null;
+    if (!/^[a-f0-9]{64}$/.test(ids)) throw new MultiplayerError("Runner identity is ambiguous", 409);
+    const info = JSON.parse(await docker(["inspect", ids]))[0];
+    if (info.Config.Labels?.["openui.multiplayer"] !== "1") throw new MultiplayerError("This is not an OpenUI isolated runner", 409);
+    return info;
+  }
+  async codexThread(id: string, containerId: string) {
+    const info = await this.inspectRunner(id);
+    if (!info || info.Id !== containerId || !info.State.Running || info.State.Paused) throw new MultiplayerError("Reconnect this session's running computer", 409);
+    return JSON.parse(await docker(["exec", "--user=1000:1000", containerId, "node", "-e", `
+      const fs=require('fs'),path=require('path'),root='/home/node/.codex/sessions',files=[];let seen=0;
+      function walk(dir,depth=0){if(depth>6||fs.lstatSync(dir).isSymbolicLink())throw Error('Invalid native history directory');for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(++seen>10000)throw Error('History search limit');const p=path.join(dir,e.name);if(e.isDirectory())walk(p,depth+1);else if(e.isFile()&&e.name.endsWith('.jsonl'))files.push(p);}}
+      if(fs.existsSync(root))walk(root);if(files.length!==1)throw Error('Choose a runner with exactly one saved native thread');
+      const fd=fs.openSync(files[0],'r'),size=fs.fstatSync(fd).size;if(size>33554432)throw Error('Native checkpoint exceeds 32 MB');const b=Buffer.alloc(size);let length;try{length=fs.readSync(fd,b,0,b.length,0);}finally{fs.closeSync(fd);}
+      const text=b.subarray(0,length).toString('utf8'),end=text.indexOf('\\n');if(end<0)throw Error('Missing native identity');const row=JSON.parse(text.slice(0,end)),p=row.payload;
+      if(row.type!=='session_meta'||!p||!/^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(p.id)||(p.session_id&&p.session_id!==p.id)||typeof p.cwd!=='string')throw Error('Unknown native thread');
+      process.stdout.write(JSON.stringify({nativeId:p.id,path:files[0],cwd:p.cwd}));
+    `]));
+  }
+  async frozenCodexCheckpoint(id: string, nativeId: string, path: string, containerId: string) {
+    if (!/^\/home\/node\/\.codex\/sessions\/[A-Za-z0-9T:._/-]+\.jsonl$/.test(path) || path.split("/").includes("..")) throw new MultiplayerError("Invalid native checkpoint path");
+    const info = await this.inspectRunner(id);
+    if (!info || info.Id !== containerId || !info.State.Paused) throw new MultiplayerError("The exact source runner must remain frozen", 409);
+    const { stdout } = await exec(DOCKER, ["cp", `${containerId}:${path}`, "-"], { encoding: "buffer", timeout: 20000, maxBuffer: CODEX_CHECKPOINT_MAX_BYTES + 131072 });
+    return captureCodexCheckpoint(readCodexRolloutArchive(stdout), nativeId);
+  }
+  async retireRunner(id: string, containerId: string) {
+    sandboxNames(id);
+    if (!/^[a-f0-9]{64}$/.test(containerId)) throw new MultiplayerError("Invalid runner identity");
+    const existing = await docker(["container", "ls", "-a", "--no-trunc", "--filter", `id=${containerId}`, "--format", "{{.ID}}"]);
+    if (!existing) return;
+    const info = JSON.parse(await docker(["inspect", containerId]))[0];
+    if (info.Config.Labels?.["openui.multiplayer"] !== "1" || info.Name !== `/${id}`) throw new MultiplayerError("Runner identity changed", 409);
+    await docker(["rm", "-f", containerId]);
+    if (await docker(["container", "ls", "-a", "--no-trunc", "--filter", `id=${containerId}`, "--format", "{{.ID}}"])) throw new MultiplayerError("The old runner has not stopped", 503);
+    this.terminals.get(id)?.kill(); this.terminals.delete(id); this.buffers.delete(id);
+    // Project/login volumes remain local. Retirement is not file deletion.
+  }
   /** Internal handoff primitive. The whole source container remains paused on
    * success, including background commands. The coordinator must either resume
    * that source on cancellation or retire it before activating a destination. */
@@ -162,21 +205,23 @@ export class MultiplayerSandbox {
   }
   /** Stage one checked conversation in a fresh isolated destination. This does
    * not start an agent, copy a login, or claim that project files have arrived. */
-  async stageCodexCheckpoint(id: string, value: unknown) {
+  async stageCodexCheckpoint(id: string, value: unknown, options: { retrySame?: boolean; containerId?: string } = {}) {
     const n = sandboxNames(id), { checkpoint, raw } = readCodexCheckpoint(value);
     const info = JSON.parse(await docker(["inspect", n.container]))[0];
     if (!info.State.Running || info.State.Paused || info.Config.Labels?.["openui.multiplayer"] !== "1") throw new MultiplayerError("The receiving isolated host is unavailable", 409);
+    if (options.containerId && info.Id !== options.containerId) throw new MultiplayerError("The receiving runner changed", 409);
     if (await docker(["exec", "--user=1000:1000", n.container, "codex", "--version"]) !== `codex-cli ${CODEX_CHECKPOINT_VERSION}`) throw new MultiplayerError("Both computers need the supported Codex version", 409);
     const path = `/home/node/.codex/sessions/${checkpoint.fileName}`;
     await new Promise<void>((resolve, reject) => {
       const child = execFile(DOCKER, ["exec", "-i", "--user=1000:1000", n.container, "node", "-e", `
         const fs=require('fs'),crypto=require('crypto');const roots=['/home/node/.codex','/home/node/.codex/sessions'];
         for(const root of roots){if(fs.existsSync(root)&&(!fs.lstatSync(root).isDirectory()||fs.lstatSync(root).isSymbolicLink()))throw Error('Choose a fresh isolated agent home');fs.mkdirSync(root,{recursive:true,mode:448});}
-        if(fs.readdirSync(roots[1]).length)throw Error('The receiving host already has a saved session');
+        const existing=fs.readdirSync(roots[1]);
+        if(existing.length){if(process.argv[4]!=='retry'||existing.length!==1||existing[0]!==require('path').basename(process.argv[1]))throw Error('The receiving host already has a saved session');const st=fs.lstatSync(process.argv[1]);if(!st.isFile()||st.isSymbolicLink()||st.size!==Number(process.argv[2])||crypto.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex')!==process.argv[3])throw Error('Staged checkpoint changed');process.exit(0);}
         const target=process.argv[1],expected=Number(process.argv[2]),parts=[];let size=0;
         process.stdin.on('data',part=>{size+=part.length;if(size>expected)process.exit(1);parts.push(part);});
         process.stdin.on('end',()=>{const raw=Buffer.concat(parts);if(size!==expected||crypto.createHash('sha256').update(raw).digest('hex')!==process.argv[3])process.exit(1);const fd=fs.openSync(target,'wx',384);try{fs.writeFileSync(fd,raw);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}});
-      `, path, String(raw.length), checkpoint.sha256], { timeout: 20000, maxBuffer: 8192 }, error => error ? reject(new Error("The native checkpoint could not be staged in a fresh isolated host")) : resolve());
+      `, path, String(raw.length), checkpoint.sha256, options.retrySame ? "retry" : "new"], { timeout: 20000, maxBuffer: 8192 }, error => error ? reject(new Error("The native checkpoint could not be staged in a fresh isolated host")) : resolve());
       child.stdin?.on("error", () => {}); child.stdin?.end(raw);
     });
     return { nativeId: checkpoint.nativeId, path, cwd: "/workspace", sourceCwd: checkpoint.sourceCwd, state: "staged" as const };

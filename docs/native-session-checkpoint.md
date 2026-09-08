@@ -2,8 +2,9 @@
 
 Status: native capture and staging work inside isolated runners. The same Codex
 thread can resume in a second runner with its earlier model context. A durable
-shared-session coordinator is now wired into the gateway and tested with trusted
-test adapters. Production desktop adapters and **Run here** UI remain unwired.
+shared-session coordinator is wired into the gateway. A [real local Docker
+adapter](native-codex-runner.md) now moves and resumes that same native thread
+through the gateway. Paired-device transport and **Run here** UI remain unwired.
 The existing Share action still runs the agent on its original host.
 
 Example: a test Codex completed Ash's turn. Another isolated Codex resumed that
@@ -74,8 +75,9 @@ exposing a general native move to users.
 The [runner coordinator](session-runner-coordinator.md) keeps the same public
 OpenUI ID and fences prompts during a move. Its durable journal and gateway
 routes pass tests for retries, lost replies, cancellation, access removal and
-journal reload. Those tests use simulated runner adapters; they do not yet
-connect the native checkpoint primitives to a real paired desktop. A timeout
+journal reload. The real Docker adapter now connects these primitives and keeps
+the receiving service alive across a gateway restart. The paired-desktop file
+and login setup still needs wiring. A timeout
 alone cannot prove the old runner stopped.
 
 The selected project files must be current on the receiver before activation.

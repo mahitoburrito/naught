@@ -1,8 +1,9 @@
 # One chat, one current computer
 
-Status: the coordinator and gateway routes are implemented. Tests use trusted
-simulated computer adapters. No production desktop adapter is registered by
-default, so this does not enable a working **Run here** button. The existing
+Status: the coordinator and gateway routes are implemented. Tests use both
+simulated adapters and a [real local Docker adapter](native-codex-runner.md).
+No paired desktop adapter is registered by default, so this does not enable a
+working **Run here** button. The existing
 canvas, Share flow, file sync and personal UI are unchanged.
 
 Example: after a move, Mahit's next prompt uses the new runner while both
@@ -81,7 +82,9 @@ history and attachments, check selected project files/conflicts, and use the
 recipient's own login before activation. Stage must not execute transferred
 startup hooks. Restore must be idempotent when the source is already active.
 
-The real Docker checkpoint primitives do not yet supply this adapter. The
+`CodexRunnerHost` now supplies the local Docker adapter and native service. The
+paired-device transport and selected-project/login callback still need wiring.
+The
 ordinary legacy host PTY is still outside their isolation boundary. Its shared
 agent tools can retain broad host access; these routing checks do not sandbox
 them. Supported native-account resume, Claude, stopped-runner recovery UX,
