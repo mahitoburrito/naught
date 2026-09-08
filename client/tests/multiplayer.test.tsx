@@ -201,3 +201,25 @@ it("keeps the phone's current chat through a reload and clears its address when 
   fireEvent.click(screen.getByRole("button", { name: "Close session" })); await flush();
   expect(location.hash).toBe("");
 });
+
+it("keeps one fixed address, reflects native setup, and leaves a closed link closed", async () => {
+  let me: any = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "", connection: { fixed: false, active: false } };
+  const request = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.endsWith("/connection") && options?.method === "DELETE") me = { ...me, publicOrigin: "", connection: { ...me.connection, active: false } };
+    if (path.endsWith("/connection") && options?.method === "POST") me = { ...me, publicOrigin: "https://openui.example.com", connection: { ...me.connection, active: true } };
+    return { ok: true, json: async () => path.endsWith("/me") ? structuredClone(me) : path.endsWith("/members") ? [me.user] : path.endsWith("/sessions") || path.endsWith("/items") || path.endsWith("/notifications") ? [] : {} };
+  });
+  vi.stubGlobal("fetch", request); render(<Multiplayer embedded />); await flush();
+  act(() => useMultiplayerUI.setState({ open: true })); await flush();
+  expect(screen.getByText("Use a fixed address")).toBeTruthy();
+  me = { ...me, publicOrigin: "https://openui.example.com", connection: { fixed: true, active: true, address: "https://openui.example.com" } };
+  await act(async () => vi.advanceTimersByTime(2000)); await flush();
+  expect(screen.queryByText("Use a fixed address")).toBeNull();
+  expect((screen.getByLabelText("Workspace link") as HTMLInputElement).value).toBe("https://openui.example.com/multiplayer");
+  fireEvent.click(screen.getByRole("button", { name: "Close join link" })); await flush();
+  await act(async () => vi.advanceTimersByTime(4000)); await flush();
+  expect(screen.getByRole("button", { name: "Open join link" })).toBeTruthy();
+  expect(request.mock.calls.filter(([path, options]) => path.endsWith("/connection") && options?.method === "POST")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Open join link" })); await flush();
+  expect((screen.getByLabelText("Workspace link") as HTMLInputElement).value).toBe("https://openui.example.com/multiplayer");
+});

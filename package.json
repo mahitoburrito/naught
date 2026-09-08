@@ -24,7 +24,8 @@
     "openui-desktop": "./bin/openui-desktop",
     "openui-md": "./bin/openui-md.js",
     "openui-control": "./bin/openui-control.js",
-    "openui-multiplayer-mcp": "./bin/openui-multiplayer-mcp.cjs"
+    "openui-multiplayer-mcp": "./bin/openui-multiplayer-mcp.cjs",
+    "openui-remote-link": "./bin/openui-remote-link.cjs"
   },
   "files": [
     "bin/",
@@ -74,7 +75,8 @@
     "test:multiplayer:sandbox": "npm run build:electron && node --test scripts/test-multiplayer-sandbox.mjs",
     "test:multiplayer:live": "npm run build:electron && node scripts/test-multiplayer-live.mjs",
     "pack:multiplayer": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir --config build/multiplayer.cjs",
-    "test:multiplayer:tunnel": "npm run build:electron && node --test scripts/test-multiplayer-tunnel.mjs"
+    "test:multiplayer:tunnel": "npm run build:electron && node --test scripts/test-multiplayer-tunnel.mjs",
+    "test:multiplayer:fixed-link": "npm run build:electron && node --test scripts/test-fixed-remote-link.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.8",
@@ -108,7 +110,8 @@
       "resources/**/*",
       "bin/openui-control.js",
       "bin/openui-multiplayer-tools.cjs",
-      "bin/openui-multiplayer-mcp.cjs"
+      "bin/openui-multiplayer-mcp.cjs",
+      "bin/openui-remote-link.cjs"
     ],
     "icon": "resources/icon",
     "mac": {

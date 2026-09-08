@@ -19,7 +19,7 @@ import { LocalProjectStatus } from "./components/LocalProjectStatus";
 type User = { id: string; name: string; username: string; role: string; joined: boolean };
 type Preferences = { theme: "dark" | "light"; fontSize: number; instructions: string; model: string };
 type Session = MultiplayerCanvasSession;
-type Me = { user: User; preferences: Preferences; publicOrigin: string; layout?: Record<string, { x: number; y: number }>; layoutAreas?: Record<string, CanvasArea> };
+type Me = { user: User; preferences: Preferences; publicOrigin: string; connection?: { fixed: boolean; active: boolean; reconnecting: boolean; address?: string; error?: string }; layout?: Record<string, { x: number; y: number }>; layoutAreas?: Record<string, CanvasArea> };
 type SessionNotification = { id: string; sessionId: string; sessionName: string; senderName: string; kind: "shared" | "created" | "item"; message: string; createdAt: number; readAt?: number; area: CanvasArea };
 function keepSessionAddress(id: string | null) {
   // A session ID is a location, never permission. Remove one-use setup and
@@ -170,7 +170,18 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
     keepSessionAddress(selected?.id || null);
   }, [embedded, loading, me?.user.id, incomingLink, selected?.id]);
   useEffect(() => { if (panel === "tools" && me) void api("/automation").then(items => setToolScopes(items[0]?.scopes || [])).catch(e => setError(e.message)); }, [panel, me?.user.id]);
-  useEffect(() => { if (panel === "team" && me) void api("/me").then(setMe).catch(e => setError(e.message)); }, [panel, me?.user.id]);
+  useEffect(() => {
+    if (panel !== "team" || !me) return;
+    const userId = me.user.id, controller = new AbortController(); let loading = false;
+    const load = async () => {
+      if (loading) return; loading = true;
+      try { const next = await api("/me", "GET", undefined, controller.signal); if (!controller.signal.aborted && accountId.current === userId) setMe(next); }
+      catch (e: any) { if (!controller.signal.aborted && accountId.current === userId) setError(e.message); }
+      finally { loading = false; }
+    };
+    void load(); const timer = setInterval(load, 2000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [panel, me?.user.id]);
   function closePanel() { setPanel(null); useMultiplayerUI.setState({ shareTarget: null }); }
   async function action(fn: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
@@ -294,11 +305,11 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
         </>}
         {panel === "team" && <><p className="mp-eyebrow">Your people</p><h2>People & shared sessions</h2><button style={{ marginTop: 16 }} onClick={() => openPhone()}>Open on phone</button><div className="mp-actions" style={{ marginTop: 16 }}><button className="mp-primary" onClick={() => setPanel("new")}>New session</button><button onClick={() => setPanel("settings")}>My settings</button><button onClick={() => setPanel("tools")}>Agent tools</button></div>{members.map(user => <div className="mp-member" key={user.id}><span>{user.name}<small>{user.joined ? user.username : "Invite pending"}</small></span>{me.user.role === "owner" && user.id !== me.user.id && <button className="mp-danger" disabled={busy} onClick={() => { if (confirm(`Remove ${user.name} from this workspace? Their access will end.`)) void action(async () => { await api(`/members/${user.id}`, "DELETE"); await refresh(); }); }}>Remove</button>}</div>)}
           {me.user.role === "owner" && <><form onSubmit={e => { const values = form(e); void action(async () => { const result = await api("/invites", "POST", values); setInvite(result.url); await refresh(); }); }}><label>Invite someone<input name="name" placeholder="Mahit" required maxLength={80} /></label><button disabled={busy}>Create invite link</button></form>{invite && <label>Send this link · valid for 24 hours<input readOnly value={invite} onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(invite).then(() => setNotice("Invite link copied.")).catch(() => setNotice("Select and copy the link above."))}>Copy link</button></label>}
-          <div className="mp-connection"><h3>Join from another computer</h3><p className="mp-caption">Open a temporary link, then create an invite above. Only people with a login can enter. Keep OpenUI open while you work together.</p>
+          <div className="mp-connection"><h3>Join from another computer</h3><p className="mp-caption">{me.connection?.fixed ? "Use the same address on your phone and with your people. Only people with a login can enter." : "Open a temporary link, then create an invite above. Only people with a login can enter. Keep OpenUI open while you work together."}</p>
             {me.publicOrigin && <label>Workspace link<input readOnly value={`${me.publicOrigin}/multiplayer`} onFocus={e => e.target.select()} /></label>}
-            {me.publicOrigin.endsWith(".trycloudflare.com") ? <button disabled={busy} onClick={() => void action(async () => { await api("/connection", "DELETE"); setMe({ ...me, publicOrigin: "" }); setInvite(""); setNotice("The join link is closed."); })}>Close join link</button> : <button disabled={busy} onClick={() => void action(async () => { const result = await api("/connection", "POST"); setMe({ ...me, publicOrigin: result.origin }); setInvite(""); setNotice("Join link opened. Create an invite for your teammate."); })}>{busy ? "One moment…" : "Open join link"}</button>}
-            <p className="mp-caption">A new link gets a new address. Cloudflare carries the connection.</p>
-            <details><summary>Use a fixed address</summary><form onSubmit={e => { const values = form(e); void action(async () => { await api("/connection", "PUT", values); setMe({ ...me, publicOrigin: String(values.origin) }); setInvite(""); setNotice("Workspace address saved. Create a fresh invite link to use it."); }); }}><label>Shared HTTPS address<input name="origin" key={me.publicOrigin} defaultValue={me.publicOrigin} placeholder="https://your-workspace.example.com" /></label><p className="mp-caption">Connect your HTTPS proxy to the multiplayer service. Localhost links work only on this computer.</p><button disabled={busy}>Save address</button></form></details>
+            {me.publicOrigin && (me.publicOrigin.endsWith(".trycloudflare.com") || me.connection?.fixed) ? <button disabled={busy} onClick={() => void action(async () => { await api("/connection", "DELETE"); setMe(await api("/me")); setInvite(""); setNotice("The join link is closed."); })}>Close join link</button> : !me.publicOrigin && <button disabled={busy} onClick={() => void action(async () => { await api("/connection", "POST"); setMe(await api("/me")); setInvite(""); setNotice("Join link opened. Create an invite for your teammate."); })}>{busy ? "One moment…" : "Open join link"}</button>}
+            <p className="mp-caption">{me.connection?.error || (me.connection?.reconnecting ? "Reconnecting to the same address…" : me.connection?.fixed ? me.publicOrigin ? "This address stays the same. OpenUI reconnects it when it starts. Keep the host computer awake." : "Your address is saved. Open the link again when you want to connect." : me.publicOrigin && !me.publicOrigin.endsWith(".trycloudflare.com") ? "Your host manages this fixed address." : "Temporary links get a new address after closing. Cloudflare carries the connection.")}</p>
+            {!me.connection?.fixed && <details><summary>Use a fixed address</summary><form onSubmit={e => { const values = form(e); void action(async () => { await api("/connection", "PUT", values); setMe(await api("/me")); setInvite(""); setNotice("Workspace address saved. Create a fresh invite link to use it."); }); }}><label>Shared HTTPS address<input name="origin" key={me.publicOrigin} defaultValue={me.publicOrigin} placeholder="https://your-workspace.example.com" /></label><p className="mp-caption">Connect your HTTPS proxy to the multiplayer service. Localhost links work only on this computer.</p><button disabled={busy}>Save address</button></form></details>}
           </div></>}
           <DesktopConnectionPicker /><ConnectedComputers key={me.user.id} />
           <button disabled={busy} onClick={() => void action(async () => { await api("/logout", "POST"); setMe(null); setSessions([]); setSelectedId(null); closePanel(); setToolToken(""); })}>Sign out</button><p className="mp-caption">The computer running this workspace can inspect its containers. Account privacy does not hide data from that computer’s administrator.</p>

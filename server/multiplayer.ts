@@ -11,7 +11,7 @@ import { MultiplayerStore, MultiplayerError, publicUser, textField, LOGIN_LIFETI
 import { MultiplayerSandbox } from "./services/multiplayerSandbox";
 import { parseTerminalClientMessage, sendTerminalMessage, TerminalInputRateLimiter } from "./services/multiplayerTransport";
 import { terminalOutputToPlainText } from "./services/multiplayerReplay";
-import { MultiplayerTunnel } from "./services/multiplayerTunnel";
+import { MultiplayerTunnel, type MultiplayerTunnelOptions } from "./services/multiplayerTunnel";
 import { LocalSessionChat, type LocalChatBridge } from "./services/localSessionChat";
 import { IMAGE_MAX_BYTES } from "./services/chatAttachments";
 import { SharedItems } from "./services/sharedItems";
@@ -34,7 +34,7 @@ export function multiplayerLocalUrl(port: number) {
 }
 type Client = { userId: string; sessionId: string; token: string; chat?: boolean; updates?: boolean; version?: string; alive?: boolean };
 type Env = { Variables: { user: MultiplayerUser; authenticated: () => boolean } };
-export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; localSource?: LocalSourceAccess; nativeSync?: true | NativeSyncOptions; nativeRunners?: boolean; runnerHosts?: SessionRunnerHost[] } = {}) {
+export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; localSource?: LocalSourceAccess; nativeSync?: true | NativeSyncOptions; nativeRunners?: boolean; runnerHosts?: SessionRunnerHost[]; tunnel?: MultiplayerTunnelOptions } = {}) {
   const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
   const items = new SharedItems(store);
   const devices = new MultiplayerDevices(store);
@@ -114,8 +114,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   const tunnel = new MultiplayerTunnel(() => port, origin => {
     store.state.publicOrigin = origin || undefined; store.save();
     for (const ws of clients.keys()) ws.close(1012, "Workspace address changed");
-  });
-  const stopTunnel = () => { try { tunnel.stop(); } catch {} };
+  }, { ...options.tunnel, directory: store.directory });
+  const stopTunnel = () => { try { tunnel.close(); } catch {} };
   process.once("exit", stopTunnel);
   function originForHost(host: string | undefined) {
     if (host === `localhost:${port}` || host === `127.0.0.1:${port}`) return `http://${host}`;
@@ -261,7 +261,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   });
   app.get("/api/multiplayer/me", c => {
     const user = c.get("user");
-    return c.json({ user: publicUser(user), preferences: user.preferences, layout: user.layout || {}, layoutAreas: user.layoutAreas || {}, publicOrigin: store.state.publicOrigin || "" });
+    return c.json({ user: publicUser(user), preferences: user.preferences, layout: user.layout || {}, layoutAreas: user.layoutAreas || {}, publicOrigin: store.state.publicOrigin || "", connection: tunnel.status() });
   });
   app.post("/api/multiplayer/runner-devices", async c => {
     const input = await c.req.json();
@@ -841,13 +841,14 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       if (client.chat || client.updates) sendTerminalMessage(ws, { type: "heartbeat" });
     }
   }, 10000); timer.unref();
+  tunnel.watch();
   for (const id of runners.pending()) void runners.recover(id).catch(() => { /* Stay fenced until the matching computer reconnects. */ });
   return { port, store, sandbox, runners, runnerDevices, runnerTransport, close: async () => {
     runnerTransport.close();
     await runners.close();
     await publisher?.stop();
     unsubscribe(); unsubscribeRunnerKeys(); clearTimeout(updateTimer);
-    tunnel.stop();
+    tunnel.close();
     process.removeListener("exit", stopTunnel);
     clearInterval(timer); for (const ws of clients.keys()) ws.terminate(); wss.close(); sandbox.close();
     await new Promise<void>(resolveClose => server.close(() => resolveClose()));

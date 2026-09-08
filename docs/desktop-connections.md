@@ -58,10 +58,12 @@ verification on Mahit's laptop or over a WAN.
 
 ## Remaining limits
 
-This is not native agent checkpoint migration. Existing shared agents retain
-their original host tools and access; chat/API checks do not sandbox them.
+Codex chats can now keep their native history when they move to a protected
+runner in a chosen local project. Original Claude handoff is still unsupported.
 Members can now publish new local files and folders through their desktop;
-see [shared items](shared-items.md). A changed temporary tunnel origin needs a new connection.
+see [shared items](shared-items.md). A changed temporary tunnel origin needs a new
+connection. A [fixed remote link](fixed-remote-link.md) keeps the same address and
+login across connector and app restarts.
 Server administrators can inspect gateway data; the gateway is not end-to-end
 encrypted. Fully independent installed UI builds can consume the same API;
 an in-app system for distributing personal UI extensions is still separate work.

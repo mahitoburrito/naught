@@ -11,7 +11,8 @@ does not close your desktop chat or erase an unsent message.
 
 Keep the computer running the agent awake. Without a configured fixed address, the
 host opens a temporary Cloudflare test link. That link can change after restart and
-has no uptime guarantee. A fixed Probe address is not configured by this change.
+has no uptime guarantee. [Set up a fixed address](fixed-remote-link.md) once to keep
+the same link. A real Probe address still needs the domain owner's Cloudflare sign-in.
 
 ## Privacy and routing
 
