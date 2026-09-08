@@ -1,4 +1,5 @@
 import { basename } from "path";
+import { captureCodexCheckpoint, readCodexCheckpoint, readCodexRolloutArchive, CODEX_CHECKPOINT_MAX_BYTES, CODEX_CHECKPOINT_VERSION } from "./codexCheckpoint";
 import { parseClaudeConversation, parseCodexConversation } from "./chatTranscript";
 import { saveChatImage, readChatImage, resolveChatImages, withImagePaths, IMAGE_PROMPT_LABEL } from "./chatAttachments";
 import { execFile } from "child_process";
@@ -136,6 +137,50 @@ export class MultiplayerSandbox {
   input(id: string, data: string) { this.terminals.get(id)?.write(data); }
   resize(id: string, cols: number, rows: number) { this.terminals.get(id)?.resize(cols, rows); }
   async pause(id: string, paused: boolean) { await docker([paused ? "pause" : "unpause", sandboxNames(id).container]); }
+  /** Internal handoff primitive. The whole source container remains paused on
+   * success, including background commands. The coordinator must either resume
+   * that source on cancellation or retire it before activating a destination. */
+  async checkpointCodex(id: string, nativeId: string) {
+    const n = sandboxNames(id);
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(nativeId)) throw new MultiplayerError("Invalid native Codex session");
+    const info = JSON.parse(await docker(["inspect", n.container]))[0];
+    if (!info.State.Running || info.State.Paused || info.Config.Labels?.["openui.multiplayer"] !== "1") throw new MultiplayerError("Prepare the checkpoint on its running isolated host", 409);
+    const path = await docker(["exec", "--user=1000:1000", n.container, "node", "-e", `
+      const fs=require('fs'),path=require('path'),root='/home/node/.codex/sessions',matches=[];let seen=0;
+      function walk(dir,depth=0){if(depth>6)throw Error('Session search limit');for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(++seen>10000)throw Error('Session search limit');const p=path.join(dir,e.name);if(e.isDirectory())walk(p,depth+1);else if(e.isFile()&&e.name.endsWith('-'+process.argv[1]+'.jsonl'))matches.push(p);}}
+      if(fs.existsSync(root)&&!fs.lstatSync(root).isSymbolicLink())walk(root);if(matches.length!==1)throw Error('Choose an exact saved native session');process.stdout.write(matches[0]);
+    `, nativeId]);
+    let frozen = false;
+    try {
+      await this.pause(id, true); frozen = true;
+      const { stdout } = await exec(DOCKER, ["cp", `${n.container}:${path}`, "-"], { encoding: "buffer", timeout: 20000, maxBuffer: CODEX_CHECKPOINT_MAX_BYTES + 131072 });
+      return captureCodexCheckpoint(readCodexRolloutArchive(stdout), nativeId);
+    } catch (error) {
+      if (frozen) await this.pause(id, false);
+      throw error;
+    }
+  }
+  /** Stage one checked conversation in a fresh isolated destination. This does
+   * not start an agent, copy a login, or claim that project files have arrived. */
+  async stageCodexCheckpoint(id: string, value: unknown) {
+    const n = sandboxNames(id), { checkpoint, raw } = readCodexCheckpoint(value);
+    const info = JSON.parse(await docker(["inspect", n.container]))[0];
+    if (!info.State.Running || info.State.Paused || info.Config.Labels?.["openui.multiplayer"] !== "1") throw new MultiplayerError("The receiving isolated host is unavailable", 409);
+    if (await docker(["exec", "--user=1000:1000", n.container, "codex", "--version"]) !== `codex-cli ${CODEX_CHECKPOINT_VERSION}`) throw new MultiplayerError("Both computers need the supported Codex version", 409);
+    const path = `/home/node/.codex/sessions/${checkpoint.fileName}`;
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(DOCKER, ["exec", "-i", "--user=1000:1000", n.container, "node", "-e", `
+        const fs=require('fs'),crypto=require('crypto');const roots=['/home/node/.codex','/home/node/.codex/sessions'];
+        for(const root of roots){if(fs.existsSync(root)&&(!fs.lstatSync(root).isDirectory()||fs.lstatSync(root).isSymbolicLink()))throw Error('Choose a fresh isolated agent home');fs.mkdirSync(root,{recursive:true,mode:448});}
+        if(fs.readdirSync(roots[1]).length)throw Error('The receiving host already has a saved session');
+        const target=process.argv[1],expected=Number(process.argv[2]),parts=[];let size=0;
+        process.stdin.on('data',part=>{size+=part.length;if(size>expected)process.exit(1);parts.push(part);});
+        process.stdin.on('end',()=>{const raw=Buffer.concat(parts);if(size!==expected||crypto.createHash('sha256').update(raw).digest('hex')!==process.argv[3])process.exit(1);const fd=fs.openSync(target,'wx',384);try{fs.writeFileSync(fd,raw);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}});
+      `, path, String(raw.length), checkpoint.sha256], { timeout: 20000, maxBuffer: 8192 }, error => error ? reject(new Error("The native checkpoint could not be staged in a fresh isolated host")) : resolve());
+      child.stdin?.on("error", () => {}); child.stdin?.end(raw);
+    });
+    return { nativeId: checkpoint.nativeId, path, cwd: "/workspace", sourceCwd: checkpoint.sourceCwd, state: "staged" as const };
+  }
   async remove(id: string) {
     const n = sandboxNames(id);
     this.terminals.get(id)?.kill(); this.terminals.delete(id); this.buffers.delete(id);

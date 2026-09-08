@@ -6,6 +6,8 @@ approval and checked helper install are wired. The installed desktop can use
 its own UI and login against the shared account service. See [native file sync](native-file-sync.md)
 and [desktop connections](desktop-connections.md).
 Session migration below remains proposed. The agent still runs on its original host.
+The first [native Codex checkpoint primitives](native-session-checkpoint.md) now
+pass an isolated runner test; the shared-session move is not wired to them yet.
 
 The current sharing flow says **Share once. New replies stay in sync.** It shows
 **Chat in sync**, reconnects automatically and identifies the host computer.
