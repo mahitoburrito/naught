@@ -2,7 +2,8 @@
 
 Status: real Codex now moves through the shared-session gateway. It keeps the
 native chat ID and earlier context, works in the receiving project, and keeps
-the same service process when the gateway restarts. The tests use two isolated
+the same service process when the gateway restarts. Both the direct adapter and
+the [outbound paired-device socket](paired-runner-transport.md) pass this path. The tests use two isolated
 runners on one Mac and scripted model replies. No real model account is used.
 
 Example: Ash starts a chat. Mahit's runner continues it and writes `plan.md` in
@@ -80,9 +81,9 @@ rejection, no general command endpoint, and another checkpoint after continuing.
 The login case checks missing-login/invalid-config refusal, no activation, and no recreation after
 retirement or discard. Both tests clean up their own containers and files.
 
-This adapter is not registered for real user devices yet. Wire the existing
-signed-in desktop connection to a scoped runner transport, selected-folder
-sync, receiver login and the small **Run here** action. Keep the current canvas.
+The signed-in desktop connector and scoped runner transport are implemented.
+The adapter's selected-folder sync and receiver login callback still need
+wiring into Electron, together with the small **Run here** action. Keep the current canvas.
 Validate two physical computers, phone/WAN access, saved attachments, native
 account resume and provider-generated compaction. Claude and legacy host PTYs
 still need their own path. Legacy shared host agents retain broad host tools;

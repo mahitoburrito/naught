@@ -62,6 +62,7 @@
     "test:multiplayer:checkpoint": "npm run build:electron && node --test scripts/test-codex-checkpoint.mjs scripts/test-codex-checkpoint-native.mjs",
     "test:multiplayer:runner": "npm run build:electron && node --test scripts/test-session-runner-coordinator.mjs",
     "test:multiplayer:native-runner": "npm run build:electron && node --test scripts/test-codex-runner-host.mjs",
+    "test:multiplayer:runner-transport": "npm run build:electron && node --test scripts/test-runner-transport.mjs",
     "test:multiplayer:sandbox": "npm run build:electron && node --test scripts/test-multiplayer-sandbox.mjs",
     "test:multiplayer:live": "npm run build:electron && node scripts/test-multiplayer-live.mjs",
     "pack:multiplayer": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir --config build/multiplayer.cjs",

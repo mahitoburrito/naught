@@ -9,8 +9,9 @@ Session migration below is not exposed to users yet. The agent still runs on
 its original host. The [native Codex checkpoint primitives](native-session-checkpoint.md)
 pass an isolated runner test. A [durable coordinator](session-runner-coordinator.md)
 now routes the same shared session through a [real local Codex adapter](native-codex-runner.md).
-Paired-computer transport, selected-folder/login setup and the move UI still need
-to connect those parts for users.
+The [paired-computer transport](paired-runner-transport.md) and signed-in desktop
+connector now pass the real native continuation test. Selected-folder/login
+setup and the move UI still need to connect those parts for users.
 
 The current sharing flow says **Share once. New replies stay in sync.** It shows
 **Chat in sync**, reconnects automatically and identifies the host computer.

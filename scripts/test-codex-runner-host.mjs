@@ -5,11 +5,14 @@ import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { MultiplayerSandbox } from '../dist/electron/server/services/multiplayerSandbox.js';
 import { CodexRunnerHost } from '../dist/electron/server/services/codexRunnerHost.js';
 import { startMultiplayer } from '../dist/electron/server/multiplayer.js';
 import { captureCodexCheckpoint } from '../dist/electron/server/services/codexCheckpoint.js';
+import { tokenHash } from '../dist/electron/server/services/multiplayerStore.js';
+import { RunnerDeviceClient, runnerHostId } from '../dist/electron/server/services/runnerTransport.js';
 
 const exec = promisify(execFile);
 const docker = async args => (await exec('docker', args, { timeout: 20000, maxBuffer: 8 * 1024 * 1024 })).stdout.trim();
@@ -52,10 +55,12 @@ async function model(id, reply, tool = false, hold = false) {
   await docker(['exec', '-d', '--user=1000:1000', id, 'node', '-e', script, reply, tool ? 'tool' : 'text', hold ? 'hold' : 'now']);
 }
 
-test('real native session moves through the gateway, works in the selected project and reconnects to the same running service', { timeout: 180000 }, async () => {
+for (const remote of [false, true]) test(`real native session moves through the ${remote ? 'outbound device socket' : 'local gateway'}, writes the selected project and reconnects to the same service`, { timeout: 180000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'openui-native-host-'));
   const sandbox = new MultiplayerSandbox(), sourceId = `mp-${randomUUID()}`, targetIds = [], accounts = join(directory, 'accounts');
   let runtime, seed, ash, mahit, sourceHost, targetHost;
+  let client;
+  const deviceId = randomUUID(), token = `our_${randomBytes(32).toString('base64url')}`;
   const selectedProject = join(directory, 'selected-plan.md'); await writeFile(selectedProject, 'Mahit selected this project.');
   let base;
   async function api(user, path, method = 'GET', body) {
@@ -64,7 +69,7 @@ test('real native session moves through the gateway, works in the selected proje
   }
   function makeHosts() {
     sourceHost = new CodexRunnerHost({ id: 'gateway', name: "Ash's computer", userId: ash.user.id, directory: join(directory, 'ash-runners'), sandbox, provider, prepareWorkspace: async () => { throw new Error('No return move requested'); } });
-    targetHost = new CodexRunnerHost({ id: 'mahit-local', name: "Mahit's computer", userId: mahit.user.id, directory: join(directory, 'mahit-runners'), sandbox, provider: recipientProvider, prepareWorkspace: async id => {
+    targetHost = new CodexRunnerHost({ id: remote ? runnerHostId(deviceId) : 'mahit-local', name: "Mahit's computer", userId: mahit.user.id, directory: join(directory, 'mahit-runners'), sandbox, provider: recipientProvider, prepareWorkspace: async id => {
       targetIds.push(id);
       const selected = await readFile(selectedProject, 'utf8');
       await run(id, ['node', '-e', "const fs=require('fs');fs.mkdirSync('/workspace/mahit',{recursive:true});fs.writeFileSync('/workspace/mahit/plan.md',process.argv[1]);fs.mkdirSync('/home/node/.codex',{recursive:true});fs.writeFileSync('/home/node/.codex/auth.json',JSON.stringify({OPENAI_API_KEY:'recipient-only-fake-login'}));", selected]);
@@ -92,7 +97,12 @@ test('real native session moves through the gateway, works in the selected proje
     mahit = await runtime.store.register({ username: 'mahit', name: 'Mahit', password: 'native host fixture password', token: runtime.store.invite('Mahit').token }, false);
     runtime.store.grant(sourceId, ash.user.id, ash.user.id, 'The same native chat', 'codex');
     runtime.store.state.grants[sourceId].sharedWith[mahit.user.id] = 'view'; runtime.store.save();
-    makeHosts(); runtime.runners.register(sourceHost); runtime.runners.register(targetHost);
+    makeHosts(); runtime.runners.register(sourceHost);
+    if (remote) {
+      const paired = await api(mahit, '/runner-devices', 'POST', { id: deviceId, name: "Mahit's computer", tokenHash: tokenHash(token) });
+      assert.equal(paired.status, 201); assert.equal(paired.data.hostId, targetHost.id);
+      client = new RunnerDeviceClient({ origin: base, token, host: targetHost }); const ready = once(client, 'connected'); client.start(); await ready;
+    } else runtime.runners.register(targetHost);
     const sourceBinding = { hostId: 'gateway', runnerId: sourceId }, cancelled = randomUUID();
     const checkpoint = await sourceHost.checkpoint(sourceBinding, cancelled);
     assert.equal(checkpoint.nativeId, nativeId);
@@ -130,8 +140,11 @@ test('real native session moves through the gateway, works in the selected proje
     assert.match((await requestService(JSON.stringify({ action: 'status', nativeId, generation: 1 }))).error, /old or different/);
     assert.match((await requestService(JSON.stringify({ action: 'status', nativeId: randomUUID(), generation: 2 }))).error, /old or different/);
     assert.match((await requestService(JSON.stringify({ action: 'process/spawn', nativeId, generation: 2, command: 'echo no' }))).error, /Invalid shared prompt/);
+    const samePort = runtime.port;
     await runtime.close(); runtime = undefined;
-    makeHosts(); runtime = await startMultiplayer({ port: 0, directory: accounts, sandbox, runnerHosts: [sourceHost, targetHost] }); base = `http://localhost:${runtime.port}`;
+    if (!remote) makeHosts();
+    runtime = await startMultiplayer({ port: remote ? samePort : 0, directory: accounts, sandbox, runnerHosts: remote ? [sourceHost] : [sourceHost, targetHost] }); base = `http://localhost:${runtime.port}`;
+    if (remote) await eventually('Native device did not automatically reconnect', () => runtime.runnerTransport.online(deviceId));
     const after = await inspectService(); assert.equal(after.pid, before.pid, 'reconnect uses the same live native service');
     assert.equal((await api(mahit, path + '/move', 'POST', { requestId, hostId: targetHost.id })).data.generation, 2);
     await assert.rejects(targetHost.prompt(binding, 'Old request', [], 1), /old or inactive/);
@@ -140,9 +153,9 @@ test('real native session moves through the gateway, works in the selected proje
     const nextCheckpoint = await targetHost.checkpoint(binding, randomUUID());
     assert.equal(nextCheckpoint.nativeId, nativeId, 'a moved native session remains checkpointable');
     assert.ok(Buffer.from(nextCheckpoint.rollout, 'base64').toString().includes('Ash can still prompt the same shared session.'));
-    console.log('Native runner evidence', JSON.stringify({ nativeIdPreserved: true, sourceRetired: true, realProjectWrite: true, sameServiceAfterRestart: true, modelReplies: 'scripted', physicalComputers: 1 }));
+    console.log('Native runner evidence', JSON.stringify({ nativeIdPreserved: true, sourceRetired: true, realProjectWrite: true, sameServiceAfterRestart: true, outboundDeviceSocket: remote, modelReplies: 'scripted', physicalComputers: 1 }));
   } finally {
-    await seed?.close(); await runtime?.close(); sandbox.close();
+    client?.close(); await seed?.close(); await runtime?.close(); sandbox.close();
     await sandbox.remove(sourceId); for (const id of new Set(targetIds)) await sandbox.remove(id);
     await rm(directory, { recursive: true, force: true });
   }

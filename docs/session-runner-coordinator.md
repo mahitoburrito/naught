@@ -1,8 +1,9 @@
 # One chat, one current computer
 
 Status: the coordinator and gateway routes are implemented. Tests use both
-simulated adapters and a [real local Docker adapter](native-codex-runner.md).
-No paired desktop adapter is registered by default, so this does not enable a
+simulated adapters and a [real local Docker adapter](native-codex-runner.md),
+including the [outbound device transport](paired-runner-transport.md).
+The native project/login adapter is not wired into Electron by default, so this does not enable a
 working **Run here** button. The existing
 canvas, Share flow, file sync and personal UI are unchanged.
 
@@ -56,7 +57,7 @@ do not grant runner control.
 ## Gateway behavior
 
 - `GET /api/multiplayer/sessions/:id/move`: this session's status and the caller's
-  registered computers.
+  connected computers.
 - `POST .../move`: `{requestId, hostId}` only; no browser-supplied host URL, path
   or remote execution proxy.
 - `POST .../move/cancel`: cancel or finish stopping the saved move.
@@ -83,8 +84,8 @@ recipient's own login before activation. Stage must not execute transferred
 startup hooks. Restore must be idempotent when the source is already active.
 
 `CodexRunnerHost` now supplies the local Docker adapter and native service. The
-paired-device transport and selected-project/login callback still need wiring.
-The
+paired-device transport and signed-in desktop connector are implemented; the
+selected-project/login callback still needs wiring into Electron. The
 ordinary legacy host PTY is still outside their isolation boundary. Its shared
 agent tools can retain broad host access; these routing checks do not sandbox
 them. Supported native-account resume, Claude, stopped-runner recovery UX,

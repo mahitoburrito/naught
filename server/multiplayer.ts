@@ -19,6 +19,8 @@ import { sharedItemRoutes } from "./routes/sharedItems";
 import { MultiplayerDevices } from "./services/multiplayerDevices";
 import { NativeFilePublisher, type NativeSyncOptions } from "./services/nativeFileSync";
 import { SessionRunnerCoordinator, type SessionRunnerHost } from "./services/sessionRunnerCoordinator";
+import { RunnerDevices } from "./services/runnerDevices";
+import { RunnerTransportHub, RUNNER_SOCKET_PATH, runnerHostId } from "./services/runnerTransport";
 
 const COOKIE = "openui_multiplayer";
 export function multiplayerLocalUrl(port: number) {
@@ -36,6 +38,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   const devices = new MultiplayerDevices(store);
   const sandbox = options.sandbox || new MultiplayerSandbox();
   const runners = new SessionRunnerCoordinator(store, options.runnerHosts);
+  const runnerDevices = new RunnerDevices(store);
+  const runnerTransport = new RunnerTransportHub(runnerDevices, runners);
   const localChat = options.localChat || new LocalSessionChat(options.localPort || Number(process.env.OPENUI_LOCAL_PORT || 6968));
   const clientDist = options.clientDist || resolve(__dirname, "../../../client/dist");
   const app = new Hono<Env>();
@@ -74,6 +78,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     updateTimer.unref();
   }
   const unsubscribe = store.subscribe(scheduleAccountUpdate);
+  const unsubscribeRunnerKeys = store.subscribe(() => runnerTransport.revalidate());
   const controllers = new Map<string, WebSocket>();
   const launching = new Set<string>();
   const attaching = new Map<string, Promise<void>>();
@@ -214,6 +219,16 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.get("/api/multiplayer/me", c => {
     const user = c.get("user");
     return c.json({ user: publicUser(user), preferences: user.preferences, layout: user.layout || {}, layoutAreas: user.layoutAreas || {}, publicOrigin: store.state.publicOrigin || "" });
+  });
+  app.post("/api/multiplayer/runner-devices", async c => {
+    const input = await c.req.json();
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
+    const device = runnerDevices.register(c.get("user"), input); runnerTransport.register(device);
+    return c.json({ id: device.id, hostId: runnerHostId(device.id), userId: device.userId, expiresAt: device.expiresAt }, 201);
+  });
+  app.get("/api/multiplayer/runner-devices", c => c.json({ devices: runnerDevices.list(c.get("user")).map(device => ({ ...device, online: runnerTransport.online(device.id) })) }));
+  app.delete("/api/multiplayer/runner-devices/:id", c => {
+    runnerDevices.revoke(c.get("user"), c.req.param("id")); runnerTransport.revalidate(); return c.json({ ok: true });
   });
   app.post("/api/multiplayer/native-copy-intents", async c => {
     const id = (await c.req.json())?.id;
@@ -565,6 +580,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   server.on("upgrade", (req, socket, head) => {
     const expected = originForHost(req.headers.host);
     const url = new URL(req.url || "/", "http://localhost");
+    if (url.pathname === RUNNER_SOCKET_PATH) { runnerTransport.upgrade(req, socket, head, expected); return; }
     const token = String(req.headers.cookie || "").split(";").map(value => value.trim()).find(value => value.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) || "";
     const user = store.authenticate(token); const id = url.searchParams.get("sessionId") || "";
     const chat = url.searchParams.get("chat") === "1";
@@ -639,10 +655,11 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     }
   }, 10000); timer.unref();
   for (const id of runners.pending()) void runners.recover(id).catch(() => { /* Stay fenced until the matching computer reconnects. */ });
-  return { port, store, sandbox, runners, close: async () => {
+  return { port, store, sandbox, runners, runnerDevices, runnerTransport, close: async () => {
+    runnerTransport.close();
     await runners.close();
     await publisher?.stop();
-    unsubscribe(); clearTimeout(updateTimer);
+    unsubscribe(); unsubscribeRunnerKeys(); clearTimeout(updateTimer);
     tunnel.stop();
     process.removeListener("exit", stopTunnel);
     clearInterval(timer); for (const ws of clients.keys()) ws.terminate(); wss.close(); sandbox.close();

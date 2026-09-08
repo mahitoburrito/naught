@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import WebSocket from 'ws';
+import { startMultiplayer } from '../dist/electron/server/multiplayer.js';
+import { captureCodexCheckpoint } from '../dist/electron/server/services/codexCheckpoint.js';
+import { tokenHash } from '../dist/electron/server/services/multiplayerStore.js';
+import { RunnerDeviceClient, runnerHostId } from '../dist/electron/server/services/runnerTransport.js';
+import { runnerCall } from '../dist/electron/server/services/runnerWire.js';
+import { DesktopConnections } from '../dist/electron/server/services/desktopConnections.js';
+import { DesktopRunnerConnection } from '../dist/electron/server/services/desktopRunnerConnection.js';
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+async function until(fn, label = 'condition', timeout = 6000) { const end = Date.now() + timeout; while (Date.now() < end) { if (await fn()) return; await delay(20); } throw new Error(`Timed out: ${label}`); }
+const password = 'only disposable transport accounts';
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'openui-device-runner-'));
+  const directory = join(root, 'gateway'), sandbox = { close() {}, health: async () => ({ ready: true }) };
+  let runtime = await startMultiplayer({ port: 0, directory, sandbox });
+  const ash = await runtime.store.register({ username: 'ash', name: 'Ash', password, token: await readFile(runtime.store.setupFile, 'utf8') }, true);
+  const mahit = await runtime.store.register({ username: 'mahit', name: 'Mahit', password, token: runtime.store.invite('Mahit').token }, false);
+  const stranger = await runtime.store.register({ username: 'stranger', name: 'Stranger', password, token: runtime.store.invite('Stranger').token }, false);
+  const id = `mp-${randomUUID()}`, nativeId = randomUUID(), calls = [], states = new Map([[id, 'active']]), gens = new Map([[id, 1]]), hooks = {};
+  runtime.store.grant(id, ash.user.id, ash.user.id, 'Only this chat', 'codex'); runtime.store.state.grants[id].sharedWith[mahit.user.id] = 'view'; runtime.store.save();
+  const cp = captureCodexCheckpoint(Buffer.from(JSON.stringify({ type: 'session_meta', payload: { id: nativeId, cwd: '/workspace/source', cli_version: '0.153.4', timestamp: '2026-09-08T12:00:00Z' } }) + '\n' + JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: 'large native history '.repeat(20000) } }) + '\n'), nativeId);
+  const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), imageId = `${randomUUID()}.png`;
+  function host(hostId, userId) { return {
+    id: hostId, userId, name: 'Chosen computer',
+    async checkpoint(b, move) { calls.push(['capture', b, move]); states.set(b.runnerId, 'frozen'); return cp; },
+    async stage(b, value, move) { assert.deepEqual(value, cp); calls.push(['stage', b, move]); states.set(b.runnerId, 'staged'); await hooks.stage?.(); },
+    async retire(b, move) { calls.push(['retire', b, move]); states.set(b.runnerId, 'stopped'); await hooks.retire?.(); },
+    async restore(b, move) { assert.equal([...states.values()].filter(s => s === 'active').length, 0); calls.push(['restore', b, move]); states.set(b.runnerId, 'active'); },
+    async discard(b, move) { calls.push(['discard', b, move]); states.set(b.runnerId, 'stopped'); },
+    async activate(b, value, gen, move) { assert.deepEqual(value, cp); assert.ok(![...states.values()].includes('active')); assert.ok(![...states.values()].includes('frozen')); calls.push(['activate', b, gen, move]); states.set(b.runnerId, 'active'); gens.set(b.runnerId, gen); },
+    async state(b, gen) { return states.get(b.runnerId) === 'active' && gens.get(b.runnerId) !== gen ? 'unknown' : states.get(b.runnerId) || 'stopped'; },
+    async prompt(b, text, images, gen) { assert.equal(gens.get(b.runnerId), gen); calls.push(['prompt', b, text, images]); await hooks.prompt?.(); },
+    async messages(b) { calls.push(['messages', b]); return { state: 'ready', available: true, working: false, messages: [{ role: 'user', text: 'The same old chat' }] }; },
+    async pause(b, paused, gen) { assert.equal(gens.get(b.runnerId), gen); calls.push(['pause', b, paused]); },
+    async image() { return new Response(image, { headers: { 'Content-Type': 'image/png' } }); },
+    async upload(b, form) { assert.deepEqual(Buffer.from(await form.get('image').arrayBuffer()), image); calls.push(['upload', b]); return { attachment: { id: imageId, name: 'test.png' } }; },
+  }; }
+  const source = host('gateway', ash.user.id); runtime.runners.register(source);
+  const clients = [];
+  const f = { root, directory, ash, mahit, stranger, id, cp, calls, states, hooks, source, host, image, imageId, clients,
+    get runtime() { return runtime; }, get origin() { return `http://localhost:${runtime.port}`; },
+    async api(user, path, method = 'GET', body, extra = {}) {
+      return fetch(f.origin + '/api/multiplayer' + path, { method, headers: { Origin: f.origin, Cookie: `openui_multiplayer=${user.token}`, 'Content-Type': 'application/json', ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
+    },
+    async pair(user = mahit) {
+      const deviceId = randomUUID(), token = `our_${randomBytes(32).toString('base64url')}`;
+      const response = await f.api(user, '/runner-devices', 'POST', { id: deviceId, name: 'My own computer', tokenHash: tokenHash(token) }); assert.equal(response.status, 201);
+      return { ...(await response.json()), token, deviceId, host: host(runnerHostId(deviceId), user.user.id) };
+    },
+    async connect(pair) {
+      const client = new RunnerDeviceClient({ origin: f.origin, token: pair.token, host: pair.host }); clients.push(client);
+      const ready = once(client, 'connected'); client.start(); await ready; return client;
+    },
+    async reload() { const port = runtime.port; await runtime.close(); runtime = await startMultiplayer({ port, directory, sandbox, runnerHosts: [source] }); },
+  };
+  t.after(async () => { for (const client of clients) client.close(); await runtime.close(); await rm(root, { recursive: true, force: true }); });
+  return f;
+}
+
+test('real outbound socket carries full checkpoint, both prompts, images and pause; reconnect keeps the same binding', { timeout: 20000 }, async t => {
+  const f = await fixture(t), pair = await f.pair(), client = await f.connect(pair);
+  const requestId = randomUUID(), move = await f.api(f.mahit, `/sessions/${f.id}/move`, 'POST', { requestId, hostId: pair.hostId });
+  assert.equal(move.status, 200, await move.clone().text()); assert.equal((await move.json()).generation, 2);
+  assert.equal(f.calls.filter(c => c[0] === 'activate').length, 1);
+  for (const user of [f.ash, f.mahit]) assert.equal((await f.api(user, `/sessions/${f.id}/prompt`, 'POST', { text: `${user.user.name} continues` })).status, 200);
+  assert.equal((await f.api(f.stranger, `/sessions/${f.id}/messages`)).status, 404);
+  assert.equal((await (await f.api(f.mahit, `/sessions/${f.id}/messages`)).json()).messages[0].text, 'The same old chat');
+  const { host, binding, generation } = f.runtime.runners.routed(f.id);
+  await host.pause(binding, true, generation); await host.pause(binding, false, generation);
+  const form = new FormData(); form.set('image', new Blob([f.image], { type: 'image/png' }), 'test.png');
+  assert.equal((await host.upload(binding, form)).attachment.id, f.imageId);
+  assert.deepEqual(Buffer.from(await (await host.image(binding, f.imageId)).arrayBuffer()), f.image);
+  await f.reload(); await until(() => f.runtime.runnerTransport.online(pair.deviceId), 'automatic reconnect');
+  assert.deepEqual(f.runtime.runners.binding(f.id), binding);
+  assert.equal((await f.api(f.ash, `/sessions/${f.id}/prompt`, 'POST', { text: 'After reconnect' })).status, 200);
+  assert.equal((await f.api(f.mahit, `/sessions/${f.id}/move`, 'POST', { requestId, hostId: pair.hostId })).status, 200);
+  assert.equal(f.calls.filter(c => c[0] === 'activate').length, 1, 'reconnection did not start a second agent');
+  const returned = await f.api(f.ash, `/sessions/${f.id}/move`, 'POST', { requestId: randomUUID(), hostId: 'gateway' });
+  assert.equal(returned.status, 200, await returned.clone().text()); assert.equal((await returned.json()).generation, 3, 'same checkpoint travels back from the remote source');
+  client.close();
+});
+
+async function deniedSocket(f, headers, query = '') {
+  const ws = new WebSocket(f.origin.replace('http:', 'ws:') + '/ws/runner-device' + query, { headers }); ws.on('error', () => {});
+  const status = await new Promise(resolve => { ws.once('unexpected-response', (_, response) => { response.resume(); resolve(response.statusCode); ws.terminate(); }); ws.once('open', () => { resolve(101); ws.terminate(); }); });
+  assert.equal(status, 403);
+}
+test('device identity is private, account-bound and revocable; keys cannot read chats or send unsolicited commands', { timeout: 15000 }, async t => {
+  const f = await fixture(t), pair = await f.pair();
+  await deniedSocket(f, { Origin: f.origin, Cookie: `openui_multiplayer=${f.mahit.token}` });
+  await deniedSocket(f, { Origin: 'https://wrong.test', Authorization: `Bearer ${pair.token}` });
+  await deniedSocket(f, { Origin: f.origin, Authorization: `Bearer ${pair.token}` }, '?hostId=gateway');
+  await deniedSocket(f, { Origin: f.origin, Authorization: 'Bearer ous_' + 'a'.repeat(43) });
+  assert.equal((await f.api(f.mahit, '/sessions', 'GET', undefined, { Authorization: `Bearer ${pair.token}` })).status, 401);
+  const takeover = await f.api(f.ash, '/runner-devices', 'POST', { id: pair.id, name: 'Stolen', tokenHash: tokenHash(pair.token) }); assert.equal(takeover.status, 409);
+  assert.equal((await f.api(f.ash, `/runner-devices/${pair.id}`, 'DELETE')).status, 404);
+  const ws = new WebSocket(f.origin.replace('http:', 'ws:') + '/ws/runner-device', { headers: { Origin: f.origin, Authorization: `Bearer ${pair.token}` } }); ws.on('error', () => {});
+  await once(ws, 'message');
+  await deniedSocket(f, { Origin: f.origin, Authorization: `Bearer ${pair.token}` });
+  const closed = once(ws, 'close'); ws.send(JSON.stringify({ type: 'call', id: randomUUID(), method: 'prompt', args: [{ hostId: 'gateway', runnerId: f.id }, 'unauthorized', [], 1] })); await closed;
+  assert.equal(f.calls.length, 0);
+  const client = await f.connect(pair);
+  assert.equal((await f.api(f.mahit, `/runner-devices/${pair.id}`, 'DELETE')).status, 200);
+  await until(() => !f.runtime.runnerTransport.online(pair.id), 'revocation'); client.close();
+  await f.reload();
+  await deniedSocket(f, { Origin: f.origin, Authorization: `Bearer ${pair.token}` });
+  assert.equal((await f.api(f.mahit, '/runner-devices', 'POST', { id: pair.id, name: 'Revived', tokenHash: tokenHash(pair.token) })).status, 409);
+  const saved = await readFile(join(f.directory, 'runner-devices.json'), 'utf8'); assert.ok(!saved.includes(pair.token));
+  assert.equal((await stat(join(f.directory, 'runner-devices.json'))).mode & 0o777, 0o600);
+});
+
+test('lost stage reply leaves the source frozen until the receiving computer confirms discard', { timeout: 20000 }, async t => {
+  const f = await fixture(t), pair = await f.pair(), client = await f.connect(pair), entered = deferred(), release = deferred();
+  f.hooks.stage = async () => { entered.resolve(); await release.promise; };
+  const requestId = randomUUID();
+  const moving = f.api(f.mahit, `/sessions/${f.id}/move`, 'POST', { requestId, hostId: pair.hostId });
+  await entered.promise; client.close();
+  assert.equal((await moving).status, 503); assert.equal(f.states.get(f.id), 'frozen');
+  assert.equal(f.calls.filter(c => c[0] === 'activate').length, 0);
+  release.resolve(); await f.connect(pair);
+  const resumed = await f.api(f.mahit, `/sessions/${f.id}/move`, 'POST', { requestId, hostId: pair.hostId });
+  assert.equal(resumed.status, 200, await resumed.clone().text()); assert.equal((await resumed.json()).state, 'cancelled');
+  assert.equal(f.states.get(f.id), 'active'); assert.equal(f.calls.filter(c => c[0] === 'activate').length, 0);
+  assert.deepEqual(f.calls.slice(-2).map(c => c[0]), ['discard', 'restore']);
+});
+
+test('a lost remote stop reply cannot activate the next computer until the same stop is confirmed', { timeout: 20000 }, async t => {
+  const f = await fixture(t), pair = await f.pair(), client = await f.connect(pair);
+  assert.equal((await f.api(f.mahit, `/sessions/${f.id}/move`, 'POST', { requestId: randomUUID(), hostId: pair.hostId })).status, 200);
+  const entered = deferred(), release = deferred(); f.hooks.retire = async () => { entered.resolve(); await release.promise; };
+  const requestId = randomUUID(), returning = f.api(f.ash, `/sessions/${f.id}/move`, 'POST', { requestId, hostId: 'gateway' });
+  await entered.promise; client.close(); assert.equal((await returning).status, 503);
+  assert.equal(f.calls.filter(c => c[0] === 'activate').length, 1, 'no replacement agent on a lost reply');
+  assert.equal(f.runtime.runners.summary(f.id).state, 'moving');
+  release.resolve(); await f.connect(pair);
+  const retry = await f.api(f.ash, `/sessions/${f.id}/move`, 'POST', { requestId, hostId: 'gateway' });
+  assert.equal(retry.status, 200, await retry.clone().text()); assert.equal((await retry.json()).generation, 3);
+  const stops = f.calls.filter(c => c[0] === 'retire' && c[1].hostId === pair.hostId);
+  assert.equal(stops.length, 2); assert.equal(stops[0][2], stops[1][2], 'same durable stop operation on retry');
+  assert.equal(f.calls.filter(c => c[0] === 'activate').length, 2);
+});
+
+test('a lost prompt reply is reported and never automatically replayed after reconnect', { timeout: 15000 }, async t => {
+  const f = await fixture(t), pair = await f.pair(), client = await f.connect(pair);
+  assert.equal((await f.api(f.mahit, `/sessions/${f.id}/move`, 'POST', { requestId: randomUUID(), hostId: pair.hostId })).status, 200);
+  const entered = deferred(), release = deferred(); f.hooks.prompt = async () => { entered.resolve(); await release.promise; };
+  const prompting = f.api(f.mahit, `/sessions/${f.id}/prompt`, 'POST', { text: 'Only once' });
+  await entered.promise; client.close(); assert.equal((await prompting).status, 503);
+  release.resolve(); await f.connect(pair);
+  assert.equal((await f.api(f.mahit, `/sessions/${f.id}/messages`)).status, 200);
+  assert.equal(f.calls.filter(c => c[0] === 'prompt').length, 1, 'reconnect neither repeats the prompt nor recreates its agent');
+});
+
+test('signed-in personal desktop pairs without another login; account changes close the old link and keep private keys separate', { timeout: 20000 }, async t => {
+  const f = await fixture(t), connections = new DesktopConnections(join(f.root, 'connections')), runnerDirectory = join(f.root, 'runner-keys'), made = [];
+  connections.open({ origin: f.origin });
+  const link = new DesktopRunnerConnection({ connections, directory: runnerDirectory, name: 'My desktop', createHost: identity => { made.push(identity); return f.host(identity.id, identity.userId); } });
+  t.after(() => link.close());
+  const login = user => connections.forward('/api/multiplayer/login', 'POST', new Headers({ 'Content-Type': 'application/json' }), new TextEncoder().encode(JSON.stringify({ username: user.user.username, password })).buffer);
+  assert.equal((await login(f.mahit)).status, 200); await until(() => link.snapshot().state === 'connected', 'desktop runner sign-in');
+  const first = (await (await f.api(f.mahit, '/runner-devices')).json()).devices[0]; assert.equal(first.online, true);
+  connections.open({ origin: f.origin, item: f.id });
+  assert.equal(link.snapshot().state, 'connected', 'opening another shared chat keeps the active runner connection');
+  assert.equal((await login(f.ash)).status, 200); await until(() => link.snapshot().state === 'connected' && made.length === 2, 'account switch');
+  assert.equal(f.runtime.runnerTransport.online(first.id), false);
+  assert.equal((await login(f.mahit)).status, 200); await until(() => f.runtime.runnerTransport.online(first.id), 'original account reconnect');
+  assert.equal(made.length, 2, 'same journal adapter reused on re-login');
+  const files = await readdir(runnerDirectory); assert.equal(files.length, 2);
+  for (const dir of files) assert.equal((await stat(join(runnerDirectory, dir, 'identity.json'))).mode & 0o777, 0o600);
+  assert.ok(!JSON.stringify(link.snapshot()).includes('our_')); assert.ok(!JSON.stringify(connections.snapshot()).includes('our_'));
+  connections.select(null); await until(() => !f.runtime.runnerTransport.online(first.id));
+  assert.equal(link.snapshot().state, 'disconnected');
+});
+
+test('the desktop protocol rejects generic processes, paths, wrong hosts, stale shapes and oversized prompts', () => {
+  const hostId = runnerHostId(randomUUID()), binding = { hostId, runnerId: `mp-${randomUUID()}` };
+  const call = (method, args) => ({ type: 'call', id: randomUUID(), method, args });
+  for (const value of [call('process/spawn', [binding, 'cat /private']), call('image', [binding, '../../private']), call('prompt', [{ ...binding, hostId: 'gateway' }, 'Hello', [], 1]), call('prompt', [binding, 'x'.repeat(65000), [], 1]), call('prompt', [binding, 'Hi', [], 0]), { ...call('state', [binding, 1]), url: 'https://remote.test' }, call('stage', [binding, { rollout: 'fake' }, randomUUID()])]) assert.throws(() => runnerCall(value, hostId));
+});

@@ -12,6 +12,7 @@ export interface SessionRunnerHost {
   id: string;
   name: string;
   userId: string;
+  available?(): boolean;
   checkpoint(binding: RunnerBinding, moveId: string): Promise<CodexCheckpoint>;
   stage(binding: RunnerBinding, checkpoint: CodexCheckpoint, moveId: string): Promise<void>;
   retire(binding: RunnerBinding, moveId: string): Promise<void>;
@@ -148,8 +149,8 @@ export class SessionRunnerCoordinator {
     this.assertAccess(id, userId);
     const grant = this.store.state.grants[id], entry = this.data.sessions[id];
     return { ...this.summary(id), generation: entry?.generation || 1, state: this.summary(id)?.state || "active",
-      canMove: grant.agent === "codex" && !grant.localSessionId && !grant.paused && entry?.move?.phase !== "stopped" && !!this.hosts.get(entry?.binding.hostId || "gateway"),
-      targets: [...this.hosts.values()].filter(host => host.userId === userId).map(({ id, name }) => ({ id, name })),
+      canMove: grant.agent === "codex" && !grant.localSessionId && !grant.paused && entry?.move?.phase !== "stopped" && !!this.hosts.get(entry?.binding.hostId || "gateway") && this.hosts.get(entry?.binding.hostId || "gateway")?.available?.() !== false,
+      targets: [...this.hosts.values()].filter(host => host.userId === userId && host.available?.() !== false).map(({ id, name }) => ({ id, name })),
       requestId: entry?.move?.userId === userId ? entry.move.requestId : undefined };
   }
   private finish(id: string, phase: Receipt["state"]) {
@@ -231,6 +232,7 @@ export class SessionRunnerCoordinator {
         if (entry.move!.requestId !== requestId || entry.move!.userId !== userId || entry.move!.target.hostId !== targetHostId) throw new MultiplayerError("This session already has a move to finish", 409);
         return this.drive(id, authenticated);
       }
+      if (targetHost.available?.() === false) throw new MultiplayerError("Reconnect your receiving computer first", 503);
       if (entry?.move?.phase === "stopped") throw new MultiplayerError("Recover the stopped receiving runner before moving again", 409);
       if ((entry?.receipts.length || 0) >= RECEIPT_LIMIT || (entry?.generation || 1) >= Number.MAX_SAFE_INTEGER) throw new MultiplayerError("This session's move history is full", 409);
       const source = entry?.binding || { hostId: "gateway", runnerId: id }; this.host(source);
