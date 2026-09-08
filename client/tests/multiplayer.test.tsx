@@ -1,7 +1,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { multiplayerNodes, SHARED_AREA_ID, useMultiplayerUI, type MultiplayerCanvasSession } from "../src/components/MultiplayerCanvas";
+import { canvasNodesForArea, multiplayerNodes, useMultiplayerUI, type MultiplayerCanvasSession } from "../src/components/MultiplayerCanvas";
 import { useStore } from "../src/stores/useStore";
 import Multiplayer from "../src/Multiplayer";
 
@@ -9,7 +9,7 @@ vi.mock("@xterm/xterm", () => ({ Terminal: class { options = {}; parser = { regi
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 const privateSession = (id = "private"): MultiplayerCanvasSession => ({ id, name: "My notes", agent: "codex", ownerId: "ash", ownerName: "Ash", permission: "owner", sharedWith: {}, area: "private" });
 
-describe("shared canvas area", () => {
+describe("separate canvas views", () => {
   it("keeps private and local cards out of Shared until an explicit grant, then returns a revoked card to private", () => {
     const local = { id: "local", type: "agent", position: { x: 45, y: 83 }, data: { label: "Existing card" } };
     const before = JSON.stringify(local);
@@ -18,17 +18,22 @@ describe("shared canvas area", () => {
     expect(first.find(node => node.id === mine.id)?.parentId).toBeUndefined();
     const shared = { ...mine, area: "shared" as const, sharedWith: { mahit: "view" } };
     const sent = multiplayerNodes([shared], [local, ...first]);
-    expect(sent.find(node => node.id === mine.id)?.parentId).toBe(SHARED_AREA_ID);
-    expect(sent.find(node => node.id === SHARED_AREA_ID)?.data.count).toBe(1);
+    expect(sent.some(node => node.type === "multiplayerArea")).toBe(false);
+    expect(sent.find(node => node.id === mine.id)?.parentId).toBeUndefined();
+    const visible = (nodes: any[], area: "private" | "shared") => canvasNodesForArea(nodes, area).filter(node => !node.hidden).map(node => node.id);
+    expect(visible([local, ...sent], "private")).toEqual([local.id]);
+    expect(visible([local, ...sent], "shared")).toEqual([mine.id]);
+    expect(visible([local, ...sent], "private")).toEqual([local.id]);
     const revoked = multiplayerNodes([mine], [local, ...sent]);
     expect(revoked.find(node => node.id === mine.id)?.parentId).toBeUndefined();
-    expect(revoked.find(node => node.id === SHARED_AREA_ID)?.data.count).toBe(0);
+    expect(visible([local, ...revoked], "shared")).toEqual([]);
+    expect(visible([local, ...revoked], "private")).toEqual([local.id, mine.id]);
     expect(JSON.stringify(local)).toBe(before);
   });
   it("does not reuse private coordinates in Shared and does not change access when cards move", () => {
     const session = { ...privateSession(), area: "shared" as const, sharedWith: { mahit: "view" } };
     const migrated = multiplayerNodes([session], [], { private: { x: 40000, y: 50000 } }, { private: "private" });
-    expect(migrated.find(node => node.id === session.id)?.position).toEqual({ x: 32, y: 112 });
+    expect(migrated.find(node => node.id === session.id)?.position).toEqual({ x: 100, y: 100 });
     const moved = migrated.map(node => node.id === session.id ? { ...node, position: { x: 200, y: 200 } } : node);
     const refreshed = multiplayerNodes([session], moved);
     expect(refreshed.find(node => node.id === session.id)?.position).toEqual({ x: 200, y: 200 });

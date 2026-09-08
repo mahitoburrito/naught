@@ -15,6 +15,7 @@ export default defineConfig({
       },
       "/ws": {
         target: `ws://localhost:${serverPort}`,
+        changeOrigin: true,
         ws: true,
       },
     },

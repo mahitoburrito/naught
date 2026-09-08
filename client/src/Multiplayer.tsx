@@ -41,6 +41,7 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
   accountId.current = me?.user.id || null;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(timer); }, [notice]);
   const [busy, setBusy] = useState(false);
   const [invite, setInvite] = useState("");
   const [toolToken, setToolToken] = useState("");

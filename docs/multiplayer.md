@@ -8,19 +8,21 @@ The browser at `/multiplayer` uses the same card component and canvas controls.
 This build starts from the current desktop branch (`d91a862`) plus all eight
 working-tree edits in `chat-desktop-light`. The focus view, session list, stylesheet, native card component and Electron
 window retain the existing edits. The chat adds one small Share button.
-The desktop integration adds a People button, a Shared area and its session cards,
+The desktop integration adds a People button, separate Mine and Shared views,
 and account dialogs. Shared sessions render the same SessionChat component.
 
 Example: Ash opens a Claude session for Mahit. Mahit owns it. Ash cannot see it
 until Mahit shares it back.
 
-## My canvas and Shared
+## Mine and Shared
 
-New sessions stay on **My canvas**, private to their owner. **Shared** moves the
-view to a separate outlined area on the same canvas. Only explicitly shared
-sessions go there; each person still sees only sessions they can access. Moving
-a card never changes its access. Removing the last share returns it to private.
-Existing local cards keep their positions and current desktop styling.
+New sessions stay in **Mine**, private to their owner. **Shared** opens a full
+canvas containing only explicitly shared sessions. Private cards are hidden in
+Shared, and shared cards are hidden in Mine. Each view remembers its pan and zoom
+while the app is open. Switching views closes the previous chat pane.
+There is no shared-area box. Sharing notices use neutral colors and disappear
+after a few seconds. Existing local cards keep their saved positions and styling.
+Moving a card never changes access. Removing the last share returns it to Mine.
 
 Use the small **Share** button inside your chat, pick a person, and press Share.
 They open the exact same conversation, with the same agent and messages.

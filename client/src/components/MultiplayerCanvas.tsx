@@ -1,13 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
-import { ReactFlow, ReactFlowProvider, Controls, useNodesState, useReactFlow, useNodesInitialized, type NodeProps } from "@xyflow/react";
+import { ReactFlow, ReactFlowProvider, Controls, useNodes, useNodesState, useReactFlow, useNodesInitialized, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { AgentNodeCard } from "./AgentNode/AgentNodeCard";
 import { useStore } from "../stores/useStore";
+import { Codicon } from "./Codicon";
 
 export type CanvasArea = "private" | "shared";
 export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
-export const SHARED_AREA_ID = "mp-shared-area";
 export const isMultiplayerNode = (node: { type?: string }) => node.type === "multiplayer" || node.type === "multiplayerArea";
 export const sessionArea = (session: MultiplayerCanvasSession): CanvasArea => session.area || (session.permission !== "owner" || Object.keys(session.sharedWith || {}).length ? "shared" : "private");
 export const useMultiplayerUI = create<{
@@ -30,13 +30,7 @@ export function MultiplayerNode({ data, selected }: NodeProps) {
     <button type="button" onClick={open} className="multiplayer-card-open nodrag" aria-label={"Open " + session.name}>↗</button>
   </div>;
 }
-export function MultiplayerAreaNode({ data }: NodeProps) {
-  return <section className="mp-shared-area" aria-label="Shared workspace area">
-    <div className="mp-area-heading"><strong>Shared workspace</strong><span>Only sessions you choose to share</span></div>
-    {!data.count && <p className="mp-area-empty">Nothing shared yet.<br />Say “send this to Mahit” when you’re ready.</p>}
-  </section>;
-}
-const nodeTypes = { multiplayer: MultiplayerNode, multiplayerArea: MultiplayerAreaNode };
+const nodeTypes = { multiplayer: MultiplayerNode };
 type Layout = Record<string, { x: number; y: number }>;
 export function multiplayerNodes(sessions: MultiplayerCanvasSession[], existing: any[], layout: Layout = {}, layoutAreas: Record<string, CanvasArea> = {}) {
   const local = existing.filter(node => !isMultiplayerNode(node));
@@ -48,19 +42,24 @@ export function multiplayerNodes(sessions: MultiplayerCanvasSession[], existing:
     const previousArea = previous?.data?.session ? sessionArea(previous.data.session) : undefined;
     const saved = layoutAreas[session.id] === area || (!layoutAreas[session.id] && area === "private") ? layout[session.id] : undefined;
     const position = (previousArea === area ? previous.position : undefined) || saved || (area === "shared"
-      ? { x: 32 + (index % 2) * 288, y: 112 + Math.floor(index / 2) * 144 }
+      ? { x: 100 + (index % 2) * 288, y: 100 + Math.floor(index / 2) * 144 }
       : { x: (localRight ? localRight + 48 : 100) + (index % 2) * 288, y: 100 + Math.floor(index / 2) * 144 });
-    return { ...previous, id: session.id, type: "multiplayer", parentId: area === "shared" ? SHARED_AREA_ID : undefined, extent: area === "shared" ? "parent" as const : undefined,
-      position: area === "shared" ? { x: Math.max(24, position.x), y: Math.max(96, position.y) } : position,
+    return { ...previous, id: session.id, type: "multiplayer", parentId: undefined, extent: undefined,
+      position,
       deletable: false, data: { session } };
   }
   const privateNodes = privateSessions.map((session, index) => card(session, index, "private"));
   const sharedNodes = sharedSessions.map((session, index) => card(session, index, "shared"));
-  const privateRight = Math.max(localRight, ...privateNodes.map(node => node.position.x + 240));
-  const area = { ...existing.find(node => node.id === SHARED_AREA_ID), id: SHARED_AREA_ID, type: "multiplayerArea", position: { x: Math.max(720, privateRight + 160), y: 48 },
-    style: { width: Math.max(640, ...sharedNodes.map(node => node.position.x + 280)), height: Math.max(360, ...sharedNodes.map(node => node.position.y + 144)) },
-    data: { count: sharedNodes.length }, draggable: false, selectable: false, deletable: false, zIndex: -1 };
-  return [area, ...privateNodes, ...sharedNodes];
+  return [...privateNodes, ...sharedNodes];
+}
+// View filtering is transient: never overwrite saved cards or change access.
+export function canvasNodesForArea<T extends { id: string; type?: string; hidden?: boolean; data: any }>(nodes: T[], area: CanvasArea, enabled = true, nativeSessions: ReadonlyMap<string, { sessionId: string }> = new Map()): T[] {
+  if (!enabled) return nodes;
+  const sharedSourceIds = new Set(nodes.filter(node => node.type === "multiplayer" && sessionArea(node.data.session) === "shared").map(node => node.data.session.sourceSessionId).filter(Boolean));
+  return nodes.map(node => {
+    const belongs = node.type === "multiplayer" ? sessionArea(node.data.session) === area : node.type !== "multiplayerArea" && area === "private" && !sharedSourceIds.has(nativeSessions.get(node.id)?.sessionId || node.data.sessionId);
+    return belongs ? node : { ...node, hidden: true };
+  });
 }
 export function saveMultiplayerLayout(nodes: any[]) {
   const positions = Object.fromEntries(nodes.filter(node => node.type === "multiplayer").map(node => [node.id, node.position]));
@@ -73,25 +72,37 @@ export function MultiplayerCanvasNavigation() {
   const flow = useReactFlow();
   const initialized = useNodesInitialized();
   const lastNavigation = useRef("");
+  const lastArea = useRef<CanvasArea | null>(null);
+  const viewports = useRef<Partial<Record<CanvasArea, { x: number; y: number; zoom: number }>>>({});
+  const nodes = useNodes();
+  const emptyShared = ui.area === "shared" && !nodes.some(node => node.type === "multiplayer" && sessionArea(node.data.session as MultiplayerCanvasSession) === "shared");
   useEffect(() => {
-    if (!initialized || !ui.name) return;
-    const request = ui.name + ":" + ui.navigation;
+    if (!ui.name) { lastNavigation.current = ""; lastArea.current = null; viewports.current = {}; return; }
+    const nodes = flow.getNodes().filter(node => !node.hidden && node.type !== "multiplayerArea");
+    if (nodes.length && !initialized) return;
+    const request = ui.name + ":" + ui.navigation + ":" + Boolean(nodes.length);
     if (lastNavigation.current === request) return;
-    const nodes = flow.getNodes().filter(node => ui.area === "shared" ? node.id === SHARED_AREA_ID : node.id !== SHARED_AREA_ID && node.parentId !== SHARED_AREA_ID);
+    if (lastArea.current && lastArea.current !== ui.area) viewports.current[lastArea.current] = flow.getViewport();
+    const saved = viewports.current[ui.area];
+    lastArea.current = ui.area;
     lastNavigation.current = request;
-    if (nodes.length) void flow.fitView({ nodes, padding: .18, maxZoom: 1, duration: 350 });
-    else void flow.setCenter(320, 228, { zoom: 1, duration: 350 });
-  }, [ui.navigation, ui.area, ui.name, initialized, flow]);
+    if (saved) void flow.setViewport(saved, { duration: 0 });
+    else if (nodes.length) void flow.fitView({ nodes, padding: .3, maxZoom: 1, duration: 0 });
+    else void flow.setCenter(320, 228, { zoom: 1, duration: 0 });
+  }, [ui.navigation, ui.area, ui.name, initialized, nodes.length, flow]);
   if (!ui.name) return null;
-  return <nav className="mp-area-nav nodrag nopan" aria-label="Canvas areas">
-    <button aria-pressed={ui.area === "private"} onClick={() => ui.navigate("private")}>My canvas <span>Private</span></button>
-    <button aria-pressed={ui.area === "shared"} onClick={() => ui.navigate("shared")}>Shared</button>
-    <button onClick={() => useMultiplayerUI.setState({ inboxOpen: true })} aria-label={"Shared inbox" + (ui.unread ? ", " + ui.unread + " unread" : "")}>Inbox{ui.unread > 0 && <b>{ui.unread}</b>}</button>
-  </nav>;
+  const navigate = (area: CanvasArea) => { ui.select(null); useStore.getState().setSidebarOpen(false); useStore.getState().setSelectedNodeId(null); ui.navigate(area); };
+  return <><nav className="mp-area-nav nodrag nopan" aria-label="Canvas views">
+    <button aria-pressed={ui.area === "private"} onClick={() => navigate("private")}>Mine</button>
+    <button aria-pressed={ui.area === "shared"} onClick={() => navigate("shared")}>Shared</button>
+    <button className="mp-inbox-toggle" onClick={() => useMultiplayerUI.setState({ inboxOpen: true })} aria-label={"Shared inbox" + (ui.unread ? ", " + ui.unread + " unread" : "")}><Codicon name="inbox" size={15} />{ui.unread > 0 && <b>{ui.unread}</b>}</button>
+  </nav>{emptyShared && <div className="mp-view-empty"><strong>No shared sessions</strong><span>Sessions you share appear here.</span></div>}</>;
 }
 function Canvas({ sessions, layout, layoutAreas }: { sessions: MultiplayerCanvasSession[]; layout: Layout; layoutAreas?: Record<string, CanvasArea> }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<any>(multiplayerNodes(sessions, [], layout, layoutAreas));
+  const area = useMultiplayerUI(state => state.area);
+  const visibleNodes = useMemo(() => canvasNodesForArea(nodes, area), [nodes, area]);
   useEffect(() => setNodes(previous => multiplayerNodes(sessions, previous, layout, layoutAreas)), [sessions, layout, layoutAreas, setNodes]);
-  return <ReactFlow nodes={nodes} edges={[]} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onNodeDragStop={(_event, _node, moved) => saveMultiplayerLayout(nodes.map(node => moved.find(item => item.id === node.id) || node))} minZoom={.3} maxZoom={2} nodesConnectable={false} deleteKeyCode={null} snapToGrid snapGrid={[24, 24]} proOptions={{ hideAttribution: true }}><MultiplayerCanvasNavigation /><Controls showInteractive={false} /></ReactFlow>;
+  return <ReactFlow nodes={visibleNodes} edges={[]} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onNodeDragStop={(_event, _node, moved) => saveMultiplayerLayout(nodes.map(node => moved.find(item => item.id === node.id) || node))} minZoom={.3} maxZoom={2} nodesConnectable={false} deleteKeyCode={null} snapToGrid snapGrid={[24, 24]} proOptions={{ hideAttribution: true }}><MultiplayerCanvasNavigation /><Controls showInteractive={false} /></ReactFlow>;
 }
 export function MultiplayerCanvas(props: { sessions: MultiplayerCanvasSession[]; layout: Layout; layoutAreas?: Record<string, CanvasArea> }) { return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>; }

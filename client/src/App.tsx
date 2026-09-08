@@ -1,8 +1,8 @@
 import Multiplayer from "./Multiplayer";
-import { MultiplayerNode, MultiplayerAreaNode, MultiplayerCanvasNavigation, saveMultiplayerLayout } from "./components/MultiplayerCanvas";
+import { MultiplayerNode, MultiplayerCanvasNavigation, canvasNodesForArea, saveMultiplayerLayout, useMultiplayerUI } from "./components/MultiplayerCanvas";
 import { DeleteSessionsDialog } from "./components/DeleteSessionsDialog";
 import { useApplyColorScheme, useColorScheme } from "./theme/useColorScheme";
-import { useEffect, useCallback, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ReactFlow,
   useNodesState,
@@ -38,7 +38,6 @@ import { Codicon } from "./components/Codicon";
 
 const nodeTypes = {
   multiplayer: MultiplayerNode,
-  multiplayerArea: MultiplayerAreaNode,
   agent: AgentNode,
   category: CategoryNode,
 };
@@ -167,6 +166,10 @@ function AppContent() {
   } = useStore();
 
   const [nodes, setNodes, onNodesChange] = useNodesState(storeNodes);
+  const multiplayerArea = useMultiplayerUI(state => state.area);
+  const multiplayerName = useMultiplayerUI(state => state.name);
+  const showSharedCanvas = !!multiplayerName && multiplayerArea === "shared";
+  const canvasNodes = useMemo(() => canvasNodesForArea(nodes, multiplayerArea, !!multiplayerName, sessions), [nodes, multiplayerArea, multiplayerName, sessions]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   // The canvas is one neutral pane of glass. It should never turn into an
   // opaque theme-colored sheet that hides the macOS window below it.
@@ -564,7 +567,7 @@ function AppContent() {
     setSidebarOpen(false);
   }, [setSelectedNodeId, setSidebarOpen]);
 
-  const isEmpty = nodes.length === 0;
+  const isEmpty = !showSharedCanvas && !canvasNodes.some(node => !node.hidden);
 
   return (
     <div
@@ -589,15 +592,15 @@ function AppContent() {
           style={{ right: browserDockOpen ? browserPanelWidth : 0 }}
         >
           {/* Session List Panel (left sidebar) */}
-          <SessionListPanel />
+          {(!showSharedCanvas || viewMode === "focus") && <SessionListPanel />}
 
           {/* Canvas area — shifts right when session list is open */}
           <div
             className="canvas-atmosphere absolute inset-0 transition-all duration-300"
-            style={{ left: sessionListOpen ? 288 : 0 }}
+            style={{ left: sessionListOpen && !showSharedCanvas ? 288 : 0 }}
           >
             <ReactFlow
-              nodes={nodes}
+              nodes={canvasNodes}
               edges={[]}
               onNodesChange={handleNodesChange}
               onNodeClick={onNodeClick}
