@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, 
 import { join } from "path";
 import { syncOrigin } from "./sharedSyncClient";
 
-type Connection = { id: string; origin: string; cookie?: string; expiresAt?: number };
+type Connection = { id: string; origin: string; cookie?: string; expiresAt?: number; local?: true };
 type State = { version: 1; active: string | null; connections: Record<string, Connection> };
 export type DesktopOpenRequest = { origin: string; item?: string };
 const RESOURCE = /^(?:mp|item)-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -42,13 +42,14 @@ export class DesktopConnections extends EventEmitter {
       if (this.state.version !== 1 || !this.state.connections || Object.keys(this.state.connections).length > 20) throw new Error("Invalid saved OpenUI connections");
       for (const [id, connection] of Object.entries(this.state.connections)) {
         if (connection.id !== id || this.id(syncOrigin(connection.origin)) !== id || (connection.cookie && !/^openui_multiplayer=[A-Za-z0-9_-]{43}$/.test(connection.cookie))) throw new Error("Invalid saved OpenUI connection");
+        if (connection.local !== undefined && (connection.local !== true || new URL(connection.origin).protocol !== "http:" || new URL(connection.origin).hostname !== "localhost")) throw new Error("Invalid local desktop connection");
       }
       if (this.state.active && !this.state.connections[this.state.active]) throw new Error("Invalid active OpenUI connection");
     } else this.state = { version: 1, active: null, connections: {} };
   }
   private id(origin: string) { return createHash("sha256").update(origin).digest("hex").slice(0, 24); }
   private save() { const temp = this.file + "." + randomUUID(); writeFileSync(temp, JSON.stringify(this.state), { mode: 0o600, flag: "wx" }); renameSync(temp, this.file); }
-  get active() { const value = this.state.active && this.state.connections[this.state.active]; return value ? { id: value.id, origin: value.origin } : null; }
+  get active() { const value = this.state.active && this.state.connections[this.state.active]; return value ? { id: value.id, origin: value.origin, local: !!value.local } : null; }
   snapshot() { return { enabled: true, active: this.state.active, item: this.pendingItem, connections: Object.values(this.state.connections).map(({ id, origin }) => ({ id, origin })) }; }
   /** Native main-process only. Adopt the embedded gateway's existing login
    * after checking its account. No HTTP route accepts cookies or calls this. */
@@ -60,7 +61,7 @@ export class DesktopConnections extends EventEmitter {
     if (me?.user?.id !== input.accountId || !await stillCurrent() || this.active || revision !== this.selectionRevision) throw new Error("OpenUI sign-in changed. Open the chat again.");
     const id = this.id(request.origin);
     if (!this.state.connections[id] && Object.keys(this.state.connections).length >= 20) throw new Error("Remove an old OpenUI connection first");
-    this.state.connections[id] = { id, origin: request.origin, cookie: input.cookie, expiresAt: Math.min(input.expiresAt, Date.now() + 30 * 86400000) };
+    this.state.connections[id] = { id, origin: request.origin, cookie: input.cookie, expiresAt: Math.min(input.expiresAt, Date.now() + 30 * 86400000), local: true };
     this.open(request);
   }
   publishingAccount() {
@@ -108,7 +109,7 @@ export class DesktopConnections extends EventEmitter {
     if (!path.startsWith("/api/multiplayer/") || path.includes("\\") || /[\x00-\x1f]/.test(path)) throw new Error("Only the OpenUI account API can cross this connection");
     const target = new URL(path, connection.origin);
     if (target.origin !== connection.origin || target.pathname !== path.split("?")[0] || target.hash || !target.pathname.startsWith("/api/multiplayer/")) throw new Error("Invalid OpenUI API path");
-    if (/^\/api\/multiplayer\/(?:items\/publish|local-sessions(?:\/|$))/.test(target.pathname)) throw new Error("Local files and agents must be shared from their own computer");
+    if (target.pathname === "/api/multiplayer/items/publish" || /^\/api\/multiplayer\/local-sessions(?:\/|$)/.test(target.pathname) && !connection.local) throw new Error("Local files and agents must be shared from their own computer");
     return target;
   }
   async forward(path: string, method: string, inputHeaders: Headers, body?: ArrayBuffer) {

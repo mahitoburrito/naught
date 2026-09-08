@@ -67,14 +67,8 @@ test("sending moves only the chosen session to Shared and persists a recipient-o
     await assert.rejects(tool("openui_send_session", { sessionId: "some-other-local-session", with: "mahit" }), /Only the current local session/);
     await assert.rejects(tool("openui_send_session", { with: "mahit" }, { ...env, OPENUI_SESSION_ID: "" }), /No current OpenUI session/);
     const countBefore = sandbox.created.length;
-    const shared = await tool("openui_send_session", { with: "mahit" });
-    assert.equal(shared.mode, "same-session");
-    assert.equal(store.state.grants[shared.id].localSessionId, "local-current-session");
-    assert.equal(store.state.grants[shared.id].sharedWith[mahit.user.id], "prompt");
-    assert.equal(sandbox.created.length, countBefore, "sharing does not create a different session");
-    assert.equal((await tool("openui_send_session", { with: "mahit" })).id, shared.id);
-    assert.ok(!(await request(guest, "/sessions")).data.some(item => item.id === shared.id));
-    await request(ash, `/sessions/${shared.id}`, "DELETE");
+    await assert.rejects(tool("openui_send_session", { with: "mahit" }), /updated host desktop/);
+    assert.equal(sandbox.created.length, countBefore, "failed preparation never creates another session");
     assert.deepEqual((await request(mahit, "/notifications")).data, []);
     const opened = await request(ash, "/sessions", "POST", { name: "For Mahit", agent: "codex", userId: mahit.user.id });
     assert.equal(opened.data.canAccess, false);

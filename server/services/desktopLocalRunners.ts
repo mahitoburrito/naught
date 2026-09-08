@@ -18,7 +18,7 @@ const SESSION = /^mp-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 type Input = { sessionId: string; accountId: string };
 export type SyncedProjectItem = { id: string; origin?: string; userId?: string; name: string; kind: string; path: string; syncState: string };
-export type RunHereState = Input & { phase: "connecting" | "choosing" | "sign-in" | "moving" | "ready" | "error" | "cancelled"; message: string; userCode?: string; verificationUrl?: string };
+export type RunHereState = Input & { phase: "connecting" | "choosing" | "sign-in" | "waiting" | "moving" | "ready" | "error" | "cancelled"; message: string; userCode?: string; verificationUrl?: string; startedAt?: number };
 type Helper = { sessionId: string; containerId?: string };
 type Runtime = { hostId: string; userId: string; origin: string; projects: LocalRunnerProjects; logins: LocalCodexLogins; helpers: Record<string, Helper>; helperFile: string; failed?: boolean };
 type Operation = { input: Input; origin: string; revision: number; state: RunHereState; cancelled: boolean; finished?: boolean; client?: NativeCodexLogin; helperId?: string; runtime?: Runtime; cancelLogin?: () => void; done?: Promise<void> };
@@ -231,9 +231,12 @@ export class DesktopLocalRunners extends EventEmitter {
     const key = this.key(origin, input), old = this.operations.get(key);
     // Cancellation still owns its login helper until cleanup finishes. A fast
     // second click must not create two consumers of this chat's login.
-    if (old && !old.finished) throw new MultiplayerError("This chat's local setup is still finishing. Try again shortly.", 409);
+    if (old && !old.finished) {
+      if (!old.cancelled) return { accepted: true };
+      throw new MultiplayerError("This chat's local setup is still finishing. Try again shortly.", 409);
+    }
     if (!old && this.operations.size >= 2000) throw new MultiplayerError("Open the desktop app again before starting another local setup", 409);
-    const operation: Operation = { input, origin, revision: this.revision, cancelled: false, state: { ...input, phase: "connecting", message: "Connecting this computer…" } };
+    const operation: Operation = { input, origin, revision: this.revision, cancelled: false, state: { ...input, phase: "connecting", message: "Connecting this computer…", startedAt: Date.now() } };
     this.operations.set(key, operation); this.emit("change", operation.state);
     operation.done = this.run(operation).finally(() => { operation.finished = true; this.pending.delete(operation.done!); });
     this.pending.add(operation.done);
@@ -243,7 +246,7 @@ export class DesktopLocalRunners extends EventEmitter {
     if (this.closed || operation.cancelled || operation.revision !== this.revision || this.options.connections.active?.origin !== operation.origin) throw new MultiplayerError("Local setup was cancelled", 409);
   }
   private set(operation: Operation, phase: RunHereState["phase"], message: string, details: Partial<NativeLoginState> = {}) {
-    operation.state = { ...operation.input, phase, message, ...(details.userCode ? { userCode: details.userCode, verificationUrl: details.verificationUrl } : {}) };
+    operation.state = { ...operation.input, phase, message, startedAt: operation.state.startedAt, ...(details.userCode ? { userCode: details.userCode, verificationUrl: details.verificationUrl } : {}) };
     if (operation.revision === this.revision) this.emit("change", { ...operation.state });
   }
   private saveHelpers(runtime: Runtime, next: Record<string, Helper>) {
@@ -327,8 +330,8 @@ export class DesktopLocalRunners extends EventEmitter {
         let selection;
         try { selection = runtime.projects.selection(operation.input.sessionId); } catch { /* Ask for a replacement through the native picker. */ }
         if (!selection) {
-          const chats = await account.request("/sessions", "GET"); this.current(operation);
-          const chat = chats.find((value: any) => value.id === operation.input.sessionId);
+          const chats = status.localSource ? [] : await account.request("/sessions", "GET"); this.current(operation);
+          const chat = status.localSource ? { id: operation.input.sessionId, name: status.name, agent: status.agent } : chats.find((value: any) => value.id === operation.input.sessionId);
           if (!chat || chat.agent !== "codex" || chat.kind === "local") throw new MultiplayerError("Choose a supported shared Codex chat", 409);
           this.set(operation, "choosing", "Choose this chat's local project.");
           const synced = this.syncedFolders(operation.origin, operation.input.accountId).filter(item => ["connected", "waiting", "partial"].includes(item.syncState));
@@ -346,7 +349,24 @@ export class DesktopLocalRunners extends EventEmitter {
       status = await account.request(path, "GET"); this.current(operation);
       let requestId = status.state === "moving" && status.targetHostId === runtime.hostId && UUID.test(status.requestId) ? status.requestId : randomUUID();
       this.set(operation, "moving", "Continuing this chat here…");
-      let receipt = await account.request(path, "POST", { requestId, hostId: runtime.hostId });
+      let receipt;
+      for (;;) {
+        this.current(operation);
+        this.set(operation, "moving", "Moving this chat to its chosen project…");
+        try { receipt = await account.request(path, "POST", { requestId, hostId: runtime.hostId }); break; }
+        catch (error) {
+          if (!status.localSource || (error as any)?.status !== 409 || !(error as Error).message.includes("current agent turn finish")) throw error;
+          this.set(operation, "waiting", "Sharing after the agent finishes this turn…");
+          // Poll the chat while its turn is busy. Repeated move attempts would
+          // fill the durable receipt history during a long-running turn.
+          for (;;) {
+            await new Promise(resolve => setTimeout(resolve, 1500)); this.current(operation);
+            const history = await account.request(`/sessions/${operation.input.sessionId}/messages`, "GET"); this.current(operation);
+            if (!history.working) break;
+          }
+          requestId = randomUUID();
+        }
+      }
       this.current(operation);
       if (receipt.state === "cancelled") { requestId = randomUUID(); receipt = await account.request(path, "POST", { requestId, hostId: runtime.hostId }); this.current(operation); }
       if (receipt.state !== "completed") throw new MultiplayerError("The move needs recovery before this chat can continue", 409);
@@ -355,6 +375,7 @@ export class DesktopLocalRunners extends EventEmitter {
       if (operation.cancelled || operation.revision !== this.revision || this.closed) this.set(operation, "cancelled", "Local setup cancelled.");
       else this.set(operation, "error", error instanceof MultiplayerError || (error as any)?.status ? (error as Error).message : "Could not continue this chat here. Check the connection and try again.");
     } finally {
+      if (operation.cancelled && operation.revision === this.revision && !this.closed) await this.options.connections.publishingAccount().request(`/sessions/${operation.input.sessionId}/share-preparation`, "DELETE").catch(() => {});
       await operation.client?.close(); operation.client = undefined;
       if (operation.helperId && operation.runtime) await this.cleanupHelper(operation.runtime, operation.helperId).catch(() => {});
     }

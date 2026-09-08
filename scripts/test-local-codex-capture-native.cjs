@@ -13,6 +13,7 @@ const { LocalCodexCapture } = require('../dist/electron/server/services/localCod
 const { findLiveCodexTranscript, localProcessInspector, localProcessTree } = require('../dist/electron/server/services/localCodexIdentity.js');
 const { localChatBlocked, releaseLocalChat } = require('../dist/electron/server/services/localChatFence.js');
 const { CodexRunnerHost } = require('../dist/electron/server/services/codexRunnerHost.js');
+const { startMultiplayer } = require('../dist/electron/server/multiplayer.js');
 const { LocalRunnerProjects } = require('../dist/electron/server/services/localRunnerProjects.js');
 const { MultiplayerSandbox } = require('../dist/electron/server/services/multiplayerSandbox.js');
 const exec = promisify(execFile);
@@ -36,8 +37,9 @@ const same = (a, b) => b && a.pid === b.pid && a.started === b.started;
   const project = join(root, 'Original project'), selected = join(root, 'Mahit project');
   await fs.mkdir(project); await fs.mkdir(selected); await fs.writeFile(join(selected, 'plan.md'), 'Selected project only.');
   await fs.writeFile(join(root, 'private.txt'), 'Unshared file');
-  const owned = [], captures = [], requests = [], sourceId = 'local-' + randomUUID(), publicId = 'mp-' + randomUUID(), moveId = randomUUID();
-  const targetId = 'mp-' + moveId, sandbox = new MultiplayerSandbox();
+  const owned = [], captures = [], requests = [], sourceId = 'local-' + randomUUID(), moveId = randomUUID();
+  let publicId, targetId, runtime, source, binding;
+  const sandbox = new MultiplayerSandbox();
   const model = createServer((req, res) => {
     let raw = ''; req.on('data', chunk => raw += chunk); req.on('end', () => {
       requests.push(raw);
@@ -80,10 +82,13 @@ const same = (a, b) => b && a.pid === b.pid && a.started === b.started;
   }
   let host;
   try {
-    const source = await start('ORIGINAL_LOCAL_CHAT'), unrelated = await start('UNRELATED_CHAT');
+    source = await start('ORIGINAL_LOCAL_CHAT'); const unrelated = await start('UNRELATED_CHAT');
     sessions.set(sourceId, { nodeId: sourceId, pty: source.terminal, customName: 'Disposable local handoff', agentId: 'codex', agentName: 'Codex', cwd: project, command: 'codex', createdAt: new Date().toISOString(), clients: new Set(), outputBuffer: [], status: 'idle', lastInputTime: 0, lastOutputTime: 0, recentOutputSize: 0, codexSessionId: source.identity.nativeId });
     const first = capture(source, randomUUID());
-    const checkpoint = await first.instance.checkpoint();
+    const checkpoint = await until('Source history did not settle before capture', async () => {
+      try { return await first.instance.checkpoint(); }
+      catch (error) { if (error.message === 'Wait for the original chat to finish starting') return null; throw error; }
+    });
     assert.deepEqual(Buffer.from(checkpoint.rollout, 'base64'), await fs.readFile(source.identity.path));
     assert.equal(checkpoint.nativeId, source.identity.nativeId);
     const frozen = await localProcessInspector.processes();
@@ -99,42 +104,103 @@ const same = (a, b) => b && a.pid === b.pid && a.started === b.started;
       const text = await fs.readFile(source.identity.path, 'utf8');
       return text.includes('Our local chat still works.') && text.lastIndexOf('task_complete') > text.lastIndexOf('task_started');
     });
-    const transfer = capture(source, moveId), saved = await transfer.instance.checkpoint();
-    const userId = randomUUID(), hostId = 'mahit-local', binding = { hostId, runnerId: targetId, sessionId: publicId };
+    const { apiRoutes } = require('../dist/electron/server/routes/api.js');
+    const directory = join(root, 'multiplayer');
+    const localChat = {
+      info: async id => id === sourceId && !source.ended ? { sessionId: id, name: 'Same local chat', agent: 'codex', status: 'idle' } : undefined,
+      messages: async id => (await apiRoutes.request(`/sessions/${id}/messages`)).json(),
+      prompt: submitSessionChat,
+      image: async () => { throw Error('No fixture images'); }, upload: async () => { throw Error('No fixture images'); },
+    };
+    const localSource = { terminal: id => id === sourceId && !source.ended ? source.terminal : undefined, drain: drainSessionChat };
+    runtime = await startMultiplayer({ directory, port: 0, sandbox, localChat, localSource });
+    const register = async (name, owner = false) => runtime.store.register({ username: name.toLowerCase(), name, password: 'Only disposable test accounts', token: owner ? await fs.readFile(runtime.store.setupFile, 'utf8') : runtime.store.invite(name).token }, owner);
+    const ash = await register('Ash', true), mahit = await register('Mahit'), stranger = await register('Stranger');
+    const api = async (user, path, method = 'GET', body) => {
+      const origin = `http://localhost:${runtime.port}`;
+      const response = await global.fetch(origin + '/api/multiplayer' + path, { method, headers: { Origin: origin, Cookie: `openui_multiplayer=${user.token}`, Connection: 'close', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(error => { throw new Error(method + ' ' + path + ': ' + error.message, { cause: error }); });
+      return { status: response.status, data: await response.json() };
+    };
+    const share = () => api(ash, `/local-sessions/${sourceId}/share`, 'POST', { userId: mahit.user.id, message: 'Keep working with me.' });
+    const identityFile = join(root, 'agent-identity.json'), key = runtime.store.issueAutomation(ash.user, ['share']);
+    await fs.writeFile(identityFile, JSON.stringify({ origin: `http://localhost:${runtime.port}`, token: key.token }), { mode: 0o600 });
+    const agentSend = await exec(process.execPath, ['bin/openui-control.js', 'multiplayer', 'openui_send_session', JSON.stringify({ with: 'mahit', message: 'Keep working with me.' })], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', OPENUI_MULTIPLAYER_IDENTITY: identityFile, OPENUI_SESSION_ID: sourceId, OPENUI_MULTIPLAYER_SESSION_ID: '' } });
+    let preparation = { status: 202, data: JSON.parse(agentSend.stdout).data }; publicId = preparation.data.id;
+    assert.equal(preparation.data.mode, 'preparing');
+
+    assert.equal(preparation.data.needsLocalSetup, true);
+    const ownerRow = (await api(ash, '/sessions')).data.find(row => row.id === publicId);
+    assert.equal(ownerRow.area, 'private'); assert.equal(ownerRow.preparingShare, true);
+    assert.deepEqual((await api(mahit, '/sessions')).data, []);
+    assert.deepEqual((await api(mahit, '/notifications')).data, []);
+    assert.equal((await api(ash, `/sessions/${publicId}/share-preparation`, 'DELETE')).status, 200);
+    assert.equal(localChatBlocked(sourceId), false); assert.equal(source.ended, false);
+    assert.equal(runtime.store.state.grants[publicId].pendingShares, undefined);
+    preparation = await share(); assert.equal(preparation.data.id, publicId);
+    const userId = ash.user.id, hostId = 'ash-protected';
     const projects = new LocalRunnerProjects({ directory: join(root, 'projects'), origin: 'http://localhost:12345', userId, hostId }); projects.choose(publicId, selected);
     const provider = { id: 'mahit_fixture', requiresOpenaiAuth: true, settings: { name: 'Disposable receiver model', base_url: 'http://127.0.0.1:48100/v1', wire_api: 'responses', requires_openai_auth: true } };
-    host = new CodexRunnerHost({ id: hostId, name: 'Mahit test computer', userId, directory: join(root, 'runners'), sandbox, provider,
-      createWorkspace: async (binding, _checkpoint, preferences) => sandbox.createForLocalProject(binding.runnerId, preferences, projects.plan(binding)),
+    host = new CodexRunnerHost({ id: hostId, name: 'Ash protected test computer', userId, directory: join(root, 'runners'), sandbox, provider,
+      createWorkspace: async (next, _checkpoint, preferences) => { binding = next; targetId = next.runnerId; return sandbox.createForLocalProject(next.runnerId, preferences, projects.plan(next)); },
       validateWorkspace: async id => sandbox.validateLocalProject(id, projects.validate(id)),
       prepareWorkspace: async id => {
         await docker(['exec', '--user=1000:1000', id, 'node', '-e', "const fs=require('fs');fs.mkdirSync('/home/node/.codex',{recursive:true});fs.writeFileSync('/home/node/.codex/auth.json',JSON.stringify({OPENAI_API_KEY:'recipient-test-login-only'}));"]);
         await offline(id, 'Continued the local chat in my project.', true); return { cwd: '/workspace/project' };
       } });
-    await host.stage(binding, saved, moveId);
-    assert.notEqual(await host.state(binding, 2), 'active', 'staging cannot start a second active agent');
-    const retiring = new LocalCodexCapture(transfer.options); await retiring.retire(); await source.exit;
-    assert.equal(retiring.phase, 'retired'); assert.ok(localChatBlocked(sourceId));
-    await assert.rejects(transfer.instance.restore(), /handoff changed/);
-    await assert.rejects(submitSessionChat(sourceId, 'NO_OLD_SHELL_FALLBACK'), /moving/);
-    for (const p of source.processes) { const now = (await localProcessInspector.processes()).find(row => same(p, row)); assert.ok(!now || now.state.includes('Z'), 'old processes positively stopped'); }
-    await host.activate(binding, saved, 2, moveId);
-    await host.prompt(binding, 'Continue the original chat and save plan.md.', [], 2, userId);
-    await until('Native receiver did not continue the full local conversation', async () => {
-      const history = await host.messages(binding);
-      return !history.working && history.messages.some(m => m.text?.includes('Continued the local chat in my project.'));
-    });
+    const activate = host.activate.bind(host); let releaseActivation, enteredActivation;
+    const held = new Promise(resolve => { releaseActivation = resolve; });
+    const entered = new Promise(resolve => { enteredActivation = resolve; });
+    host.activate = async (...args) => { enteredActivation(); await held; return activate(...args); };
+    runtime.runners.register(host);
+    const moving = api(ash, `/sessions/${publicId}/move`, 'POST', { requestId: moveId, hostId });
+    try {
+      await Promise.race([entered, moving.then(result => { throw Error('Move ended before activation: ' + JSON.stringify(result)); })]);
+      await source.exit;
+      assert.ok(localChatBlocked(sourceId));
+      await assert.rejects(submitSessionChat(sourceId, 'NO_OLD_SHELL_FALLBACK'), /moving/);
+      for (const p of source.processes) { const now = (await localProcessInspector.processes()).find(row => same(p, row)); assert.ok(!now || now.state.includes('Z'), 'old processes positively stopped before activation'); }
+      assert.notEqual(await host.state(binding, 2), 'active');
+      assert.deepEqual((await api(mahit, '/sessions')).data, []);
+      assert.deepEqual((await api(mahit, '/notifications')).data, []);
+      assert.equal((await api(mahit, `/sessions/${publicId}/prompt`, 'POST', { text: 'TOO_EARLY' })).status, 403);
+      assert.equal((await api(ash, `/sessions/${publicId}/send`, 'POST', { userId: mahit.user.id })).status, 409);
+      assert.equal((await api(ash, `/sessions/${publicId}/shares/${mahit.user.id}`, 'PUT', { permission: 'prompt' })).status, 409);
+    } finally { releaseActivation(); }
+    const moved = await moving; assert.equal(moved.status, 200, JSON.stringify(moved)); assert.equal(moved.data.state, 'completed');
+    assert.equal(runtime.store.state.grants[publicId].localSessionId, undefined);
+    assert.equal(runtime.store.state.grants[publicId].sourceSessionId, sourceId);
+    assert.equal(runtime.store.state.grants[publicId].pendingShares, undefined);
+    assert.equal((await api(mahit, '/notifications')).data.length, 1);
+    const sharedRow = (await api(mahit, '/sessions')).data[0];
+    assert.equal(sharedRow.id, publicId); assert.equal(sharedRow.sourceSessionId, undefined); assert.equal(sharedRow.area, 'shared');
+    assert.deepEqual((await api(stranger, '/sessions')).data, []);
+    for (const [account, text] of [[mahit, 'Continue the original chat and save plan.md.'], [ash, 'Keep the same shared history.']]) {
+      const prompt = await api(account, `/sessions/${publicId}/prompt`, 'POST', { text }); assert.equal(prompt.status, 200, JSON.stringify(prompt));
+      await until('Native receiver did not finish shared prompt', async () => {
+        const history = await host.messages(binding);
+        return !history.working && history.messages.some(m => m.text?.includes(text)) && history.messages.some(m => m.text?.includes('Continued the local chat in my project.'));
+      });
+    }
+    assert.deepEqual((await api(ash, `/sessions/${publicId}/messages`)).data, (await api(mahit, `/sessions/${publicId}/messages`)).data);
+    const port = runtime.port; await runtime.close();
+    runtime = await startMultiplayer({ directory, port, sandbox, localChat, localSource, runnerHosts: [host] });
+    assert.ok(localChatBlocked(sourceId), 'retired local input fence survives gateway restart');
+    const sentAgain = await share(); assert.equal(sentAgain.status, 200); assert.equal(sentAgain.data.id, publicId);
+    assert.equal((await api(mahit, '/notifications')).data.length, 1, 'same unread invitation is not duplicated');
+    assert.equal((await api(mahit, `/sessions/${publicId}/messages`)).status, 200);
     assert.match(await fs.readFile(join(selected, 'plan.md'), 'utf8'), /saved in my own project/);
     const context = await docker(['exec', '--user=1000:1000', targetId, 'cat', '/tmp/requests.jsonl']);
     for (const text of ['ORIGINAL_LOCAL_CHAT', 'Our original local answer.', 'AFTER_CANCEL', 'Our local chat still works.']) assert.ok(context.includes(text), 'receiver retained ' + text);
     assert.ok(!context.includes('UNRELATED_CHAT'));
-    const resumed = await host.checkpoint(binding, randomUUID()); assert.equal(resumed.nativeId, saved.nativeId);
+    const resumed = await host.checkpoint(binding, randomUUID()); assert.equal(resumed.nativeId, source.identity.nativeId);
     const stillSeparate = await findLiveCodexTranscript(unrelated.terminal.pid); assert.equal(stillSeparate.nativeId, unrelated.identity.nativeId);
     assert.deepEqual(outsideRequests, [], 'no outside title or other model requests');
-    const evidence = { realLocalTuis: 2, sourceTreePaused: true, fullNativeBytesPreserved: true, cancellationRestoredOriginal: true, originalInputFenced: true, sourceRetiredBeforeActivation: true, nativeIdPreserved: true, chosenProjectWritten: true, unrelatedChatUnaffected: true, provider: 'scripted loopback; fake receiver login; no paid requests', limitations: ['One Mac', 'Direct production adapters; Share button orchestration still pending', 'Previously detached processes are outside the inspected terminal tree'] };
+    const evidence = { realLocalTuis: 2, agentToolStartsPrivatePreparation: true, shareApiPreparationPrivate: true, cancelledPreparationReusable: true, earlyShareBypassesDenied: true, bothAccountsPromptSameNativeChat: true, restartKeepsShareAndFence: true, sourceTreePaused: true, fullNativeBytesPreserved: true, cancellationRestoredOriginal: true, originalInputFenced: true, sourceRetiredBeforeActivation: true, nativeIdPreserved: true, chosenProjectWritten: true, unrelatedChatUnaffected: true, provider: 'scripted loopback; fake receiver login; no paid requests', limitations: ['One Mac', 'Production Share API; native folder/sign-in UI tested separately', 'Previously detached processes are outside the inspected terminal tree'] };
     if (process.env.OPENUI_TEST_ARTIFACTS) { await fs.mkdir(process.env.OPENUI_TEST_ARTIFACTS, { recursive: true }); await fs.writeFile(join(process.env.OPENUI_TEST_ARTIFACTS, 'native-local-capture.json'), JSON.stringify(evidence, null, 2)); }
     console.log(JSON.stringify(evidence));
   } catch (error) { for (const s of owned) console.error(s.output.slice(-1200)); throw error; }
   finally {
+    if (runtime) await runtime.close();
     sessions.delete(sourceId);
     for (const { instance, id } of captures) { if (['freezing', 'frozen', 'restoring'].includes(instance.phase)) await instance.restore().catch(() => {}); releaseLocalChat(sourceId, id); }
     for (const s of owned) {
@@ -144,7 +210,7 @@ const same = (a, b) => b && a.pid === b.pid && a.started === b.started;
       }
       await until('Disposable terminal did not exit', () => s.ended, 5000);
     }
-    await sandbox.remove(targetId); sandbox.close();
+    if (targetId) await sandbox.remove(targetId); sandbox.close();
     model.closeAllConnections(); await new Promise(resolve => model.close(resolve)); await fs.rm(root, { recursive: true, force: true });
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

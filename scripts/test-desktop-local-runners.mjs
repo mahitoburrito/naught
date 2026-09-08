@@ -115,8 +115,10 @@ test('account changes during the native folder picker cancel setup; private chat
   const mahit = await f.desktop(f.mahit, { chooseFolder: async () => { entered(); return waiting; } });
   assert.throws(() => mahit.controller.start({ ...mahit.input, path: '/unapproved' }), /Choose a shared/);
   mahit.controller.start(mahit.input); await picking;
-  assert.throws(() => mahit.controller.start(mahit.input), /still finishing/, 'double click cannot create another setup');
-  mahit.connections.select(null); release(mahit.project);
+  try {
+    assert.deepEqual(mahit.controller.start(mahit.input), { accepted: true }, 'a repeated start joins the same setup');
+    mahit.connections.select(null);
+  } finally { release(mahit.project); }
   await mahit.controller.close();
   assert.equal(mahit.logins(), 0); assert.equal(mahit.controller.snapshot(mahit.input), null);
   assert.equal(f.gateway.runners.binding(f.sessionId), undefined, 'account change cannot freeze or move the old chat');

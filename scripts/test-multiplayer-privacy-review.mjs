@@ -1,3 +1,4 @@
+import { seedSharedChat } from './fixtures/shared-chat.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, chmod, rm } from 'node:fs/promises';
@@ -34,8 +35,9 @@ async function fixture() {
     const response = await fetch(`${base}/api/multiplayer${path}`, { method, headers: { Origin: base, Cookie: `openui_multiplayer=${actor.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...extraHeaders }, body: body ? JSON.stringify(body) : undefined });
     return { status: response.status, data: await response.json() };
   }
-  const published = await api(owner, '/local-sessions/native/share', 'POST', { userId: recipient.user.id });
-  assert.equal(published.status, 201);
+  const { id } = await seedSharedChat(runtime, owner, bridge);
+  const published = await api(owner, `/sessions/${id}/send`, 'POST', { userId: recipient.user.id });
+  assert.equal(published.status, 200);
   return { runtime, bridge, calls, base, directory, owner, recipient, outsider, id: published.data.id, api,
     async close() { await runtime.close(); await rm(directory, { recursive: true, force: true }); } };
 }
@@ -103,14 +105,18 @@ test('revoked agent key cancels a prompt still waiting in the queue', { timeout:
   } finally { blocked.release(); await f.close(); }
 });
 
-test('revocation during slow native session metadata does not return its title', { timeout: 10000 }, async () => {
-  const f = await fixture(), blocked = gate(); let entered = false;
-  f.bridge.info = async sessionId => { entered = true; await blocked.promise; return { sessionId, name: 'Private after revoke', agent: 'codex', status: 'idle' }; };
+test('legacy local grants never expose a title, transcript, prompt or notification', async () => {
+  const f = await fixture();
   try {
-    const pending = f.api(f.recipient, '/sessions'); await until(() => entered);
-    await f.api(f.owner, `/sessions/${f.id}/shares/${f.recipient.user.id}`, 'DELETE'); blocked.release();
-    assert.deepEqual((await pending).data, [], 'Revoked title must not survive a pending list response');
-  } finally { blocked.release(); await f.close(); }
+    f.runtime.store.state.grants[f.id].localSessionId = 'native'; f.runtime.store.save();
+    assert.equal(f.runtime.store.canAccess(f.recipient.user, f.id), false);
+    assert.deepEqual((await f.api(f.recipient, '/sessions')).data, []);
+    assert.deepEqual((await f.api(f.recipient, '/notifications')).data, []);
+    assert.equal((await f.api(f.recipient, `/sessions/${f.id}/messages`)).status, 404);
+    assert.equal((await f.api(f.recipient, `/sessions/${f.id}/prompt`, 'POST', { text: 'No host access' })).status, 403);
+    assert.equal((await f.api(f.owner, `/sessions/${f.id}/send`, 'POST', { userId: f.recipient.user.id })).status, 409);
+    assert.equal((await f.api(f.owner, `/sessions/${f.id}/shares/${f.recipient.user.id}`, 'PUT', { permission: 'prompt' })).status, 409);
+  } finally { await f.close(); }
 });
 
 test('disabled account receives no delayed transcript', { timeout: 10000 }, async () => {

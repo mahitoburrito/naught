@@ -1,3 +1,4 @@
+import { seedSharedChat } from './fixtures/shared-chat.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -20,7 +21,8 @@ test('native server uses a remote chat without importing a host terminal; restar
   const ash = await register(remote, 'Ash', true), mahit = await register(remote, 'Mahit'), localUser = await register(local, 'Local', true);
   const origin = `http://localhost:${remote.port}`;
   const ownerCall = async (path, method, body) => fetch(origin + '/api/multiplayer' + path, { method, headers: { Origin: origin, Cookie: `openui_multiplayer=${ash.token}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
-  const shared = await (await ownerCall('/local-sessions/native/share', 'POST', { userId: mahit.user.id })).json();
+  const shared = await seedSharedChat(remote, ash, localChat, { name: 'Shared design' });
+  await ownerCall(`/sessions/${shared.id}/send`, 'POST', { userId: mahit.user.id });
   const listener = createServer(); await new Promise(r => listener.listen(0, '127.0.0.1', r)); const port = listener.address().port; await new Promise(r => listener.close(r));
   const base = `http://localhost:${port}`, sockets = []; let child, logs = '';
   const start = () => {

@@ -1,3 +1,4 @@
+import { seedSharedChat } from './fixtures/shared-chat.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -40,8 +41,7 @@ test('ongoing sync announces only visible changes and catches up after reconnect
     }
     const mahit = await member('Mahit'), third = await member('Third');
     const id = 'mp-11111111-1111-1111-1111-111111111111';
-    runtime.store.grant(id, ash.user.id, ash.user.id, 'Fix login', 'codex');
-    runtime.store.state.grants[id].localSessionId = 'native'; runtime.store.save();
+    await seedSharedChat(runtime, ash, localChat, { id });
     const recipient = await connect(mahit.token), stranger = await connect(third.token);
     const shared = await request(ash.token, `/sessions/${id}/send`, 'POST', { userId: mahit.user.id });
     assert.equal(shared.status, 200);
@@ -73,6 +73,7 @@ test('ongoing sync announces only visible changes and catches up after reconnect
 
     const port = runtime.port; await runtime.close();
     runtime = await startMultiplayer({ directory, port, sandbox, localChat });
+    await seedSharedChat(runtime, ash, localChat, { id });
     const restored = await connect(mahit.token);
     assert.equal((await (await request(mahit.token, '/sessions')).json())[0].id, id);
     assert.equal((await (await request(mahit.token, `/sessions/${id}/messages`)).json()).messages.length, 2);

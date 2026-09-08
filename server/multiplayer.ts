@@ -22,6 +22,7 @@ import { SessionRunnerCoordinator, type SessionRunnerHost } from "./services/ses
 import { RunnerDevices } from "./services/runnerDevices";
 import { CodexRunnerHost } from "./services/codexRunnerHost";
 import { RunnerTransportHub, RUNNER_SOCKET_PATH, runnerHostId } from "./services/runnerTransport";
+import { LocalCodexSourceHost, LOCAL_SOURCE_HOST, type LocalSourceAccess } from "./services/localCodexSourceHost";
 
 const COOKIE = "openui_multiplayer";
 export function multiplayerLocalUrl(port: number) {
@@ -33,7 +34,7 @@ export function multiplayerLocalUrl(port: number) {
 }
 type Client = { userId: string; sessionId: string; token: string; chat?: boolean; updates?: boolean; version?: string; alive?: boolean };
 type Env = { Variables: { user: MultiplayerUser; authenticated: () => boolean } };
-export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; nativeSync?: true | NativeSyncOptions; nativeRunners?: boolean; runnerHosts?: SessionRunnerHost[] } = {}) {
+export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; localSource?: LocalSourceAccess; nativeSync?: true | NativeSyncOptions; nativeRunners?: boolean; runnerHosts?: SessionRunnerHost[] } = {}) {
   const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
   const items = new SharedItems(store);
   const devices = new MultiplayerDevices(store);
@@ -54,6 +55,15 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   const runnerDevices = new RunnerDevices(store);
   const runnerTransport = new RunnerTransportHub(runnerDevices, runners);
   const localChat = options.localChat || new LocalSessionChat(options.localPort || Number(process.env.OPENUI_LOCAL_PORT || 6968));
+  let sourceRegistered = false;
+  function ensureLocalSource() {
+    if (sourceRegistered || !options.localSource) return;
+    const owner = store.state.users.find(user => user.role === "owner");
+    if (!owner) return;
+    runners.register(new LocalCodexSourceHost({ store, userId: owner.id, name: `${owner.name}'s original chat`, chat: localChat, access: options.localSource }));
+    sourceRegistered = true;
+  }
+  ensureLocalSource();
   const clientDist = options.clientDist || resolve(__dirname, "../../../client/dist");
   const app = new Hono<Env>();
   let port = options.port ?? Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
@@ -63,10 +73,11 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   // Only invalidate data this account can read. A private session changing must
   // not even ring another account's update stream.
   function accountVersion(user: MultiplayerUser) {
-    const sessions = Object.entries(store.state.grants).filter(([id, grant]) => store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared")).map(([id, grant]) => ({
+    const sessions = Object.entries(store.state.grants).filter(([id, grant]) => store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared" || !!grant.pendingShares)).map(([id, grant]) => ({
       id, name: grant.name, agent: grant.agent, ownerId: grant.userId, paused: !!grant.paused, area: store.area(id),
       permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
       sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
+      pendingShares: grant.userId === user.id ? grant.pendingShares : undefined,
       runner: runners.summary(id),
     }));
     return createHash("sha256").update(JSON.stringify({ sessions, items: items.list(user), notifications: store.notifications(user),
@@ -144,7 +155,24 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!store.canAccess(user, id) || store.state.grants[id].userId !== user.id) throw new MultiplayerError("Session not found", 404);
   }
   function owner(user: MultiplayerUser) { if (user.role !== "owner") throw new MultiplayerError("Only the workspace host can do that", 403); }
-  runners.onChange = id => { scheduleAccountUpdate(); revokeInvalidClients(); broadcast(id, { type: "chat-updated" }); };
+  function finishLocalShare(id: string) {
+    const grant = store.state.grants[id];
+    if (!grant?.pendingShares || !runners.binding(id) || runners.localSource(id) || runners.summary(id)?.state !== "active") return;
+    const sender = store.user(grant.userId);
+    if (!sender || sender.disabled) return;
+    // The coordinator reports active only after the receiving runner confirms
+    // activation. Commit access and its notification together after that point.
+    delete grant.localSessionId;
+    for (const [userId, pending] of Object.entries(grant.pendingShares)) {
+      const recipient = store.user(userId);
+      if (!recipient || recipient.disabled || recipient.id === sender.id) continue;
+      grant.sharedWith[userId] = "prompt";
+      store.notify(userId, sender.id, id, "shared", pending.message);
+    }
+    delete grant.pendingShares; store.save();
+  }
+  runners.onChange = id => { finishLocalShare(id); scheduleAccountUpdate(); revokeInvalidClients(); broadcast(id, { type: "chat-updated" }); };
+  for (const id of Object.keys(store.state.grants)) finishLocalShare(id);
   sandbox.onOutput = (id, data) => { if (runners.terminalAllowed(id)) broadcast(id, { type: "output", data }); };
   sandbox.onExit = id => { if (runners.terminalAllowed(id)) broadcast(id, { type: "ended" }); };
   app.use("*", async (c, next) => {
@@ -166,7 +194,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     console.error("[multiplayer] Request failed:", error.message);
     return c.json({ error: "The operation failed. Check the host’s multiplayer log." }, 500);
   });
-  app.get("/api/multiplayer/status", c => c.json({ needsSetup: !store.state.users.length, desktopLinkScheme: process.env.OPENUI_LINK_SCHEME || "openui" }));
+  app.get("/api/multiplayer/status", c => c.json({ needsSetup: !store.state.users.length, desktopLinkScheme: process.env.OPENUI_LINK_SCHEME || "openui", protectedLocalSharing: !!options.localSource }));
   app.post("/api/multiplayer/:action{setup|accept|login}", async c => {
     const input = await c.req.json();
     if (!input || typeof input !== "object") throw new MultiplayerError("Invalid sign-in");
@@ -353,18 +381,20 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.route("/api/multiplayer/items", sharedItemRoutes(items, host => !!originForHost(host)?.startsWith("http://")));
   app.get("/api/multiplayer/sessions", async c => {
     const user = c.get("user");
-    const visible = Object.entries(store.state.grants).filter(([id, grant]) => store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared"));
+    const visible = Object.entries(store.state.grants).filter(([id, grant]) => store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared" || !!grant.pendingShares));
     const localInfo = new Map<string, any>();
     await Promise.all(visible.filter(([, grant]) => grant.localSessionId).map(async ([id, grant]) => {
       try { localInfo.set(id, await localChat.info(grant.localSessionId!)); } catch {}
     }));
     if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
-    return c.json(visible.filter(([id, grant]) => store.state.grants[id] === grant && store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared")).map(([id, grant]) => ({
+    return c.json(visible.filter(([id, grant]) => store.state.grants[id] === grant && store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared" || !!grant.pendingShares)).map(([id, grant]) => ({
       id, name: localInfo.get(id)?.name || grant.name, agent: grant.agent, ownerId: grant.userId, ownerName: store.user(grant.userId)?.name, createdAt: grant.createdAt,
-      kind: grant.localSessionId ? "local" : "isolated", sourceSessionId: grant.localSessionId && grant.userId === user.id ? grant.localSessionId : undefined,
+      kind: grant.localSessionId ? "local" : "isolated", sourceSessionId: grant.userId === user.id ? grant.sourceSessionId || grant.localSessionId : undefined,
       status: grant.localSessionId ? localInfo.get(id)?.status || "disconnected" : grant.paused ? "disconnected" : "idle",
       permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
       paused: !!grant.paused,
+      preparingShare: grant.userId === user.id && !!grant.pendingShares,
+      shareRequestedAt: grant.userId === user.id && grant.pendingShares ? Math.max(...Object.values(grant.pendingShares).map(value => value.requestedAt)) : undefined,
       hostName: runners.summary(id)?.hostName || store.state.users.find(member => member.role === "owner")?.name || "Host",
       runner: runners.summary(id),
       area: store.area(id), handoff: grant.handoff,
@@ -390,6 +420,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   });
   function shareSession(sender: MultiplayerUser, id: string, userId: string, permission: unknown, message: unknown = "") {
     owns(sender, id);
+    if (store.state.grants[id].localSessionId) throw new MultiplayerError("Finish this local chat's protected setup before sharing it", 409);
     const recipient = store.user(userId);
     if (!recipient || recipient.disabled || recipient.id === sender.id) throw new MultiplayerError("Choose another workspace member");
     if (!["view", "prompt", "control"].includes(String(permission)) || (store.state.grants[id].localSessionId && permission === "control")) throw new MultiplayerError("Choose view or prompt");
@@ -422,14 +453,31 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!recipient || recipient.disabled || recipient.id === user.id) throw new MultiplayerError("Choose another workspace member");
     if (!["view", "prompt"].includes(input.permission ?? "prompt")) throw new MultiplayerError("Invalid sharing request");
     const message = textField(input.message ?? "", "note", 8000, false);
+    ensureLocalSource();
+    let existing = Object.entries(store.state.grants).find(([, grant]) => (grant.sourceSessionId || grant.localSessionId) === sourceId);
+    if (existing && existing[1].userId !== user.id) throw new MultiplayerError("Session not found", 404);
+    if (existing && !existing[1].localSessionId) return c.json({ ...shareSession(user, existing[0], recipient.id, "prompt", message), mode: "same-session", sourceSessionId: sourceId });
+    if (!options.localSource) throw new MultiplayerError("Open the updated host desktop to prepare this chat for sharing", 409);
     const info = await localChat.info(sourceId);
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
     if (user.disabled || recipient.disabled) throw new MultiplayerError("Workspace member no longer active", 403);
     if (!info) throw new MultiplayerError("Chat session not found on this host", 404);
-    const existing = Object.entries(store.state.grants).find(([, grant]) => grant.localSessionId === sourceId);
+    if (info.agent !== "codex") throw new MultiplayerError("Protected local sharing currently needs a Codex chat", 409);
+    existing = Object.entries(store.state.grants).find(([, grant]) => (grant.sourceSessionId || grant.localSessionId) === sourceId);
     if (existing && existing[1].userId !== user.id) throw new MultiplayerError("Session not found", 404);
+    if (existing && !existing[1].localSessionId) return c.json({ ...shareSession(user, existing[0], recipient.id, "prompt", message), mode: "same-session", sourceSessionId: sourceId });
     const id = existing?.[0] || `mp-${randomUUID()}`;
     if (!existing) store.state.grants[id] = { userId: user.id, createdBy: user.id, createdAt: Date.now(), name: info.name, agent: info.agent, sharedWith: {}, localSessionId: sourceId };
-    return c.json({ ...shareSession(user, id, recipient.id, input.permission ?? "prompt", message), mode: "same-session", sourceSessionId: sourceId }, existing ? 200 : 201);
+    {
+      const grant = store.state.grants[id]; grant.sourceSessionId = sourceId;
+      grant.pendingShares ||= {};
+      // Existing legacy recipients rejoin after the same protected transition.
+      for (const userId of Object.keys(grant.sharedWith)) grant.pendingShares[userId] ||= { message: "", requestedAt: Date.now() };
+      grant.sharedWith = {}; grant.pendingShares[recipient.id] = { message, requestedAt: Date.now() };
+      store.save(); revokeInvalidClients();
+      await runners.bindLocalSource(id, user.id, LOCAL_SOURCE_HOST);
+      return c.json({ id, recipientId: recipient.id, recipientName: recipient.name, mode: "preparing", needsLocalSetup: true, sourceSessionId: sourceId, message: "Preparing this chat. Your teammate gets access when its protected setup finishes." }, 202);
+    }
   });
   function visibleChat(user: MultiplayerUser, id: string) {
     if (!store.canAccess(user, id)) throw new MultiplayerError("Session not found", 404);
@@ -440,6 +488,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.get("/api/multiplayer/sessions/:id/move", c => {
     visibleChat(c.get("user"), c.req.param("id"));
     ensureGatewayRunner();
+    ensureLocalSource();
+    finishLocalShare(c.req.param("id"));
     return c.json(runners.status(c.req.param("id"), c.get("user").id));
   });
   app.post("/api/multiplayer/sessions/:id/move", async c => {
@@ -451,6 +501,14 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.post("/api/multiplayer/sessions/:id/move/cancel", async c => {
     if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
     return c.json(await runners.cancel(c.req.param("id"), c.get("user").id));
+  });
+  app.delete("/api/multiplayer/sessions/:id/share-preparation", async c => {
+    const id = c.req.param("id"), user = c.get("user"); owns(user, id);
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
+    if (runners.moving(id)) await runners.cancel(id, user.id);
+    if (runners.moving(id)) throw new MultiplayerError("Wait for this chat's move to stop", 409);
+    delete store.state.grants[id].pendingShares; store.save();
+    return c.json({ ok: true });
   });
   function sharedAttachment(id: string, attachment: any) {
     return { id: attachment.id, name: attachment.name, filePath: "", url: `/api/multiplayer/sessions/${id}/images/${encodeURIComponent(attachment.id)}` };
@@ -548,6 +606,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   });
   app.put("/api/multiplayer/sessions/:id/shares/:userId", async c => {
     const id = c.req.param("id"), userId = c.req.param("userId"); owns(c.get("user"), id);
+    if (store.state.grants[id].localSessionId) throw new MultiplayerError("Finish this local chat's protected setup before sharing it", 409);
     const user = store.user(userId);
     if (!user || user.disabled || user.id === c.get("user").id) throw new MultiplayerError("Choose another workspace member");
     const { permission } = await c.req.json();

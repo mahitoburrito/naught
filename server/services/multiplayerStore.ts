@@ -29,6 +29,8 @@ export interface SessionGrant {
   agent: "claude" | "codex";
   sharedWith: Record<string, "view" | "prompt" | "control">;
   localSessionId?: string;
+  sourceSessionId?: string; // Original desktop card alias, retained after a move.
+  pendingShares?: Record<string, { message: string; requestedAt: number }>;
   paused?: boolean;
   handoff?: string;
   handoffKey?: string;
@@ -229,13 +231,14 @@ export class MultiplayerStore {
   canAccess(user: MultiplayerUser, sessionId: string) {
     if (user.disabled || !this.user(user.id) || this.user(user.id)?.disabled) return false;
     const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
-    return !!grant && (grant.userId === user.id || Object.hasOwn(grant.sharedWith, user.id));
+    return !!grant && (grant.userId === user.id || !grant.localSessionId && Object.hasOwn(grant.sharedWith, user.id));
   }
   resource(id: string): SessionGrant | SharedItemGrant | undefined {
     return Object.hasOwn(this.state.grants, id) ? this.state.grants[id]
       : Object.hasOwn(this.state.items || {}, id) ? this.state.items![id] : undefined;
   }
   canAccessResource(user: MultiplayerUser, id: string) {
+    if (Object.hasOwn(this.state.grants, id)) return this.canAccess(user, id);
     const grant = this.resource(id);
     return !user.disabled && !!this.user(user.id) && !this.user(user.id)?.disabled && !!grant &&
       (grant.userId === user.id || Object.hasOwn(grant.sharedWith, user.id));
@@ -249,6 +252,7 @@ export class MultiplayerStore {
     return this.canAccess(user, sessionId);
   }
   area(sessionId: string): "private" | "shared" {
+    if (this.state.grants[sessionId]?.localSessionId) return "private";
     const grant = this.resource(sessionId);
     return grant && Object.keys(grant.sharedWith).some(id => !this.user(id)?.disabled) ? "shared" : "private";
   }

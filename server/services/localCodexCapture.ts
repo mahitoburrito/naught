@@ -204,4 +204,5 @@ export class LocalCodexCapture {
     // runner; typing into the old host shell must never become a fallback.
   }); }
   get phase() { return this.record?.phase; }
+  get sessionId() { return this.options.sessionId; }
 }

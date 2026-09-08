@@ -70,9 +70,27 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
   const [toolToken, setToolToken] = useState("");
   const [toolScopes, setToolScopes] = useState<string[]>([]);
   const [health, setHealth] = useState<{ ready: boolean; error?: string } | null>(null);
+  const startedPreparations = useRef(new Set<string>());
+  const pendingPreparations = useRef(new Set<string>());
+  pendingPreparations.current = new Set(sessions.filter(chat => chat.preparingShare && chat.permission === "owner").map(chat => `${me?.user.id}:${chat.id}:${chat.shareRequestedAt || 0}`));
+  useEffect(() => { startedPreparations.current.clear(); }, [me?.user.id]);
+  useEffect(() => {
+    const native = window.electronAPI;
+    if (!native?.isElectron || !me) return;
+    for (const chat of sessions.filter(chat => chat.preparingShare && chat.permission === "owner")) {
+      const key = `${me.user.id}:${chat.id}:${chat.shareRequestedAt || 0}`;
+      if (startedPreparations.current.has(key)) continue;
+      startedPreparations.current.add(key);
+      const input = { sessionId: chat.id, accountId: me.user.id };
+      void native.invoke("runner:state", input).then(state => {
+        if (accountId.current !== input.accountId || !pendingPreparations.current.has(key)) return;
+        if (!state || ["cancelled", "error", "ready"].includes(state.phase) && chat.shareRequestedAt! > (state.startedAt || Infinity)) return native.invoke("runner:run-here", input);
+      }).catch(error => { if (accountId.current === input.accountId && pendingPreparations.current.has(key)) setError(error.message || "Open this chat to finish sharing."); });
+    }
+  }, [sessions, me?.user.id]);
   const selected = sessions.find(item => item.id === selectedId);
   const selectedIsItem = !!selected && isSharedItem(selected);
-  const canRunHere = !!window.electronAPI?.isElectron && selected?.agent === "codex" && selected.kind !== "local" && !selectedIsItem;
+  const canRunHere = !!window.electronAPI?.isElectron && selected?.agent === "codex" && (selected.kind !== "local" || selected.preparingShare && selected.permission === "owner") && !selectedIsItem;
   const selectedComputer = selected?.hostName ? selected.runner ? selected.hostName : `${selected.hostName}’s computer` : undefined;
   const shareSession = ui.shareTarget?.local ? sessions.find(item => item.sourceSessionId === ui.shareTarget?.id) : sessions.find(item => item.id === ui.shareTarget?.id);
   const shareTarget = ui.shareTarget;
@@ -140,6 +158,19 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
     try { await fn(); } catch (e: any) { setError(e.message); } finally { setBusy(false); }
   }
   function form(e: FormEvent<HTMLFormElement>) { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); }
+  async function shareCurrent(values: Record<string, FormDataEntryValue>) {
+    if (!shareTarget || !me) return;
+    const path = shareTarget.kind ? shareTarget.local ? "/items/publish" : `/items/${shareTarget.id}/send` : shareTarget.local ? `/local-sessions/${encodeURIComponent(shareTarget.id)}/share` : `/sessions/${shareTarget.id}/send`;
+    const result = await api(path, "POST", shareTarget.kind && shareTarget.local ? { ...values, kind: shareTarget.kind, path: shareTarget.path } : values);
+    await refresh(); setPanel(null); useMultiplayerUI.setState({ shareTarget: null });
+    if (result.needsLocalSetup) {
+      setSelectedId(result.id); ui.navigate("private");
+      setNotice("Preparing this chat. Your teammate gets access when setup finishes.");
+      if (!window.electronAPI?.isElectron) throw new Error("Open this chat in the host desktop to finish sharing.");
+      return;
+    }
+    setNotice(shareTarget.kind ? `Shared with ${result.recipientName}. They’ll see new saved versions here.` : `Shared with ${result.recipientName}. New replies stay in sync.`);
+  }
   async function openNotification(item: SessionNotification) {
     await api(`/notifications/${item.id}`, "PATCH");
     useStore.getState().setSidebarOpen(false); useStore.getState().setViewMode("canvas");
@@ -175,17 +206,17 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
         <div className="mp-chat-header">
           {selectedIsItem ? <Codicon name={selected.kind === "folder" ? "folder" : "file"} size={20} /> : <AgentIcon agentId={selected.agent} className="h-[22px] w-[22px]" />}
           <strong>{selected.name}</strong><span title={selectedComputer ? `The agent runs on ${selectedComputer}. Keep it awake to work together.` : undefined}>{sessionArea(selected) === "shared" ? "Shared" : "Private"}{selectedComputer && ` · ${selectedComputer}`}</span>
-          {!selectedIsItem && selected.kind !== "local" && (selected.permission === "owner" || canRunHere) && <div className="mp-chat-options">
+          {!selectedIsItem && (selected.kind !== "local" && selected.permission === "owner" || canRunHere) && <div className="mp-chat-options">
             <button aria-label="Session options" onClick={() => setOptionsOpen(!optionsOpen)}><Codicon name="ellipsis" size={18} /></button>
             {optionsOpen && <div role="menu">
-              {canRunHere && <button role="menuitem" onClick={() => { setOptionsOpen(false); void action(async () => { await window.electronAPI!.invoke("runner:run-here", { sessionId: selected.id, accountId: me.user.id }); }); }}>Run here</button>}
-              {selected.permission === "owner" && <><button role="menuitem" onClick={() => { setSetupId(setupId === selected.id ? null : selected.id); setOptionsOpen(false); }}>{setupId === selected.id ? "Back to chat" : "Agent setup"}</button><button role="menuitem" onClick={() => void action(async () => { await api(`/sessions/${selected.id}`, "PATCH", { paused: !selected.paused }); setOptionsOpen(false); await refresh(); })}>{selected.paused ? "Resume" : "Pause"}</button></>}
+              {canRunHere && <button role="menuitem" onClick={() => { setOptionsOpen(false); void action(async () => { await window.electronAPI!.invoke("runner:run-here", { sessionId: selected.id, accountId: me.user.id }); }); }}>{selected.preparingShare ? "Finish sharing" : "Run here"}</button>}
+              {selected.permission === "owner" && selected.kind !== "local" && <><button role="menuitem" onClick={() => { setSetupId(setupId === selected.id ? null : selected.id); setOptionsOpen(false); }}>{setupId === selected.id ? "Back to chat" : "Agent setup"}</button><button role="menuitem" onClick={() => void action(async () => { await api(`/sessions/${selected.id}`, "PATCH", { paused: !selected.paused }); setOptionsOpen(false); await refresh(); })}>{selected.paused ? "Resume" : "Pause"}</button></>}
             </div>}
           </div>}
           {!embedded && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && <a href={`${desktopScheme}://open?origin=${encodeURIComponent(location.origin)}&item=${encodeURIComponent(selected.id)}`} title="Open in my desktop" aria-label="Open in my desktop"><Codicon name="desktop-download" size={18} /></a>}
           <button onClick={() => setSelectedId(null)} aria-label="Close session"><Codicon name="close" size={18} /></button>
         </div>
-        {canRunHere && <RunHereStatus key={`runner:${me.user.id}:${selected.id}`} sessionId={selected.id} accountId={me.user.id} onReady={() => void refresh().catch(() => {})} />}
+        {canRunHere && <RunHereStatus key={`runner:${me.user.id}:${selected.id}`} sessionId={selected.id} accountId={me.user.id} onReady={() => void refresh().then(() => { if (selected.preparingShare) ui.navigate("shared"); }).catch(() => {})} />}
         {canRunHere && <LocalProjectStatus key={`project:${me.user.id}:${selected.id}`} sessionId={selected.id} accountId={me.user.id} />}
         {selectedIsItem ? <SharedItemView key={`${me.user.id}:${selected.id}`} item={selected} accountId={me.user.id} remote={!!desktopOrigin} onAccessEnded={() => setSelectedId(null)} onRemove={selected.permission === "owner" ? () => void action(async () => { await api(`/items/${selected.id}`, "DELETE"); setSelectedId(null); await refresh(); }) : undefined} onShare={selected.permission === "owner" ? () => ui.share({ id: selected.id, name: selected.name, kind: selected.kind as "file" | "folder" }) : undefined} /> : setupId === selected.id && selected.permission === "owner" && selected.kind !== "local" ? <div className="mp mp-agent-setup"><button onClick={() => setSetupId(null)}>Back to chat</button><MultiplayerSetup session={selected} me={me} /></div> : <SessionChat key={`${me.user.id}:${selected.id}`} sessionId={selected.id} sharedAccount={me.user.id} directory={sessionArea(selected) === "shared" ? `Shared with ${selected.permission === "owner" ? "your people" : selected.ownerName}` : "Private workspace"} statusLabel={selected.status || (selected.paused ? "disconnected" : "idle")} statusColor="#818895" agentId={selected.agent} agentName={selected.agent === "claude" ? "Claude Code" : "Codex"} agentColor={selected.agent === "claude" ? "#D97757" : "#7A9DFF"} showHeader={false} onShare={selected.permission === "owner" ? () => ui.share({ id: selected.id, name: selected.name }) : undefined} />}
       </main>, document.getElementById("root") || document.body)}
@@ -213,7 +244,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
         </form></>}
         {panel === "share" && shareTarget && <>
           <h2>{shareTitle}</h2><p className="mp-share-title">{shareTarget.name}</p>
-          {members.length > 1 ? <form className="mp-send-form" onSubmit={e => { const values = form(e); void action(async () => { const path = shareTarget.kind ? shareTarget.local ? "/items/publish" : `/items/${shareTarget.id}/send` : shareTarget.local ? `/local-sessions/${encodeURIComponent(shareTarget.id)}/share` : `/sessions/${shareTarget.id}/send`; const result = await api(path, "POST", shareTarget.kind && shareTarget.local ? { ...values, kind: shareTarget.kind, path: shareTarget.path } : values); await refresh(); setPanel(null); useMultiplayerUI.setState({ shareTarget: null }); setNotice(shareTarget.kind ? `Shared with ${result.recipientName}. They’ll see new saved versions here.` : `Shared with ${result.recipientName}. New replies stay in sync.`); }); }}>
+          {members.length > 1 ? <form className="mp-send-form" onSubmit={e => { const values = form(e); void action(() => shareCurrent(values)); }}>
             <div className="mp-send-recipient"><span>To</span><select name="userId" aria-label="Share with">{members.filter(user => user.id !== me.user.id).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></div>
             <div className="mp-send-footer"><span>{shareTarget.kind ? <>Share once. Saved changes appear automatically.<br />Only this {shareTarget.kind} is shared.</> : <>Share once. This chat stays connected.<br />You can both prompt. Replies update automatically.</>}</span><button className="mp-primary" disabled={busy}>{busy ? "Sharing…" : "Share"}</button></div>
           </form> : <button className="mp-primary" onClick={() => setPanel("team")}>Invite someone</button>}

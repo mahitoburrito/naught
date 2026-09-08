@@ -1,3 +1,4 @@
+import { seedSharedChat } from './fixtures/shared-chat.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -25,7 +26,7 @@ test('shared native chat uses the same conversation; all recipients can prompt, 
     res.statusCode = 404; res.end('{}');
   });
   host.listen(0, '127.0.0.1'); await once(host, 'listening');
-  const sandbox = { async create() { throw new Error('Must not create another agent'); }, close() {}, async health() { return { ready: true }; }, async remove() { throw new Error('Must not delete original'); } };
+  const sandbox = { async create() { throw new Error('Must not create another agent'); }, close() {}, async health() { return { ready: true }; }, async remove() {} };
   const runtime = await startMultiplayer({ port: 0, directory, localPort: host.address().port, sandbox });
   const base = `http://localhost:${runtime.port}`;
   const { store } = runtime;
@@ -44,9 +45,10 @@ test('shared native chat uses the same conversation; all recipients can prompt, 
   try {
     assert.deepEqual((await api(mahit, '/sessions')).data, []);
     assert.equal((await api(mahit, '/local-sessions/native/share', 'POST', { userId: guest.user.id })).status, 403);
-    const shared = await api(ash, '/local-sessions/native/share', 'POST', { userId: mahit.user.id });
-    assert.equal(shared.status, 201); assert.equal(shared.data.mode, 'same-session');
-    const id = shared.data.id;
+    assert.equal((await api(ash, '/local-sessions/native/share', 'POST', { userId: mahit.user.id })).status, 409, 'standalone gateway cannot expose a local terminal');
+    const { LocalSessionChat } = await import('../dist/electron/server/services/localSessionChat.js');
+    const { id } = await seedSharedChat(runtime, ash, new LocalSessionChat(host.address().port));
+    assert.equal((await api(ash, `/sessions/${id}/send`, 'POST', { userId: mahit.user.id })).status, 200);
     const list = (await api(mahit, '/sessions')).data;
     assert.equal(list.length, 1); assert.equal(list[0].name, 'Fix login'); assert.equal(list[0].sourceSessionId, undefined);
     const history = (await api(mahit, `/sessions/${id}/messages`)).data;

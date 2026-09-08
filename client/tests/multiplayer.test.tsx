@@ -139,3 +139,37 @@ it("opens a new device link in an already-open OpenUI tab", async () => {
   expect(screen.getByRole("button", { name: "Connect", exact: true })).toBeTruthy();
   expect(location.hash).toBe("");
 });
+
+
+it("prepares a local Share once, keeps it private, and resumes the same chat after native setup", async () => {
+  const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
+  let pending = false, ready = false;
+  const listeners = new Map<string, (value: any) => void>();
+  const invoke = vi.fn(async () => null);
+  (window as any).electronAPI = { isElectron: true, invoke, on: (channel: string, callback: any) => listeners.set(channel, callback), removeAllListeners: (channel: string) => listeners.delete(channel) };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/share")) { pending = true; return { ok: true, status: 202, json: async () => ({ id: "prepared", needsLocalSetup: true, recipientName: "Mahit" }) }; }
+    return { ok: true, json: async () => path.endsWith("/me") ? me : path.endsWith("/members") ? [me.user, { id: "mahit", name: "Mahit", username: "mahit" }] : path.endsWith("/sessions") ? pending ? [{ ...privateSession("prepared"), kind: ready ? "isolated" : "local", preparingShare: !ready, shareRequestedAt: 123, sourceSessionId: "native-current", area: ready ? "shared" : "private", sharedWith: ready ? { mahit: "prompt" } : {} }] : [] : path.endsWith("/notifications") || path.endsWith("/items") ? [] : path.endsWith("/messages") ? { state: "ready", messages: [{ id: "old", role: "user", text: "Keep our existing chat" }], working: false } : {} };
+  }));
+  render(<Multiplayer embedded />); await flush();
+  act(() => useMultiplayerUI.getState().share({ id: "native-current", name: "Fix login", local: true })); await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Share", exact: true })); await flush();
+  expect(invoke.mock.calls.filter(([name]) => name === "runner:run-here")).toHaveLength(1);
+  expect(useMultiplayerUI.getState().area).toBe("private");
+  expect(screen.queryByText("Shared with Mahit")).toBeNull();
+  expect(screen.getByText("Keep our existing chat")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTime(2500)); await flush();
+  expect(invoke.mock.calls.filter(([name]) => name === "runner:run-here")).toHaveLength(1);
+  ready = true;
+  act(() => listeners.get("runner:state")!({ sessionId: "prepared", accountId: "ash", phase: "ready", message: "Ready" })); await flush();
+  expect(useMultiplayerUI.getState().area).toBe("shared");
+  expect(screen.getByRole("textbox", { name: "Message Codex" })).toBeTruthy();
+});
+
+it("shows one card while a local chat is preparing and after it moves", () => {
+  const local = { id: "native-current", type: "agent", position: { x: 45, y: 83 }, data: { label: "Existing card", sessionId: "native-current" } };
+  const pending = { ...privateSession("prepared"), sourceSessionId: local.id, preparingShare: true };
+  const nodes = [local, ...multiplayerNodes([pending], [])];
+  expect(canvasNodesForArea(nodes as any, "private").filter(node => !node.hidden).map(node => node.id)).toEqual(["prepared"]);
+  expect(canvasNodesForArea(nodes as any, "shared").filter(node => !node.hidden)).toEqual([]);
+});

@@ -1,5 +1,6 @@
-import { submitSessionChat } from "./services/chatSubmission";
+import { submitSessionChat, drainSessionChat } from "./services/chatSubmission";
 import { localChatBlocked } from "./services/localChatFence";
+import { restoreLocalSourceFences } from "./services/localCodexSourceHost";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { createServer, IncomingMessage } from "http";
@@ -108,7 +109,9 @@ async function multiplayerPort() {
     const existing = await fetch(`http://localhost:${port}/api/multiplayer/status`, { signal: AbortSignal.timeout(500) });
     if (existing.ok) return port;
   } catch {}
-  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port, localPort: boundPort, nativeSync: nativeFileSync ? true : undefined, nativeRunners: true }).catch(error => { multiplayerRuntime = undefined; throw error; });
+  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port, localPort: boundPort, nativeSync: nativeFileSync ? true : undefined, nativeRunners: true,
+    localSource: { terminal: id => { const session = sessions.get(id); return session && !session.pendingDelete && !session.isRestored && session.agentId.includes("codex") ? session.pty || undefined : undefined; }, drain: drainSessionChat },
+  }).catch(error => { multiplayerRuntime = undefined; throw error; });
   return (await multiplayerRuntime).port;
 }
 /** Trusted native caller; never accepts a browser-supplied credential target. */
@@ -137,6 +140,11 @@ app.all("/api/multiplayer/*", async c => {
   const method = c.req.method;
   const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
   if (body && body.byteLength > (c.req.path.endsWith("/upload-image") ? 20 * 1024 * 1024 + 65536 : c.req.path.endsWith("/prompt") ? 65536 : 32768)) return c.json({ error: "Request too large" }, 413);
+  if (method === "POST" && /^\/api\/multiplayer\/local-sessions\//.test(c.req.path) && (!desktopConnections?.active || desktopConnections.active.local)) {
+    const origin = desktopConnections?.active?.origin || await localMultiplayerOrigin();
+    const status = await fetch(`${origin}/api/multiplayer/status`, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null) as { protectedLocalSharing?: boolean } | null;
+    if (!status?.protectedLocalSharing) return c.json({ error: "Open the updated host desktop to prepare this chat before sharing it." }, 409);
+  }
   if (desktopConnections?.active) {
     try {
       if (method === "POST" && c.req.path === "/api/multiplayer/items/publish" && !c.req.header("authorization")) {
@@ -215,6 +223,7 @@ function tryListen(app: Hono, port: number): Promise<{ server: any; port: number
 
 // Start server, auto-resolving port conflicts
 export async function startServer(): Promise<number> {
+  restoreLocalSourceFences(join(process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"), "local-sources"));
   await restoreSessions();
 
   const MAX_ATTEMPTS = 10;

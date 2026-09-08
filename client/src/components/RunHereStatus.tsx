@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-type State = { sessionId: string; accountId: string; phase: "connecting" | "choosing" | "sign-in" | "moving" | "ready" | "error" | "cancelled"; message: string; userCode?: string };
+type State = { sessionId: string; accountId: string; phase: "connecting" | "choosing" | "sign-in" | "waiting" | "moving" | "ready" | "error" | "cancelled"; message: string; userCode?: string };
 export function RunHereStatus({ sessionId, accountId, onReady }: { sessionId: string; accountId: string; onReady: () => void }) {
   const [state, setState] = useState<State | null>(null);
   const ready = useRef(onReady); ready.current = onReady;
@@ -26,7 +26,7 @@ export function RunHereStatus({ sessionId, accountId, onReady }: { sessionId: st
   return <div className="mp-run-here" role="status" aria-live="polite">
     <span>{state.message}{state.userCode && <strong>{state.userCode}</strong>}</span>
     {state.phase === "sign-in" && <button onClick={() => invoke("runner:open-sign-in")}>Sign in</button>}
-    {["connecting", "sign-in"].includes(state.phase) && <button onClick={() => invoke("runner:cancel")}>Cancel</button>}
-    {state.phase === "error" && <button onClick={() => setState(null)} aria-label="Dismiss local setup message">×</button>}
+    {["connecting", "sign-in", "waiting"].includes(state.phase) && <button onClick={() => invoke("runner:cancel")}>Cancel</button>}
+    {state.phase === "error" && <button onClick={() => invoke("runner:run-here")}>Try again</button>}
   </div>;
 }

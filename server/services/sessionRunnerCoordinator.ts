@@ -13,6 +13,7 @@ export interface SessionRunnerHost {
   name: string;
   userId: string;
   receiving?: boolean;
+  localSource?: boolean;
   available?(): boolean;
   checkpoint(binding: RunnerBinding, moveId: string): Promise<CodexCheckpoint>;
   stage(binding: RunnerBinding, checkpoint: CodexCheckpoint, moveId: string): Promise<void>;
@@ -137,6 +138,21 @@ export class SessionRunnerCoordinator {
     return work;
   }
   binding(id: string) { return this.data.sessions[id]?.binding; }
+  bindLocalSource(id: string, userId: string, hostId: string) {
+    return this.serial(id, async () => {
+      this.assertAccess(id, userId);
+      const grant = this.store.state.grants[id], host = this.hosts.get(hostId), entry = this.data.sessions[id];
+      if (!SESSION.test(id) || !grant.localSessionId || grant.userId !== userId || !host?.localSource || host.userId !== userId || host.receiving !== false) throw new MultiplayerError("Choose this chat's original desktop", 403);
+      if (entry) return;
+      this.set(id, { binding: { hostId, runnerId: id, sessionId: id }, generation: 1, receipts: [] });
+    });
+  }
+  localSource(id: string) {
+    const entry = this.data.sessions[id];
+    // A local grant becomes shareable only after a completed generation change.
+    // An unavailable source host must never make a still-local chat look moved.
+    return !!this.store.state.grants[id]?.localSessionId && (!entry || entry.generation === 1);
+  }
   pending() { return Object.keys(this.data.sessions).filter(id => this.moving(id)); }
   moving(id: string) { return !terminal(this.data.sessions[id]?.move?.phase); }
   terminalAllowed(id: string) {
@@ -155,7 +171,8 @@ export class SessionRunnerCoordinator {
       hostId: entry?.binding.hostId || "gateway",
       runnerId: entry?.binding.runnerId || id,
       canShare: grant.userId === userId,
-      canMove: grant.agent === "codex" && !grant.localSessionId && !grant.paused && entry?.move?.phase !== "stopped" && !!this.hosts.get(entry?.binding.hostId || "gateway") && this.hosts.get(entry?.binding.hostId || "gateway")?.available?.() !== false,
+      name: grant.name, agent: grant.agent, localSource: this.localSource(id),
+      canMove: grant.agent === "codex" && (!grant.localSessionId || !!entry && this.hosts.get(entry.binding.hostId)?.localSource && grant.userId === userId) && !grant.paused && entry?.move?.phase !== "stopped" && !!this.hosts.get(entry?.binding.hostId || "gateway") && this.hosts.get(entry?.binding.hostId || "gateway")?.available?.() !== false,
       targets: [...this.hosts.values()].filter(host => host.receiving !== false && host.userId === userId && host.available?.() !== false).map(({ id, name }) => ({ id, name })),
       requestId: entry?.move?.userId === userId ? entry.move.requestId : undefined,
       targetHostId: entry?.move?.userId === userId ? entry.move.target.hostId : undefined };
@@ -234,7 +251,8 @@ export class SessionRunnerCoordinator {
       }
       const targetHost = this.hosts.get(targetHostId), grant = this.store.state.grants[id];
       if (!targetHost || targetHost.receiving === false || targetHost.userId !== userId) throw new MultiplayerError("Choose your own connected computer", 403);
-      if (grant.agent !== "codex" || grant.localSessionId || grant.paused) throw new MultiplayerError("This native session cannot move from its current host yet", 409);
+      const sourceHost = this.hosts.get(this.moving(id) ? entry.move!.source.hostId : entry?.binding.hostId || "gateway");
+      if (grant.agent !== "codex" || grant.localSessionId && (!sourceHost?.localSource || grant.userId !== userId) || grant.paused) throw new MultiplayerError("This native session cannot move from its current host yet", 409);
       if (this.moving(id)) {
         if (entry.move!.requestId !== requestId || entry.move!.userId !== userId || entry.move!.target.hostId !== targetHostId) throw new MultiplayerError("This session already has a move to finish", 409);
         return this.drive(id, authenticated);
