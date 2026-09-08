@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { EventEmitter } from "events";
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { basename, dirname, join } from "path";
 import { DesktopConnections } from "./desktopConnections";
 import { DesktopRunnerConnection } from "./desktopRunnerConnection";
 import { CodexRunnerHost, type CodexRunnerProvider } from "./codexRunnerHost";
@@ -10,10 +10,12 @@ import { LocalCodexLogins } from "./localCodexLogins";
 import { NativeCodexLogin, type NativeLoginState } from "./nativeCodexLogin";
 import { MultiplayerSandbox } from "./multiplayerSandbox";
 import { MultiplayerError } from "./multiplayerStore";
+import { selectedItemPath } from "./sharedItems";
 
 const SESSION = /^mp-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 type Input = { sessionId: string; accountId: string };
+export type SyncedProjectItem = { id: string; origin?: string; userId?: string; name: string; kind: string; path: string; syncState: string };
 export type RunHereState = Input & { phase: "connecting" | "choosing" | "sign-in" | "moving" | "ready" | "error" | "cancelled"; message: string; userCode?: string; verificationUrl?: string };
 type Helper = { sessionId: string; containerId?: string };
 type Runtime = { hostId: string; userId: string; origin: string; projects: LocalRunnerProjects; logins: LocalCodexLogins; helpers: Record<string, Helper>; helperFile: string; failed?: boolean };
@@ -37,7 +39,8 @@ export class DesktopLocalRunners extends EventEmitter {
   private readonly credentials = (id: string) => { if (id === this.selected) this.invalidate(); };
   constructor(private readonly options: {
     connections: DesktopConnections; directory: string; name: string;
-    chooseFolder: (chat: { id: string; name: string }) => Promise<string | undefined>;
+    chooseFolder: (chat: { id: string; name: string; suggestedPath?: string }) => Promise<string | undefined>;
+    syncedItems?: () => SyncedProjectItem[];
     openBrowser: (url: string) => Promise<void>;
     sandbox?: MultiplayerSandbox;
     provider?: CodexRunnerProvider;
@@ -83,6 +86,29 @@ export class DesktopLocalRunners extends EventEmitter {
     return { sessionId: input.sessionId, accountId: input.accountId };
   }
   private key(origin: string, input: Input) { return `${origin}\n${input.accountId}\n${input.sessionId}`; }
+  private syncedFolders(origin: string, userId: string) {
+    return (this.options.syncedItems?.() || []).filter(item => {
+      if (item.origin !== origin || item.userId !== userId || item.kind !== "folder" || !/^item-[a-f0-9-]{36}$/.test(item.id)) return false;
+      try { return selectedItemPath(item.path, "folder").path === item.path; } catch { return false; }
+    });
+  }
+  /** Native view of THIS account's currently active local project. The gateway
+   * supplies a binding, never a filesystem path. No path leaves this method. */
+  async project(input: Input) {
+    input = this.validate(input);
+    const revision = this.revision, host = this.link.currentHost(), origin = this.options.connections.active?.origin;
+    if (!host || host.origin !== origin || host.userId !== input.accountId) return null;
+    const runtime = this.runtimes.get(host.hostId); if (!runtime) return null;
+    try {
+      const status = await this.options.connections.publishingAccount().request(`/sessions/${input.sessionId}/move`, "GET");
+      if (revision !== this.revision || this.link.currentHost()?.hostId !== host.hostId || status.state !== "active" || status.hostId !== host.hostId || !SESSION.test(status.runnerId)) return null;
+      if (runtime.projects.sessionForRunner(status.runnerId) !== input.sessionId) return null;
+      const project = runtime.projects.validate(status.runnerId);
+      const item = this.syncedFolders(origin, input.accountId).find(item => item.path === project.path);
+      const states = ["connected", "waiting", "partial", "conflict", "blocked", "reconnecting", "disconnected", "unshared"];
+      return { ...input, name: item?.name || basename(project.path), syncState: item ? states.includes(item.syncState) ? item.syncState : "reconnecting" : "local" };
+    } catch { return null; }
+  }
   snapshot(input: Input) {
     this.validate(input);
     const origin = this.options.connections.active?.origin;
@@ -197,7 +223,10 @@ export class DesktopLocalRunners extends EventEmitter {
           const chat = chats.find((value: any) => value.id === operation.input.sessionId);
           if (!chat || chat.agent !== "codex" || chat.kind === "local") throw new MultiplayerError("Choose a supported shared Codex chat", 409);
           this.set(operation, "choosing", "Choose this chat's local project.");
-          const folder = await this.options.chooseFolder({ id: chat.id, name: chat.name }); this.current(operation);
+          const synced = this.syncedFolders(operation.origin, operation.input.accountId).filter(item => ["connected", "waiting", "partial"].includes(item.syncState));
+          // A suggestion changes only the native dialog's starting location.
+          // The person must still choose the folder; never infer a new grant.
+          const folder = await this.options.chooseFolder({ id: chat.id, name: chat.name, suggestedPath: synced.length === 1 ? synced[0].path : undefined }); this.current(operation);
           // Recheck account and grant after the native dialog was open.
           await account.request(path, "GET"); this.current(operation);
           if (!folder) { operation.cancelled = true; throw new MultiplayerError("Folder choice cancelled", 409); }

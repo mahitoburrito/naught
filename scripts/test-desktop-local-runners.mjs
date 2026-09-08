@@ -10,6 +10,7 @@ import { DesktopConnections } from '../dist/electron/server/services/desktopConn
 import { DesktopLocalRunners } from '../dist/electron/server/services/desktopLocalRunners.js';
 import { NativeCodexLogin } from '../dist/electron/server/services/nativeCodexLogin.js';
 import { MultiplayerSandbox } from '../dist/electron/server/services/multiplayerSandbox.js';
+import { NativeFileSync } from '../dist/electron/server/services/nativeFileSync.js';
 import { startMultiplayer } from '../dist/electron/server/multiplayer.js';
 import { SeedRPC, offline } from './fixtures/native-sign-in.mjs';
 
@@ -22,9 +23,9 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, label, timeout = 90000) { const end = Date.now() + timeout; while (Date.now() < end) { if (await fn()) return; await delay(100); } throw new Error(label); }
 const installFakeLogin = (id, value) => run(id, ['node', '-e', "const fs=require('fs');fs.mkdirSync('/home/node/.codex',{recursive:true});fs.writeFileSync('/home/node/.codex/auth.json',JSON.stringify({OPENAI_API_KEY:process.argv[1]}),{mode:384});", value]);
 
-async function fixture(t, native = false) {
+async function fixture(t, native = false, nativeSync) {
   const root = await mkdtemp(join(tmpdir(), 'openui-run-here-')), sandbox = new MultiplayerSandbox(), ids = new Set(), controllers = [];
-  const gateway = await startMultiplayer({ port: 0, directory: join(root, 'gateway'), sandbox, nativeRunners: native });
+  const gateway = await startMultiplayer({ port: 0, directory: join(root, 'gateway'), sandbox, nativeRunners: native, nativeSync });
   const origin = `http://localhost:${gateway.port}`;
   const ash = await gateway.store.register({ username: 'ash', name: 'Ash', password, token: await readFile(gateway.store.setupFile, 'utf8') }, true);
   const mahit = await gateway.store.register({ username: 'mahit', name: 'Mahit', password, token: gateway.store.invite('Mahit').token }, false);
@@ -121,4 +122,46 @@ test('account changes during the native folder picker cancel setup; private chat
   stranger.controller.start(stranger.input);
   await until(() => stranger.controller.snapshot(stranger.input)?.phase === 'error', 'Private chat denial', 5000);
   assert.equal(stranger.picks(), 0); assert.equal(stranger.logins(), 0);
+});
+
+const binary = process.env.OPENUI_TEST_SYNCTHING_BINARY;
+test('a shared native chat works in the already synced folder; agent edits return, offline edits catch up, and unsharing stays separate', { timeout: 180000, skip: !binary && 'Set OPENUI_TEST_SYNCTHING_BINARY to a verified engine' }, async t => {
+  const nativeSync = { binary: async () => binary, transport: { loopbackOnly: true, peerAddresses: {} } };
+  const f = await fixture(t, true, nativeSync); let manager, seed;
+  try {
+    const source = join(f.root, 'Shared project'); await mkdir(source);
+    await writeFile(join(source, 'plan.md'), 'Our shared project.'); await writeFile(join(source, '.env'), 'EXCLUDED FAKE SECRET');
+    const shared = await f.api(f.ash, '/items/publish', 'POST', { path: source, kind: 'folder', userId: f.mahit.user.id }); assert.equal(shared.status, 200);
+    const itemId = shared.data.id;
+    const options = { ...nativeSync, directory: join(f.root, 'mahit-sync'), incomingDirectory: join(f.root, 'mahit-kept'), notify() {}, openLocal: async () => {}, openBrowser: async url => {
+      const id = new URLSearchParams(new URL(url).hash.slice(1)).get('connect'); assert.equal((await f.api(f.mahit, `/device-pairing/${id}/approve`, 'POST')).status, 200);
+    } };
+    manager = new NativeFileSync(options); const received = await manager.keep({ origin: f.origin, id: itemId });
+    const content = path => readFile(path, 'utf8').catch(() => null);
+    await until(async () => await content(join(received, 'plan.md')) === 'Our shared project.' && manager.items()[0]?.syncState === 'connected', 'Shared folder did not arrive', 40000);
+    assert.equal(await content(join(received, '.env')), null);
+    await f.sandbox.create(f.sessionId, prefs); await installFakeLogin(f.sessionId, 'only-source-fixture-login'); await offline(f.sessionId, 'Our shared folder is ready.');
+    seed = new SeedRPC(f.sessionId); await seed.initialize();
+    const started = await seed.request('thread/start', { cwd: '/workspace', modelProvider: provider.id, config: { [`model_providers.${provider.id}`]: provider.settings }, sandbox: 'workspace-write', approvalPolicy: 'never' });
+    const turn = await seed.request('turn/start', { threadId: started.thread.id, input: [{ type: 'text', text: 'Continue our shared project.' }] });
+    await until(() => seed.events.some(e => e.method === 'turn/completed' && e.params.turn.id === turn.turn.id), 'Seed turn did not finish'); await seed.close(); seed = undefined;
+    let choices = 0;
+    const mahit = await f.desktop(f.mahit, { syncedItems: () => [...manager.items(), { ...manager.items()[0], userId: f.ash.user.id, path: source }, { ...manager.items()[0], origin: 'https://another.example', path: source }], chooseFolder: async chat => { choices++; assert.equal(chat.suggestedPath, received, 'only this account and origin supply the native suggestion'); return received; } });
+    await complete(mahit); assert.equal(choices, 1);
+    const view = await mahit.controller.project(mahit.input);
+    assert.equal(view.syncState, 'connected'); assert.equal(view.name, 'Shared project', 'the UI uses the human name, not the local folder hash'); assert.ok(!JSON.stringify(view).includes(f.root), 'native project status contains no host path');
+    assert.equal(await mahit.controller.project({ ...mahit.input, accountId: f.ash.user.id }), null);
+    assert.equal(await mahit.controller.project({ ...mahit.input, sessionId: `mp-${randomUUID()}` }), null);
+    assert.equal((await f.api(f.mahit, `/sessions/${f.sessionId}/prompt`, 'POST', { text: 'Save an edit in the shared folder.' })).status, 200);
+    await until(async () => (await content(join(source, 'plan.md')))?.includes('saved in my own project'), 'Native agent edit did not reach the other working copy', 30000);
+    await manager.stop(); assert.equal((await mahit.controller.project(mahit.input)).syncState, 'disconnected');
+    await writeFile(join(source, 'offline.md'), 'Ash saved while Mahit was offline.');
+    manager = new NativeFileSync(options); await manager.restore();
+    await until(async () => await content(join(received, 'offline.md')) === 'Ash saved while Mahit was offline.' && (await mahit.controller.project(mahit.input))?.syncState === 'connected', 'Project did not catch up automatically', 40000);
+    assert.equal((await f.api(f.ash, `/items/${itemId}/shares/${f.mahit.user.id}`, 'DELETE')).status, 200);
+    await until(async () => (await mahit.controller.project(mahit.input))?.syncState === 'unshared', 'Chat did not show that file sharing ended', 15000);
+    assert.equal((await f.api(f.mahit, `/sessions/${f.sessionId}/messages`)).status, 200, 'ending file sync does not silently remove the chat');
+    await writeFile(join(source, 'private-again.md'), 'New private work'); await delay(2200);
+    assert.equal(await content(join(received, 'private-again.md')), null);
+  } finally { await seed?.close(); await manager?.stop(); }
 });

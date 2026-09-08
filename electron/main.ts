@@ -202,9 +202,10 @@ app.whenReady().then(async () => {
     connections: desktopConnections,
     directory: process.env.OPENUI_RUNNERS_DIR || join(app.getPath("home"), ".openui-runners"),
     name: hostname().replace(/\.local$/, "").slice(0, 100),
+    syncedItems: () => fileSync?.items() || [],
     chooseFolder: async chat => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
-      const result = await dialog.showOpenDialog(mainWindow, { title: `Run ${chat.name} here`, buttonLabel: "Use this folder", properties: ["openDirectory"], message: "People in this chat can ask its agent to read and edit this folder. Choose only the project you want to use." });
+      const result = await dialog.showOpenDialog(mainWindow, { title: `Run ${chat.name} here`, buttonLabel: "Use this folder", defaultPath: chat.suggestedPath, properties: ["openDirectory"], message: "People in this chat can ask its agent to read and edit this folder. Choose only the project you want to use." });
       return result.canceled ? undefined : result.filePaths[0];
     },
     openBrowser: url => shell.openExternal(url),
@@ -249,6 +250,7 @@ app.whenReady().then(async () => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || new URL(event.senderFrame.url).origin !== trustedRendererOrigin) throw new Error("Untrusted OpenUI window");
   };
   ipcMain.handle("runner:state", (event, input) => { trustedRunnerWindow(event); return localRunners!.snapshot(input); });
+  ipcMain.handle("runner:project", (event, input) => { trustedRunnerWindow(event); return localRunners!.project(input); });
   ipcMain.handle("runner:run-here", async (event, input) => {
     trustedRunnerWindow(event);
     // Validate IDs before any native cookie lookup. The renderer never supplies

@@ -128,6 +128,8 @@
 .mp-run-here>span { flex:1; }
 .mp-run-here strong { display:block; margin-top:5px; color:var(--ink); font-weight:500; letter-spacing:1px; }
 .mp-run-here button { padding:4px 0; border:0; background:transparent; color:var(--ink); cursor:pointer; font:inherit; }
+.mp-local-project { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 16px; border-bottom:1px solid var(--line-soft); color:var(--ink-muted); font-size:11px; }
+.mp-local-project>span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 .mp-session-pane { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; }
 .mp-session-pane .chat-message-markdown,.mp-session-pane .chat-user-bubble,.mp-session-pane .chat-composer textarea { font-size:var(--mp-chat-font-size,14px); }

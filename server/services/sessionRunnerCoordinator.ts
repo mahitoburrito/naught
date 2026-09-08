@@ -153,6 +153,7 @@ export class SessionRunnerCoordinator {
     const grant = this.store.state.grants[id], entry = this.data.sessions[id];
     return { ...this.summary(id), generation: entry?.generation || 1, state: this.summary(id)?.state || "active",
       hostId: entry?.binding.hostId || "gateway",
+      runnerId: entry?.binding.runnerId || id,
       canMove: grant.agent === "codex" && !grant.localSessionId && !grant.paused && entry?.move?.phase !== "stopped" && !!this.hosts.get(entry?.binding.hostId || "gateway") && this.hosts.get(entry?.binding.hostId || "gateway")?.available?.() !== false,
       targets: [...this.hosts.values()].filter(host => host.receiving !== false && host.userId === userId && host.available?.() !== false).map(({ id, name }) => ({ id, name })),
       requestId: entry?.move?.userId === userId ? entry.move.requestId : undefined,
