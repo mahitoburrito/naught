@@ -10,6 +10,8 @@ import { useStore } from "./stores/useStore";
 import { useMultiplayerUpdates } from "./hooks/useMultiplayerUpdates";
 import { SharedItemView } from "./components/SharedItemView";
 import { isSharedItem } from "./components/MultiplayerCanvas";
+import { DevicePairing } from "./components/DevicePairing";
+import { ConnectedComputers } from "./components/ConnectedComputers";
 
 type User = { id: string; name: string; username: string; role: string; joined: boolean };
 type Preferences = { theme: "dark" | "light"; fontSize: number; instructions: string; model: string };
@@ -29,6 +31,7 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
   useEffect(() => { if (!embedded) { document.documentElement.dataset.theme = me?.preferences.theme || "light"; document.documentElement.style.colorScheme = me?.preferences.theme || "light"; } }, [embedded, me?.preferences.theme]);
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [pairingId, setPairingId] = useState(incomingLink.get("connect"));
   const [link, setLink] = useState({ setup: incomingLink.get("setup"), invite: incomingLink.get("invite") });
   const [sessions, setSessions] = useState<Session[]>([]);
   const [members, setMembers] = useState<User[]>([]);
@@ -125,6 +128,7 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
   const registration = !!(link.setup || link.invite);
   const title = link.setup ? "Set up your workspace" : link.invite ? "Join your workspace" : "Welcome back";
   return <div className={`mp ${embedded ? "mp-embedded" : ""} ${me?.preferences.theme === "light" ? "mp-light" : ""}`}>
+    {me && pairingId && <DevicePairing key={`${me.user.id}:${pairingId}`} requestId={pairingId} onClose={() => setPairingId(null)} />}
     {!embedded && <header className="mp-header"><a href="/multiplayer" className="mp-logo">openui <span>multiplayer</span></a><span className="mp-private">Private by default</span>{me && <div className="mp-actions"><span>{me.user.name}</span><button onClick={() => setPanel("settings")}>My settings</button><button onClick={() => void action(async () => { await api("/logout", "POST"); setMe(null); setSessions([]); setSelectedId(null); closePanel(); })}>Sign out</button></div>}</header>}
     {error && <div role="alert" className="mp-alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
     {notice && <div role="status" className="mp-notice">{notice}</div>}
@@ -203,6 +207,7 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
             <p className="mp-caption">A new link gets a new address. Cloudflare carries the connection.</p>
             <details><summary>Use a fixed address</summary><form onSubmit={e => { const values = form(e); void action(async () => { await api("/connection", "PUT", values); setMe({ ...me, publicOrigin: String(values.origin) }); setInvite(""); setNotice("Workspace address saved. Create a fresh invite link to use it."); }); }}><label>Shared HTTPS address<input name="origin" key={me.publicOrigin} defaultValue={me.publicOrigin} placeholder="https://your-workspace.example.com" /></label><p className="mp-caption">Connect your HTTPS proxy to the multiplayer service. Localhost links work only on this computer.</p><button disabled={busy}>Save address</button></form></details>
           </div></>}
+          <ConnectedComputers key={me.user.id} />
           <button disabled={busy} onClick={() => void action(async () => { await api("/logout", "POST"); setMe(null); setSessions([]); setSelectedId(null); closePanel(); setToolToken(""); })}>Sign out</button><p className="mp-caption">The computer running this workspace can inspect its containers. Account privacy does not hide data from that computer’s administrator.</p>
         </>}
       </section></div>}

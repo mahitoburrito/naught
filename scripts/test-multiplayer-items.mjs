@@ -20,6 +20,7 @@ test('named file/folder sharing scopes paths, updates saved versions, persists g
   await mkdir(join(folder, '.git')); await writeFile(join(folder, '.git', 'config'), 'PRIVATE GIT');
   await symlink(join(directory, 'outside.txt'), join(folder, 'outside-link.txt'));
   await symlink(directory, join(folder, 'outside-directory'));
+  if (process.platform !== 'win32') await promisify(execFile)('mkfifo', [join(folder, 'named-pipe')]);
   await writeFile(join(folder, 'page.html'), '<script>alert("never run")</script>');
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
   await writeFile(join(folder, 'image.png'), png);
@@ -87,7 +88,7 @@ test('named file/folder sharing scopes paths, updates saved versions, persists g
     const inventory = await json(mahit, `/items/${folderId}`);
     assert.deepEqual(inventory.entries.map(entry => entry.path), ['image.png', 'page.html', 'plan with spaces.md', 'src/app.txt']);
     assert.equal(JSON.stringify(inventory).includes('PRIVATE'), false);
-    for (const bad of ['../outside.txt', 'outside-link.txt', 'outside-directory/outside.txt', '.env', '.git/config', 'key.pem']) {
+    for (const bad of ['../outside.txt', 'outside-link.txt', 'outside-directory/outside.txt', '.env', '.git/config', 'key.pem', 'named-pipe']) {
       assert.equal((await request(mahit, `/items/${folderId}/content?path=${encodeURIComponent(bad)}`)).status, 404, bad);
     }
     const download = await request(mahit, `/items/${folderId}/content?path=page.html`);

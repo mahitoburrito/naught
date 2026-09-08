@@ -9,7 +9,7 @@ const MAX_ENTRIES = 5000;
 // These rules apply to every path segment, including later folder additions.
 // They are not a claim that arbitrary source text contains no secrets.
 export const SHARED_EXCLUSIONS = [".git", ".env*", ".ssh", ".aws", ".kube", ".claude", ".codex", ".openui*", ".st*", "node_modules", "__pycache__", ".venv", "*.pem", "*.key"];
-const excluded = (name: string) => /^(?:\.git|\.ssh|\.aws|\.kube|\.claude|\.codex|node_modules|__pycache__|\.venv)$/i.test(name) || /^(?:\.env|\.openui|\.st)/i.test(name) || /\.(pem|key)$/i.test(name);
+export const excluded = (name: string) => /^(?:\.git|\.ssh|\.aws|\.kube|\.claude|\.codex|node_modules|__pycache__|\.venv)$/i.test(name) || /^(?:\.env|\.openui|\.st)/i.test(name) || /\.(pem|key)$/i.test(name);
 export type SharedEntry = { path: string; size: number; modifiedAt: number };
 type Inventory = { entries: SharedEntry[]; version: string; state: "ready" | "unavailable"; error?: string };
 
@@ -143,7 +143,7 @@ export class SharedItems {
     const path = this.checkedPath(item, entry);
     let fd: number | undefined;
     try {
-      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const before = fstatSync(fd);
       if (!before.isFile()) throw new MultiplayerError("File not found", 404);
       if (before.size > SHARED_FILE_MAX_BYTES) throw new MultiplayerError("This file is larger than the current 32 MB limit");

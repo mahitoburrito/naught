@@ -16,6 +16,7 @@ import { LocalSessionChat, type LocalChatBridge } from "./services/localSessionC
 import { IMAGE_MAX_BYTES } from "./services/chatAttachments";
 import { SharedItems } from "./services/sharedItems";
 import { sharedItemRoutes } from "./routes/sharedItems";
+import { MultiplayerDevices } from "./services/multiplayerDevices";
 
 const COOKIE = "openui_multiplayer";
 export function multiplayerLocalUrl(port: number) {
@@ -30,6 +31,7 @@ type Env = { Variables: { user: MultiplayerUser; authenticated: () => boolean } 
 export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge } = {}) {
   const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
   const items = new SharedItems(store);
+  const devices = new MultiplayerDevices(store);
   const sandbox = options.sandbox || new MultiplayerSandbox();
   const localChat = options.localChat || new LocalSessionChat(options.localPort || Number(process.env.OPENUI_LOCAL_PORT || 6968));
   const clientDist = options.clientDist || resolve(__dirname, "../../../client/dist");
@@ -154,6 +156,21 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     cookie(c, result.token);
     return c.json({ user: publicUser(result.user), preferences: result.user.preferences });
   });
+  // These two endpoints reveal no account or files. The desktop must hold the
+  // verifier, and an already signed-in browser approves the matching request.
+  app.post("/api/multiplayer/device-pairing", async c => c.json(devices.begin(await c.req.json()), 201));
+  app.post("/api/multiplayer/device-pairing/:id/exchange", async c => c.json(devices.exchange(c.req.param("id"), (await c.req.json()).verifier)));
+  app.use("/api/multiplayer/device-sync/*", async (c, next) => {
+    const token = /^Bearer ([A-Za-z0-9_-]+)$/.exec(c.req.header("authorization") || "")?.[1];
+    const device = devices.authenticate(token);
+    if (!device) return c.json({ error: "Computer connection ended" }, 401);
+    const suffix = c.req.path.slice("/api/multiplayer/device-sync".length);
+    if (c.req.method === "GET" && suffix === "/plan") return c.json({ folders: devices.plan(device) });
+    const item = /^\/items\/(item-[a-f0-9-]{36})$/.exec(suffix)?.[1];
+    if (item && c.req.method === "POST") return c.json(devices.join(device, item));
+    if (item && c.req.method === "DELETE") return c.json(devices.leave(device, item));
+    return c.json({ error: "Not found" }, 404);
+  });
   app.use("/api/*", async (c, next) => {
     const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(c.req.header("authorization") || "")?.[1];
     const automation = store.automation(bearer);
@@ -186,6 +203,10 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const user = c.get("user");
     return c.json({ user: publicUser(user), preferences: user.preferences, layout: user.layout || {}, layoutAreas: user.layoutAreas || {}, publicOrigin: store.state.publicOrigin || "" });
   });
+  app.get("/api/multiplayer/device-pairing/:id", c => c.json(devices.preview(c.get("user"), c.req.param("id"))));
+  app.post("/api/multiplayer/device-pairing/:id/approve", c => c.json(devices.approve(c.get("user"), c.req.param("id"))));
+  app.get("/api/multiplayer/devices", c => c.json(devices.list(c.get("user"))));
+  app.delete("/api/multiplayer/devices/:id", c => { devices.revoke(c.get("user"), c.req.param("id")); return c.json({ ok: true }); });
   app.post("/api/multiplayer/logout", c => {
     store.logout(getCookie(c, COOKIE) || ""); deleteCookie(c, COOKIE, { path: "/" }); revokeInvalidClients();
     return c.json({ ok: true });
