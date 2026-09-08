@@ -188,6 +188,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       if (c.req.method === "DELETE" && /^\/items\/item-[a-f0-9-]{36}\/shares\/[a-f0-9-]{36}$/.test(path)) scope = "share";
       if (c.req.method === "DELETE" && /^\/items\/item-[a-f0-9-]{36}$/.test(path)) scope = "manage";
       if (c.req.method === "POST" && path === "/native-copy-intents") scope = "manage";
+      if (c.req.method === "POST" && ["/native-publish-intents", "/items/register"].includes(path)) scope = "share";
       if (c.req.method === "POST" && path === "/sessions") scope = "create";
       if (c.req.method === "POST" && path === "/handoffs" && automation.record.scopes.includes("create")) scope = "share";
       if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/send$/.test(path)) scope = "share";
@@ -215,6 +216,26 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const local = items.localSync?.(id);
     if (!local) throw new MultiplayerError("Local sync is not enabled on this host", 503);
     return c.json({ id, origin: local.origin });
+  });
+  app.post("/api/multiplayer/native-publish-intents", async c => {
+    const input = await c.req.json(), user = c.get("user");
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
+    if (!options.nativeSync) throw new MultiplayerError("File sync is not enabled on this host", 503);
+    if (!input || !["file", "folder"].includes(input.kind)) throw new MultiplayerError("Choose a file or folder");
+    if (input.userId !== undefined) {
+      const recipient = store.user(textField(input.userId, "recipient", 100));
+      if (!recipient || recipient.disabled || recipient.id === user.id) throw new MultiplayerError("Choose another workspace member");
+    }
+    textField(input.message ?? "", "sharing note", 8000, false);
+    return c.json({ userId: user.id });
+  });
+  app.post("/api/multiplayer/items/register", async c => {
+    const input = await c.req.json(), user = c.get("user");
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
+    if (!options.nativeSync) throw new MultiplayerError("File sync is not enabled on this host", 503);
+    if (!input || Object.keys(input).some(key => !["publicationId", "name", "kind", "deviceId"].includes(key))) throw new MultiplayerError("Register only a name, kind and connected computer");
+    if (!devices.ownsTransport(user, input.deviceId)) throw new MultiplayerError("Connect your own computer before sharing files", 403);
+    return c.json(items.metadata(user, items.register(user, input)), 201);
   });
   app.get("/api/multiplayer/device-pairing/:id", c => c.json(devices.preview(c.get("user"), c.req.param("id"))));
   app.post("/api/multiplayer/device-pairing/:id/approve", c => c.json(devices.approve(c.get("user"), c.req.param("id"))));

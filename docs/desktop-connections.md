@@ -16,7 +16,8 @@ The agent continues running on its original computer.
 - `DesktopConnections` saves one login per origin in a private local file.
   Only HTTPS is accepted except for loopback development. Redirects are refused.
 - The local server forwards only `/api/multiplayer/*` and its chat/update
-  WebSockets. Local-file publishing and native-session publishing cannot be
+  WebSockets. A local Share action is handled by the local publisher; its path
+  never enters a remote account request. Native-session publishing cannot be
   redirected to another computer by switching connections.
 - Incoming browser cookies and agent bearer keys are never forwarded to a
   remote origin. Remote Set-Cookie headers stay in the server-side cookie jar.
@@ -59,8 +60,8 @@ verification on Mahit's laptop or over a WAN.
 
 This is not native agent checkpoint migration. Existing shared agents retain
 their original host tools and access; chat/API checks do not sandbox them.
-Recipient publishing of new local items to the remote account service is not
-implemented. A changed temporary tunnel origin needs a new connection.
+Members can now publish new local files and folders through their desktop;
+see [shared items](shared-items.md). A changed temporary tunnel origin needs a new connection.
 Server administrators can inspect gateway data; the gateway is not end-to-end
 encrypted. Fully independent installed UI builds can consume the same API;
 an in-app system for distributing personal UI extensions is still separate work.

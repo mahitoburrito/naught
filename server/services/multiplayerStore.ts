@@ -39,6 +39,7 @@ export interface SharedItemGrant {
   name: string;
   kind: "file" | "folder";
   sourcePath: string; // Host-only binding; never serialize to a recipient.
+  publicationId?: string; // A remote source; sourcePath is a checked gateway copy.
   sharedWith: Record<string, "prompt">;
 }
 export interface SessionNotification {

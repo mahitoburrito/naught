@@ -120,8 +120,11 @@ export class MultiplayerDevices {
   leave(device: Device, id: string) { device.items = device.items.filter(value => value !== id); this.save(); return { ok: true }; }
   markPublisher(user: MultiplayerUser, deviceId: string) {
     const device = Object.values(this.state.devices).find(device => device.deviceId === deviceId && device.userId === user.id);
-    if (user.role !== "owner" || !device) throw new MultiplayerError("Publishing computer not found", 404);
+    if (!device) throw new MultiplayerError("Publishing computer not found", 404);
     device.publisher = true; this.save();
+  }
+  ownsTransport(user: MultiplayerUser, deviceId: unknown) {
+    return typeof deviceId === "string" && Object.values(this.state.devices).some(device => device.userId === user.id && device.deviceId === deviceId && device.expiresAt > Date.now());
   }
   hasLocalRequests(id: string) {
     return Object.values(this.state.devices).some(device => {

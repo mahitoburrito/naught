@@ -121,8 +121,9 @@ the checked download and modified-cache repair with explicit download opt-in.
 Supervisor tests verify parent loss and expired permission renewals terminate
 the child process. Preview reads reject named pipes without blocking the host.
 
-Current validation: 54 client tests, 28 backend/tool tests and three real
-native-flow checks pass, with both TypeScript checks and the production build.
+The desktop-connection phase passed 54 client tests, 28 backend/tool tests and
+three real native-flow checks, with both TypeScript checks and the production build.
+Member publishing adds a fourth real native-flow check; all four pass together.
 The prior helper-install phase also passed its two installer checks.
 An actual packaged macOS app also passed a browser Keep in sync click, OS app-link
 delivery, the Connect dialog in an already-open tab, automatic helper install,
@@ -141,8 +142,12 @@ The shared file pane now shows account-scoped local connection/conflict state.
 Its single action becomes **Open local copy** or **Reconnect sync**. "Saved edits
 sync both ways" describes ongoing sync, not proof that every file has arrived.
 
-Next: persistent card-level conflict/reconnect state, explicit publisher
-reconnection after device removal/expiry, and recipient publishing.
+Members can publish their own local items through the same Share action. The
+gateway keeps a separate checked copy and transport identity per publishing
+account. See [sharing back](shared-items.md#sharing-back-from-another-desktop).
+
+Next: persistent card-level conflict/reconnect state and explicit publisher
+reconnection after device removal/expiry.
 Session/agent checkpoint handoff, enforced tool/file
 isolation and a distributable personal UI extension system remain separate unfinished
 parts of the larger multiplayer goal.

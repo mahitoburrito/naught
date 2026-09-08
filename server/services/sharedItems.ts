@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from "fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, statSync } from "fs";
 import { basename, isAbsolute, join, relative, sep } from "path";
 import { homedir } from "os";
 import { MultiplayerError, MultiplayerStore, textField, type MultiplayerUser, type SharedItemGrant } from "./multiplayerStore";
@@ -12,6 +12,23 @@ export const SHARED_EXCLUSIONS = [".git", ".env*", ".ssh", ".aws", ".kube", ".cl
 export const excluded = (name: string) => /^(?:\.git|\.ssh|\.aws|\.kube|\.claude|\.codex|node_modules|__pycache__|\.venv)$/i.test(name) || /^(?:\.env|\.openui|\.st)/i.test(name) || /\.(pem|key)$/i.test(name);
 export type SharedEntry = { path: string; size: number; modifiedAt: number };
 type Inventory = { entries: SharedEntry[]; version: string; state: "ready" | "unavailable"; error?: string };
+
+export function selectedItemPath(path: unknown, kind: unknown): { path: string; name: string; kind: "file" | "folder" } {
+  if (kind !== "file" && kind !== "folder") throw new MultiplayerError("Choose a file or folder");
+  const source = textField(path, "local path", 4096);
+  if (!isAbsolute(source)) throw new MultiplayerError("Use the exact full path to the file or folder");
+  let canonical: string;
+  try {
+    if (lstatSync(source).isSymbolicLink()) throw new Error("Link");
+    canonical = realpathSync(source);
+    const info = lstatSync(canonical);
+    if (kind === "file" ? !info.isFile() || info.nlink !== 1 : !info.isDirectory()) throw new Error("Wrong kind");
+  } catch { throw new MultiplayerError("Choose an existing file or folder, not a shortcut"); }
+  const home = realpathSync(homedir());
+  if (kind === "file" && lstatSync(canonical).size > SHARED_FILE_MAX_BYTES) throw new MultiplayerError("This file is larger than the current 32 MB limit");
+  if (canonical === sep || home === canonical || home.startsWith(canonical + sep) || canonical.split(sep).some(excluded)) throw new MultiplayerError("Choose one project or item, not a home or private folder");
+  return { path: canonical, name: basename(canonical), kind };
+}
 
 export class SharedItems {
   localSync?: (id: string) => { origin: string; scheme: string; state: string };
@@ -28,28 +45,33 @@ export class SharedItems {
     return item;
   }
   publish(user: MultiplayerUser, path: unknown, kind: unknown) {
-    if (kind !== "file" && kind !== "folder") throw new MultiplayerError("Choose a file or folder");
-    const source = textField(path, "local path", 4096);
-    if (!isAbsolute(source)) throw new MultiplayerError("Use the exact full path to the file or folder");
-    let canonical: string;
-    try {
-      if (lstatSync(source).isSymbolicLink()) throw new Error("Link");
-      canonical = realpathSync(source);
-      const info = lstatSync(canonical);
-      if (kind === "file" ? !info.isFile() : !info.isDirectory()) throw new Error("Wrong kind");
-    } catch { throw new MultiplayerError("Choose an existing file or folder, not a shortcut"); }
-    const home = realpathSync(homedir());
-    if (canonical === sep || home === canonical || home.startsWith(canonical + sep) || canonical.split(sep).some(excluded)) throw new MultiplayerError("Choose one project or item, not a home or private folder");
+    const selected = selectedItemPath(path, kind), canonical = selected.path;
     const existing = Object.entries(this.store.state.items || {}).find(([, item]) => item.userId === user.id && item.sourcePath === canonical && item.kind === kind);
     if (existing) return existing[0];
     if (Object.keys(this.store.state.items || {}).length >= 100) throw new MultiplayerError("Remove an old item before sharing more", 409);
-    const item: SharedItemGrant = { userId: user.id, createdAt: Date.now(), name: basename(canonical), kind, sourcePath: canonical, sharedWith: {} };
+    const item: SharedItemGrant = { userId: user.id, createdAt: Date.now(), name: selected.name, kind: selected.kind, sourcePath: canonical, sharedWith: {} };
     const inventory = this.inventory(item);
     if (inventory.state !== "ready") throw new MultiplayerError(inventory.error || "Could not read the selected item");
     const id = `item-${randomUUID()}`;
     this.store.state.items ||= {};
     this.store.state.items[id] = item; this.store.save();
     return id;
+  }
+  /** Remote computers register labels only. Every gateway path is generated here. */
+  register(user: MultiplayerUser, input: { publicationId?: unknown; name?: unknown; kind?: unknown }) {
+    const publicationId = textField(input.publicationId, "publication ID", 36), name = textField(input.name, "item name", 255);
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(publicationId) || basename(name) !== name || name === "." || name === ".." || name.includes("\\") || /[\x00-\x1f\x7f]/.test(name) || excluded(name) || !["file", "folder"].includes(input.kind as string)) throw new MultiplayerError("Choose a file or folder name");
+    const existing = Object.entries(this.store.state.items || {}).find(([, item]) => item.userId === user.id && item.publicationId === publicationId);
+    if (existing) {
+      if (existing[1].name !== name || existing[1].kind !== input.kind) throw new MultiplayerError("This publication already names another item", 409);
+      return existing[0];
+    }
+    if (Object.keys(this.store.state.items || {}).length >= 100) throw new MultiplayerError("Remove an old item before sharing more", 409);
+    const id = `item-${randomUUID()}`, root = join(realpathSync(this.store.directory), "published-files", id);
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    this.store.state.items ||= {};
+    this.store.state.items[id] = { userId: user.id, createdAt: Date.now(), name, kind: input.kind as "file" | "folder", sourcePath: input.kind === "file" ? join(root, name) : root, publicationId, sharedWith: {} };
+    this.store.save(); return id;
   }
   share(user: MultiplayerUser, id: string, recipientId: unknown, message: unknown = "") {
     const item = this.owns(user, id);
@@ -137,7 +159,7 @@ export class SharedItems {
       }
       return { entries, version: createHash("sha256").update(JSON.stringify(entries)).digest("hex"), state: "ready" };
     } catch (error) {
-      return { entries: [], version: "", state: "unavailable", error: error instanceof MultiplayerError ? "The original item moved or is offline" : (error as NodeJS.ErrnoException).code ? "The original item moved or is offline" : (error as Error).message };
+      return { entries: [], version: "", state: "unavailable", error: item.publicationId ? "Waiting for files from the sharing computer" : error instanceof MultiplayerError ? "The original item moved or is offline" : (error as NodeJS.ErrnoException).code ? "The original item moved or is offline" : (error as Error).message };
     }
   }
   read(user: MultiplayerUser, id: string, entry: string) {

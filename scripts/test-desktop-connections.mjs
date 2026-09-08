@@ -37,7 +37,9 @@ test('installed UI connects with its own private per-origin login and preserves 
     const snapshot = JSON.stringify(manager.snapshot());
     assert.equal(snapshot.includes(mahit.token), false); assert.equal(snapshot.includes('cookie'), false);
     assert.equal((await stat(join(directory, 'connections.json'))).mode & 0o777, 0o600);
+    const publishingAccount = manager.publishingAccount();
     manager.open({ origin: originB });
+    await assert.rejects(publishingAccount.request('/native-publish-intents', 'POST', { kind: 'file' }), /sign-in changed/, 'a sharing action cannot jump to another account service');
     assert.equal((await proxy('/me', 'GET', undefined, { Cookie: `openui_multiplayer=${outsider.token}` })).status, 401, 'another origin gets no saved credentials');
     manager.select(opened.active); manager = new DesktopConnections(directory);
     assert.equal((await (await proxy('/me')).json()).user.id, mahit.user.id, 'desktop restart reuses its own login');

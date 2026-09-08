@@ -49,6 +49,17 @@ export class DesktopConnections extends EventEmitter {
   private save() { const temp = this.file + "." + randomUUID(); writeFileSync(temp, JSON.stringify(this.state), { mode: 0o600, flag: "wx" }); renameSync(temp, this.file); }
   get active() { const value = this.state.active && this.state.connections[this.state.active]; return value ? { id: value.id, origin: value.origin } : null; }
   snapshot() { return { enabled: true, active: this.state.active, item: this.pendingItem, connections: Object.values(this.state.connections).map(({ id, origin }) => ({ id, origin })) }; }
+  publishingAccount() {
+    const connection = this.connection(), cookie = connection.cookie;
+    const check = () => { if (this.state.connections[this.state.active || ""] !== connection || connection.cookie !== cookie) throw new Error("OpenUI sign-in changed. Share again from the chosen account."); };
+    return { origin: connection.origin, request: async (path: string, method: string, body?: unknown) => {
+      check();
+      const response = await this.forward(`/api/multiplayer${path}`, method, new Headers({ "Content-Type": "application/json" }), body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(body)).buffer);
+      check(); const data: any = await response.json();
+      if (!response.ok) throw Object.assign(new Error(data.error || "Could not share this item"), { status: response.status });
+      return data;
+    } };
+  }
   open(input: unknown) {
     const request = desktopOpenRequest(input), id = this.id(request.origin);
     if (!this.state.connections[id]) {

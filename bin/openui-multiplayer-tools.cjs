@@ -63,6 +63,15 @@ async function call(name, args = {}) {
     const response = await fetch(`${auth.origin}/api/multiplayer${path}`, { method, headers: { Authorization: `Bearer ${auth.token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000), redirect: "error" });
     const result = await response.json(); if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`); return result;
   }
+  async function publishLocalItem(body) {
+    const remote = !["localhost", "127.0.0.1"].includes(new URL(auth.origin).hostname);
+    const desktop = auth.desktopOrigin || (remote ? `http://localhost:${Number(process.env.OPENUI_PORT || 6968)}` : null);
+    if (!desktop) return request("/items/publish", "POST", body);
+    const url = new URL(desktop);
+    if (url.origin !== desktop || url.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("Open the local OpenUI desktop to share this file");
+    const response = await fetch(`${desktop}/api/file-sync/publish`, { method: "POST", headers: { Origin: desktop, Authorization: `Bearer ${auth.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, origin: auth.origin }), signal: AbortSignal.timeout(120000), redirect: "error" });
+    const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not share this local item"); return data;
+  }
   if (["openui_keep_local", "openui_local_items"].includes(name)) {
     const port = Number(process.env.OPENUI_PORT || 6968);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid local OpenUI port");
@@ -128,7 +137,7 @@ async function call(name, args = {}) {
             if (existing.kind !== item.kind) throw new Error("The item kind does not match");
             path = `/items/${item.id}/send`;
           } else { path = "/items/publish"; body = { ...body, path: item.path, kind: item.kind }; }
-          results.push({ ok: true, ...await request(path, "POST", body) });
+          results.push({ ok: true, ...await (path === "/items/publish" ? publishLocalItem(body) : request(path, "POST", body)) });
         } catch (error) { results.push({ ok: false, item, recipientId: userId, error: error.message }); }
       }
       return { shared: results.filter(item => item.ok), failed: results.filter(item => !item.ok) };

@@ -3,7 +3,8 @@ import { existsSync, readdirSync } from "fs";
 import { homedir, hostname } from "os";
 import { join } from "path";
 import { ensureSyncthing } from "./syncthingInstall";
-import { SharedSyncClient, syncOrigin } from "./sharedSyncClient";
+import { SharedSyncClient, syncOrigin, type Publication } from "./sharedSyncClient";
+import { selectedItemPath } from "./sharedItems";
 import type { MultiplayerDevices } from "./multiplayerDevices";
 import type { MultiplayerStore } from "./multiplayerStore";
 import type { SyncthingOptions } from "./syncthingRuntime";
@@ -24,17 +25,21 @@ export function parseKeepLink(value: string, scheme = "openui"): KeepRequest {
   return parseKeepRequest({ origin: url.searchParams.get("origin"), id: url.searchParams.get("item") });
 }
 
-/** Source side: a Share action is enough to bind the original chosen item.
- * Enrollment happens locally inside the owning gateway; no extra owner login
- * is minted and the key is never given to a recipient. */
+/** The gateway binds original local items and checked copies from remote
+ * publishers. Each account gets a separate internal device, without minting
+ * another browser login or giving its device key to a recipient. */
 export class NativeFilePublisher {
-  private client?: SharedSyncClient;
+  private clients = new Map<string, SharedSyncClient>();
   private timer?: ReturnType<typeof setTimeout>;
   private running?: Promise<void>;
   private stopped = false;
   state: "preparing" | "ready" | "reconnecting" = "preparing";
   constructor(readonly store: MultiplayerStore, readonly devices: MultiplayerDevices, readonly origin: string, readonly options: NativeSyncOptions = {}) {}
-  status(id: string) { return this.client?.status.items[id] ? this.client.status.state === "syncing" ? "ready" : "reconnecting" : this.state; }
+  status(id: string) {
+    const client = this.clients.get(this.store.state.items?.[id]?.userId || "");
+    if (!client) return this.state;
+    return client.status.state === "syncing" && client.status.items[id] ? "ready" : client.hasItem(id) ? "reconnecting" : "preparing";
+  }
   start() {
     const loop = async () => {
       if (this.stopped) return;
@@ -44,30 +49,37 @@ export class NativeFilePublisher {
     void loop();
   }
   private async reconcile() {
-    const owner = this.store.state.users.find(user => user.role === "owner" && user.passwordHash && !user.disabled);
-    const items = Object.entries(this.store.state.items || {}).filter(([id, item]) => item.userId === owner?.id && (Object.keys(item.sharedWith).some(id => !this.store.user(id)?.disabled) || this.devices.hasLocalRequests(id)));
-    try {
-      if (!owner || (!items.length && !this.client)) return;
-      if (!this.client) {
-        this.state = "preparing";
-        const binary = await (this.options.binary || nativeSyncBinary)();
+    for (const owner of this.store.state.users.filter(user => user.passwordHash && !user.disabled)) {
+      const items = Object.entries(this.store.state.items || {}).filter(([id, item]) => item.userId === owner.id && (Object.keys(item.sharedWith).some(id => !this.store.user(id)?.disabled) || this.devices.hasLocalRequests(id)));
+      let client = this.clients.get(owner.id);
+      try {
+        if (!items.length && !client) continue;
+        if (!client) {
+          this.state = "preparing";
+          const binary = await (this.options.binary || nativeSyncBinary)();
+          if (this.stopped) return;
+          const base = this.options.directory || join(this.store.directory, "native-publisher");
+          client = new SharedSyncClient({ binary, directory: owner.role === "owner" ? base : join(base, "accounts", owner.id), incomingDirectory: join(this.store.directory, "unused-incoming"), managedDirectory: join(this.store.directory, "published-files"), ...this.options.transport });
+          this.clients.set(owner.id, client);
+        }
+        if (!client.hasIdentity) {
+          await client.pair(this.origin, "Sharing service", async url => { this.devices.approve(owner, new URLSearchParams(new URL(url).hash.slice(1)).get("connect")!); });
+          this.devices.markPublisher(owner, client.engine.deviceId);
+        }
         if (this.stopped) return;
-        this.client = new SharedSyncClient({ binary, directory: this.options.directory || join(this.store.directory, "native-publisher"), incomingDirectory: join(this.store.directory, "unused-incoming"), ...this.options.transport });
-      }
-      if (!this.client.hasIdentity) {
-        await this.client.pair(this.origin, "Publishing computer", async url => { this.devices.approve(owner, new URLSearchParams(new URL(url).hash.slice(1)).get("connect")!); });
-        this.devices.markPublisher(owner, this.client.engine.deviceId);
-      }
-      if (this.stopped) return;
-      this.client.start();
-      for (const [id, item] of items) if (!this.client.hasItem(id)) await this.client.keep(id, item.sourcePath);
-      // Retain private local bindings, but a no-recipient item must leave its
-      // transport membership. Re-sharing reconnects through the same helper.
-      for (const item of this.client.keptItems()) if (!items.some(([id]) => id === item.id)) await this.client.forget(item.id);
-      this.state = this.client.status.state === "disconnected" ? "reconnecting" : "ready";
-    } catch { this.state = "reconnecting"; }
+        client.start();
+        for (const [id, item] of items) if (!client.hasItem(id)) {
+          if (item.publicationId) await client.keepManaged(id);
+          else await client.keep(id, item.sourcePath);
+        }
+        // Retain private local bindings, but a no-recipient item must leave its
+        // transport membership. Re-sharing reconnects through the same helper.
+        for (const item of client.keptItems()) if (!items.some(([id]) => id === item.id)) await client.forget(item.id);
+        this.state = client.status.state === "disconnected" ? "reconnecting" : "ready";
+      } catch { this.state = "reconnecting"; }
+    }
   }
-  async stop() { this.stopped = true; clearTimeout(this.timer); await this.running; await this.client?.stop(); }
+  async stop() { this.stopped = true; clearTimeout(this.timer); await this.running; await Promise.allSettled([...this.clients.values()].map(client => client.stop())); }
 }
 
 export type NativeSyncNotice = { state: "preparing" | "connecting" | "syncing" | "ready" | "error"; text: string; key?: string; name?: string; path?: string };
@@ -141,5 +153,24 @@ export class NativeFileSync {
     this.pending.set(itemKey, operation); this.queues.set(request.origin, operation); return operation;
   }
   items() { return [...this.clients].flatMap(([key, client]) => client.keptItems().map(item => ({ ...item, ...client.connectionAccount, key, connection: client.status.state }))); }
+  publish(input: { origin: string; userId: string; path: unknown; kind: unknown }, register: (input: Publication) => Promise<{ id: string }>) {
+    const origin = syncOrigin(input.origin), selected = selectedItemPath(input.path, input.kind);
+    const previous = this.queues.get(origin) || Promise.resolve();
+    const operation = previous.catch(() => {}).then(async () => {
+      if (this.stopped) throw new Error("OpenUI is closing");
+      this.announce({ state: "preparing", text: `Preparing ${selected.name} for ongoing sharing…` });
+      const { key, client } = await this.client(origin);
+      if (!client.connectionValid || client.authenticationEnded) {
+        await client.stop();
+        this.announce({ state: "connecting", text: "Connecting this computer for file sync…" });
+        await client.pair(origin, hostname().split(".")[0] || "My computer", this.options.openBrowser, this.controller.signal);
+      }
+      if (client.connectionAccount?.userId !== input.userId) throw new Error("Sign in with the account connected for file sync on this computer");
+      const id = await client.publish(selected.path, selected.kind, register);
+      this.announce({ state: "ready", text: `${selected.name} is connected. Later saved edits sync both ways.`, key, path: selected.path, name: selected.name });
+      return id;
+    }).catch(error => { this.announce({ state: "error", text: error.message || "Could not share this item" }); throw error; }).finally(() => { if (this.queues.get(origin) === operation) this.queues.delete(origin); });
+    this.queues.set(origin, operation); return operation;
+  }
   async stop() { this.stopped = true; this.controller.abort(); for (const timer of this.opening.values()) clearTimeout(timer); this.opening.clear(); await Promise.allSettled([...this.clients.values()].map(client => client.stop())); }
 }

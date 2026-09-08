@@ -1,13 +1,15 @@
-import { createHash, randomBytes } from "crypto";
+import { createHash, randomBytes, randomUUID } from "crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "fs";
 import { basename, dirname, join } from "path";
 import { SyncthingRuntime, type SyncthingOptions } from "./syncthingRuntime";
 import { SharedFileBridge, type BridgeStatus } from "./sharedFileBridge";
 import type { SyncFolder } from "./multiplayerDevices";
+import { selectedItemPath } from "./sharedItems";
 
 type Identity = { origin: string; token: string; userId: string; expiresAt: number };
-type Binding = { id: string; name: string; kind: "file" | "folder"; localRoot: string; onlyFile?: string };
-type State = { version: 1; identity?: Identity; bindings: Record<string, Binding> };
+type Binding = { id: string; name: string; kind: "file" | "folder"; localRoot: string; onlyFile?: string; managed?: boolean };
+type State = { version: 1; identity?: Identity; bindings: Record<string, Binding>; publications?: Record<string, string> };
+export type Publication = { publicationId: string; name: string; kind: "file" | "folder"; deviceId: string };
 export type LocalSyncStatus = { state: "syncing" | "reconnecting" | "disconnected"; items: Record<string, BridgeStatus & { path: string }> };
 
 export function syncOrigin(value: string) {
@@ -37,7 +39,7 @@ export class SharedSyncClient {
     const syncState = this.status.state !== "syncing" ? this.status.state : !item ? "unshared" : item.conflicts.length ? "conflict" : item.blocked.length ? "blocked" : "connected";
     return { ...item, id: binding.id, name: binding.name, kind: binding.kind, path: this.localPath(binding), syncState };
   }); }
-  constructor(readonly options: SyncthingOptions & { incomingDirectory: string }) {
+  constructor(readonly options: SyncthingOptions & { incomingDirectory: string; managedDirectory?: string }) {
     mkdirSync(options.directory, { recursive: true, mode: 0o700 }); chmodSync(options.directory, 0o700);
     this.file = join(options.directory, "connection.json");
     this.state = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : { version: 1, bindings: {} };
@@ -106,13 +108,42 @@ export class SharedSyncClient {
   /** Local publisher startup already holds the saved membership. Avoid writing
    * and re-fetching the same grant on every source scan. */
   hasItem(id: string) { return Object.hasOwn(this.state.bindings, id); }
+  async publish(path: unknown, kind: unknown, register: (input: Publication) => Promise<{ id: string }>) {
+    const selected = selectedItemPath(path, kind);
+    this.start(); await this.tick();
+    if (this.status.state !== "syncing" || !this.engine.deviceId) throw new Error("Reconnect this computer before sharing a local item");
+    const key = createHash("sha256").update(selected.kind).update("\0").update(selected.path).digest("hex");
+    this.state.publications ||= {};
+    if (!this.state.publications[key]) { this.state.publications[key] = randomUUID(); this.save(); }
+    const result = await register({ publicationId: this.state.publications[key], name: selected.name, kind: selected.kind, deviceId: this.engine.deviceId });
+    if (!/^item-[a-f0-9-]{36}$/.test(result.id)) throw new Error("Invalid published item");
+    await this.keep(result.id, selected.path); this.start();
+    return result.id;
+  }
+  /** Gateway-only copies are generated beneath its configured private root.
+   * They can start empty, without sending a placeholder over a real file. */
+  async keepManaged(id: string) {
+    if (!this.options.managedDirectory || !/^item-[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid managed item");
+    await this.request(`/device-sync/items/${id}`, "POST");
+    const plan = await this.request("/device-sync/plan");
+    const folder: SyncFolder | undefined = plan.folders.find((folder: SyncFolder) => folder.id === id);
+    if (!folder || !folder.name || basename(folder.name) !== folder.name || folder.name.includes("\\")) throw new Error("Invalid managed item");
+    if (this.hasItem(id)) return this.localPath(this.state.bindings[id]);
+    mkdirSync(this.options.managedDirectory, { recursive: true, mode: 0o700 });
+    const localRoot = join(realpathSync(this.options.managedDirectory), id);
+    mkdirSync(localRoot, { recursive: true, mode: 0o700 });
+    const binding: Binding = { id, name: folder.name, kind: folder.kind, localRoot, onlyFile: folder.kind === "file" ? folder.name : undefined, managed: true };
+    this.bridge(binding); this.state.bindings[id] = binding; this.save();
+    return this.localPath(binding);
+  }
   private localPath(binding: Binding) { return binding.onlyFile ? join(binding.localRoot, binding.onlyFile) : binding.localRoot; }
   private staging(id: string) { return join(this.options.directory, "items", id, "staging"); }
   private bridge(binding: Binding) {
     let bridge = this.bridges.get(binding.id);
     if (!bridge) {
+      if (binding.managed && (!this.options.managedDirectory || binding.localRoot !== join(realpathSync(this.options.managedDirectory), binding.id))) throw new Error("Managed copies must stay inside this gateway's item directory");
       mkdirSync(this.staging(binding.id), { recursive: true, mode: 0o700 });
-      bridge = new SharedFileBridge(binding.localRoot, realpathSync(this.staging(binding.id)), join(this.options.directory, "items", binding.id, "journal.json"), binding.onlyFile);
+      bridge = new SharedFileBridge(binding.localRoot, realpathSync(this.staging(binding.id)), join(this.options.directory, "items", binding.id, "journal.json"), binding.onlyFile, !!binding.managed);
       this.bridges.set(binding.id, bridge);
     }
     return bridge;

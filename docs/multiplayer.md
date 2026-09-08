@@ -88,6 +88,11 @@ the browser asks once. Saved edits keep traveling both ways. The file pane
 shows connection or conflict state, and the same control becomes **Open local
 copy**. A download remains a separate copy.
 
+Sharing works back the same way: Mahit can use Share on a local file or folder
+while connected to the account service. His original path stays on his machine;
+Ash receives that named item and its later saved edits. `openui_share` uses the
+same local publisher with the agent's own Share permission.
+
 People has a collapsed connection picker. Choose **This computer** to return
 to local accounts. **Forget this sign-in** removes the saved desktop login;
 file sync uses a separate device key and keeps running. **People → My computers

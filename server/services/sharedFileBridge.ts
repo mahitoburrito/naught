@@ -16,7 +16,7 @@ export type BridgeStatus = { changed: number; conflicts: string[]; blocked: stri
 export class SharedFileBridge {
   private state: State;
   private marker: string;
-  constructor(readonly localRoot: string, readonly stagingRoot: string, readonly stateFile: string, readonly onlyFile?: string) {
+  constructor(readonly localRoot: string, readonly stagingRoot: string, readonly stateFile: string, readonly onlyFile?: string, managedCopy = false) {
     for (const root of [localRoot, stagingRoot]) {
       if (!isAbsolute(root) || realpathSync(root) !== root || lstatSync(root).isSymbolicLink() || !lstatSync(root).isDirectory()) throw new Error("Choose a real local folder");
     }
@@ -25,7 +25,7 @@ export class SharedFileBridge {
     // Folder shares must never contain staging or recursively copy themselves.
     if (localRoot === stagingRoot || localRoot.startsWith(stagingRoot + sep) || (!onlyFile && stagingRoot.startsWith(localRoot + sep))) throw new Error("Working and sync folders must be separate");
     const home = realpathSync(homedir());
-    if (localRoot.split(sep).some(excluded) || (!onlyFile && (localRoot === sep || home === localRoot || home.startsWith(localRoot + sep)))) throw new Error("Choose one project, not a home or private folder");
+    if ((!managedCopy && localRoot.split(sep).some(excluded)) || (!onlyFile && (localRoot === sep || home === localRoot || home.startsWith(localRoot + sep)))) throw new Error("Choose one project, not a home or private folder");
     if (onlyFile && (onlyFile.includes("/") || onlyFile.includes("\\") || excluded(onlyFile) || !this.valid(onlyFile))) throw new Error("Invalid shared file");
     this.state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { version: 1, localRoot, stagingRoot, onlyFile, files: {} };
     if (this.state.version !== 1 || this.state.localRoot !== localRoot || this.state.stagingRoot !== stagingRoot || this.state.onlyFile !== onlyFile) throw new Error("This sync journal belongs to another folder");

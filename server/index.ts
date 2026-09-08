@@ -22,6 +22,7 @@ import {
 import { saveState } from "./services/persistence";
 import { NativeFileSync } from "./services/nativeFileSync";
 import { DesktopConnections } from "./services/desktopConnections";
+import { agentPublishingAccount, publishFromDesktop } from "./services/desktopPublishing";
 
 const PREFERRED_PORT = Number(process.env.PORT) || 6968;
 const QUIET = !!process.env.OPENUI_QUIET;
@@ -91,6 +92,15 @@ app.post("/api/file-sync/keep", async c => {
     return c.json({ accepted: true }, 202);
   } catch (error) { return c.json({ error: (error as Error).message }, 400); }
 });
+app.post("/api/file-sync/publish", async c => {
+  if (!nativeFileSync) return c.json({ error: "Open the OpenUI desktop app to share a local item" }, 503);
+  try {
+    const raw = await c.req.text(); if (raw.length > 32768) return c.json({ error: "Request too large" }, 413);
+    const input = JSON.parse(raw);
+    const account = agentPublishingAccount(input.origin, c.req.header("authorization") || "");
+    return c.json(await publishFromDesktop(nativeFileSync, account, input));
+  } catch (error) { return c.json({ error: (error as Error).message }, 400); }
+});
 async function multiplayerPort() {
   const port = Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
   try {
@@ -116,7 +126,7 @@ app.post("/api/multiplayer/automation/local", async c => {
   const directory = process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, "tool-identity.json");
-  writeFileSync(`${path}.tmp`, JSON.stringify({ origin: remote?.origin || `http://localhost:${port}`, token: result.token, userId: result.userId }), { mode: 0o600 });
+  writeFileSync(`${path}.tmp`, JSON.stringify({ origin: remote?.origin || `http://localhost:${port}`, ...(remote ? { desktopOrigin: `http://localhost:${boundPort}` } : {}), token: result.token, userId: result.userId }), { mode: 0o600 });
   chmodSync(`${path}.tmp`, 0o600); renameSync(`${path}.tmp`, path);
   return c.json({ installed: true, scopes: result.scopes, expiresAt: result.expiresAt });
 });
@@ -125,7 +135,13 @@ app.all("/api/multiplayer/*", async c => {
   const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
   if (body && body.byteLength > (c.req.path.endsWith("/upload-image") ? 20 * 1024 * 1024 + 65536 : c.req.path.endsWith("/prompt") ? 65536 : 32768)) return c.json({ error: "Request too large" }, 413);
   if (desktopConnections?.active) {
-    try { return await desktopConnections.forward(`${c.req.path}${new URL(c.req.url).search}`, method, new Headers(c.req.raw.headers), body); }
+    try {
+      if (method === "POST" && c.req.path === "/api/multiplayer/items/publish" && !c.req.header("authorization")) {
+        if (!nativeFileSync) return c.json({ error: "Open the desktop app to share local files" }, 503);
+        return c.json(await publishFromDesktop(nativeFileSync, desktopConnections.publishingAccount(), JSON.parse(new TextDecoder().decode(body))));
+      }
+      return await desktopConnections.forward(`${c.req.path}${new URL(c.req.url).search}`, method, new Headers(c.req.raw.headers), body);
+    }
     catch (error) { return c.json({ error: (error as Error).message || "OpenUI connection unavailable" }, 503); }
   }
   const port = await multiplayerPort();
