@@ -5,18 +5,20 @@ import "@xyflow/react/dist/style.css";
 import { AgentNodeCard } from "./AgentNode/AgentNodeCard";
 import { useStore } from "../stores/useStore";
 import { Codicon } from "./Codicon";
+import type { MultiplayerSyncStatus } from "../hooks/useMultiplayerUpdates";
 
 export type CanvasArea = "private" | "shared";
-export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
+export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; hostName?: string; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
 export const isMultiplayerNode = (node: { type?: string }) => node.type === "multiplayer" || node.type === "multiplayerArea";
 export const sessionArea = (session: MultiplayerCanvasSession): CanvasArea => session.area || (session.permission !== "owner" || Object.keys(session.sharedWith || {}).length ? "shared" : "private");
 export const useMultiplayerUI = create<{
   open: boolean; inboxOpen: boolean; activeId: string | null; name: string | null; count: number; unread: number;
   area: CanvasArea; navigation: number;
+  syncStatus: MultiplayerSyncStatus;
   shareTarget: { id: string; name: string; local?: boolean } | null;
   share: (target: { id: string; name: string; local?: boolean }) => void;
   show: () => void; select: (id: string | null) => void; navigate: (area: CanvasArea) => void;
-}>(set => ({ open: false, inboxOpen: false, activeId: null, name: null, count: 0, unread: 0, area: "private", navigation: 0,
+}>(set => ({ open: false, inboxOpen: false, activeId: null, name: null, count: 0, unread: 0, area: "private", navigation: 0, syncStatus: "connecting",
   shareTarget: null, share: shareTarget => set({ shareTarget, open: true }),
   show: () => set({ open: true, shareTarget: null }), select: activeId => set({ activeId }), navigate: area => set(state => ({ area, navigation: state.navigation + 1 })) }));
 
@@ -96,7 +98,8 @@ export function MultiplayerCanvasNavigation() {
     <button aria-pressed={ui.area === "private"} onClick={() => navigate("private")}>Mine</button>
     <button aria-pressed={ui.area === "shared"} onClick={() => navigate("shared")}>Shared</button>
     <button className="mp-inbox-toggle" onClick={() => useMultiplayerUI.setState({ inboxOpen: true })} aria-label={"Shared inbox" + (ui.unread ? ", " + ui.unread + " unread" : "")}><Codicon name="inbox" size={15} />{ui.unread > 0 && <b>{ui.unread}</b>}</button>
-  </nav>{emptyShared && <div className="mp-view-empty"><strong>No shared sessions</strong><span>Sessions you share appear here.</span></div>}</>;
+    {ui.syncStatus === "reconnecting" && <span className="mp-sync-status" role="status" title="Reconnecting automatically. Shared sessions and invites will catch up.">Reconnecting…</span>}
+  </nav>{emptyShared && <div className="mp-view-empty"><strong>No shared sessions</strong><span>Share once. Keep working together here.</span></div>}</>;
 }
 function Canvas({ sessions, layout, layoutAreas }: { sessions: MultiplayerCanvasSession[]; layout: Layout; layoutAreas?: Record<string, CanvasArea> }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<any>(multiplayerNodes(sessions, [], layout, layoutAreas));

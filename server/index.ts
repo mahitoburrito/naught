@@ -89,7 +89,7 @@ app.all("/api/multiplayer/*", async c => {
   const port = await multiplayerPort();
   const method = c.req.method;
   const headers = new Headers({ Origin: `http://localhost:${port}` });
-  for (const key of ["cookie", "content-type", "authorization"]) { const value = c.req.header(key); if (value) headers.set(key, value); }
+  for (const key of ["cookie", "content-type", "authorization", "if-none-match"]) { const value = c.req.header(key); if (value) headers.set(key, value); }
   const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
   if (body && body.byteLength > (c.req.path.endsWith("/upload-image") ? 20 * 1024 * 1024 + 65536 : c.req.path.endsWith("/prompt") ? 65536 : 32768)) return c.json({ error: "Request too large" }, 413);
   return fetch(`http://localhost:${port}${c.req.path}`, { method, headers, body });

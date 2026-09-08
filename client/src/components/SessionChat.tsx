@@ -179,11 +179,13 @@ function SessionConversation({
   };
 
   const answerStartupPrompt = transport.answerStartup;
-  const connectionLabel = sessionUnavailable ? "Session offline · history is still available"
+  const connectionLabel = transport.accessEnded ? "Access ended"
+    : sessionUnavailable ? "Session offline · history is still available"
     : !connected ? "Reconnecting… Your draft is saved."
     : chatState === "unsupported" ? "Chat is not supported for this agent. Use Terminal."
     : chatState === "unavailable" ? "Could not refresh messages. Retrying…"
-    : chatState === "connecting" ? "Connecting to the conversation…" : "";
+    : chatState === "connecting" ? "Connecting to the conversation…"
+    : sharedAccount ? transport.sending || optimisticMessages.some(item => item.delivery === "accepted") ? "Updating chat…" : "Chat in sync" : "";
 
   return (
     <section className="focus-chat-surface chat-conversation relative flex h-full min-h-0 flex-col overflow-hidden">
@@ -267,7 +269,7 @@ function SessionConversation({
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
         onDrop={(event) => { event.preventDefault(); setDragging(false); images.add(Array.from(event.dataTransfer.files)); }}>
         <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden aria-label="Choose images" onChange={(event) => { images.add(Array.from(event.target.files || [])); event.target.value = ""; }} />
-        {connectionLabel && <div className="chat-connection" role="status">{connectionLabel}{chatState === "unavailable" && <button type="button" onClick={transport.retry}>Retry now</button>}</div>}
+        {connectionLabel && <div className="chat-connection" role="status" title={sharedAccount ? "New replies appear here automatically. This status covers the chat, not files on another computer." : undefined}>{connectionLabel}{chatState === "unavailable" && !transport.accessEnded && <button type="button" onClick={transport.retry}>Retry now</button>}</div>}
         <div className={`chat-composer ${dragging ? "chat-composer-dragging" : ""}`}>
           {dragging && <div className="chat-drop-hint">Drop images here</div>}
           {images.images.length > 0 && <div className="chat-image-tray" aria-label="Attached images">{images.images.map((image) => <div key={image.id} className="chat-image-draft">

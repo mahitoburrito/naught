@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { serve } from "@hono/node-server";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { existsSync, readFileSync, statSync } from "fs";
 import { homedir } from "os";
 import { extname, join, resolve, sep } from "path";
@@ -23,7 +23,7 @@ export function multiplayerLocalUrl(port: number) {
   const needsSetup = !existsSync(file) || !JSON.parse(readFileSync(file, "utf8")).users.length;
   return `http://localhost:${port}/multiplayer${needsSetup && existsSync(setup) ? `#setup=${encodeURIComponent(readFileSync(setup, "utf8").trim())}` : ""}`;
 }
-type Client = { userId: string; sessionId: string; token: string; chat?: boolean };
+type Client = { userId: string; sessionId: string; token: string; chat?: boolean; updates?: boolean; version?: string; alive?: boolean };
 type Env = { Variables: { user: MultiplayerUser; authenticated: () => boolean } };
 export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge } = {}) {
   const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
@@ -33,6 +33,35 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   const app = new Hono<Env>();
   let port = options.port ?? Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
   const clients = new Map<WebSocket, Client>();
+  // Only invalidate data this account can read. A private session changing must
+  // not even ring another account's update stream.
+  function accountVersion(user: MultiplayerUser) {
+    const sessions = Object.entries(store.state.grants).filter(([id, grant]) => store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared")).map(([id, grant]) => ({
+      id, name: grant.name, agent: grant.agent, ownerId: grant.userId, paused: !!grant.paused, area: store.area(id),
+      permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
+      sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
+    }));
+    return createHash("sha256").update(JSON.stringify({ sessions, notifications: store.notifications(user),
+      members: store.state.users.filter(member => !member.disabled).map(publicUser) })).digest("hex");
+  }
+  let updateTimer: ReturnType<typeof setTimeout> | undefined;
+  const unsubscribe = store.subscribe(() => {
+    if (updateTimer) return;
+    updateTimer = setTimeout(() => {
+      updateTimer = undefined;
+      for (const [ws, client] of clients) {
+        if (!client.updates) continue;
+        const user = store.authenticate(client.token);
+        if (!user) { ws.close(1008, "Access removed"); continue; }
+        const version = accountVersion(user);
+        if (client.version !== version) {
+          client.version = version;
+          sendTerminalMessage(ws, { type: "workspace-updated" });
+        }
+      }
+    }, 40);
+    updateTimer.unref();
+  });
   const controllers = new Map<string, WebSocket>();
   const launching = new Set<string>();
   const attaching = new Map<string, Promise<void>>();
@@ -75,7 +104,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   function revokeInvalidClients() {
     for (const [ws, client] of clients) {
       const user = store.authenticate(client.token);
-      if (!user || !store.canAccess(user, client.sessionId)) ws.close(1008, "Access removed");
+      if (!user || (!client.updates && !store.canAccess(user, client.sessionId))) ws.close(1008, "Access removed");
       if (controllers.get(client.sessionId) === ws && (!user || !store.canControl(user, client.sessionId))) {
         controllers.delete(client.sessionId); controllerNotice(client.sessionId);
       }
@@ -214,6 +243,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       status: grant.localSessionId ? localInfo.get(id)?.status || "disconnected" : grant.paused ? "disconnected" : "idle",
       permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
       paused: !!grant.paused,
+      hostName: store.state.users.find(member => member.role === "owner")?.name || "Host",
       area: store.area(id), handoff: grant.handoff,
       sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
     })));
@@ -303,8 +333,16 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const id = c.req.param("id"), user = c.get("user"), grant = visibleChat(user, id);
     const result = grant.localSessionId ? await localChat.messages(grant.localSessionId) : await sandbox.messages(id, grant.agent);
     if (!c.get("authenticated")() || !store.canAccess(user, id)) throw new MultiplayerError("Session not found", 404);
-    return c.json({ available: !!result.available, state: result.state, working: result.working, canPrompt: store.canPrompt(user, id),
+    const body = JSON.stringify({ available: !!result.available, state: result.state, working: result.working, canPrompt: store.canPrompt(user, id),
       messages: (result.messages || []).map((message: any) => ({ ...message, attachments: message.attachments?.map((attachment: any) => sharedAttachment(id, attachment)), startup: message.startup ? { ...message.startup, cwd: "Shared session" } : undefined })) });
+    // A snapshot is authoritative on every reconnect. Never acknowledge a cache
+    // hit until authentication and this session's grant have been checked again.
+    if (result.state === "ready") {
+      const etag = `"${createHash("sha256").update(body).digest("hex")}"`;
+      c.header("ETag", etag);
+      if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+    }
+    return c.body(body, 200, { "Content-Type": "application/json" });
   });
   app.get("/api/multiplayer/sessions/:id/images/:imageId", async c => {
     const user = c.get("user"), id = c.req.param("id"), grant = visibleChat(user, id);
@@ -414,20 +452,26 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const token = String(req.headers.cookie || "").split(";").map(value => value.trim()).find(value => value.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) || "";
     const user = store.authenticate(token); const id = url.searchParams.get("sessionId") || "";
     const chat = url.searchParams.get("chat") === "1";
-    if (!expected || req.headers.origin !== expected || url.pathname !== "/ws" || !user || !store.canAccess(user, id) || (!chat && !!store.state.grants[id]?.localSessionId) || clients.size >= 128) {
+    const updates = url.searchParams.get("updates") === "1";
+    const allowed = !!user && (updates ? !id && !chat : store.canAccess(user, id) && (chat || !store.state.grants[id]?.localSessionId));
+    if (!expected || req.headers.origin !== expected || url.pathname !== "/ws" || !user || !allowed || clients.size >= 128) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); return;
     }
     wss.handleUpgrade(req, socket, head, ws => {
-      clients.set(ws, { userId: user.id, sessionId: id, token, chat });
+      const client: Client = { userId: user.id, sessionId: id, token, chat, updates, alive: true, version: updates ? accountVersion(user) : undefined };
+      clients.set(ws, client);
       const requests = new Set<string>();
       const limiter = new TerminalInputRateLimiter();
       ws.on("error", () => {});
+      ws.on("pong", () => { client.alive = true; });
       ws.on("close", () => {
         clients.delete(ws);
         if (controllers.get(id) === ws) { controllers.delete(id); controllerNotice(id); }
       });
       ws.on("message", (raw, binary) => {
         try {
+          // This connection only announces changes. It cannot prompt an agent.
+          if (updates) { ws.close(1008, "Updates are read only"); return; }
           const current = store.authenticate(token);
           if (!current || !store.canAccess(current, id)) { ws.close(1008, "Access removed"); return; }
           if (!limiter.consume(Buffer.byteLength(raw.toString()))) { ws.close(1008, "Too much input"); return; }
@@ -456,7 +500,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
           else sandbox.input(id, message.data);
         } catch { ws.close(1008, "Invalid terminal input"); }
       });
-      if (chat) { sendTerminalMessage(ws, { type: "ready" }); return; }
+      if (chat || updates) { sendTerminalMessage(ws, { type: "ready" }); return; }
       sendTerminalMessage(ws, { type: "output", data: terminalOutputToPlainText(sandbox.replay(id)).replace(/\n/g, "\r\n") });
       controllerNotice(id);
       let pending = attaching.get(id);
@@ -464,8 +508,18 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       void pending.then(() => sendTerminalMessage(ws, { type: "ready" })).catch(() => { sendTerminalMessage(ws, { type: "error", message: "The sandbox is stopped or unavailable." }); ws.close(1011, "Sandbox unavailable"); });
     });
   });
-  const timer = setInterval(() => { revokeInvalidClients(); for (const ws of clients.keys()) ws.ping(); }, 10000); timer.unref();
+  const timer = setInterval(() => {
+    revokeInvalidClients();
+    for (const [ws, client] of clients) {
+      if (!client.alive) { ws.terminate(); continue; }
+      client.alive = false;
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      ws.ping();
+      if (client.chat || client.updates) sendTerminalMessage(ws, { type: "heartbeat" });
+    }
+  }, 10000); timer.unref();
   return { port, store, sandbox, close: async () => {
+    unsubscribe(); clearTimeout(updateTimer);
     tunnel.stop();
     process.removeListener("exit", stopTunnel);
     clearInterval(timer); for (const ws of clients.keys()) ws.terminate(); wss.close(); sandbox.close();

@@ -24,6 +24,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
   const [startupPrompt, setStartupPrompt] = useState<ChatResponse["startupPrompt"]>(null);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const [accessEnded, setAccessEnded] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const messagesRef = useRef(messages);
   const refreshRef = useRef<() => void>(() => {});
@@ -33,6 +34,8 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
 
   useEffect(() => {
     let disposed = false;
+    let denied = false;
+    let lastSignal = Date.now();
     let inFlight = false;
     let controller: AbortController | undefined;
     let retryTimer: ReturnType<typeof setTimeout>;
@@ -40,14 +43,17 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
     let attempts = 0;
     let etag = "";
     const load = async () => {
-      if (disposed || inFlight) return;
+      if (disposed || denied || inFlight) return;
       inFlight = true;
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 8000);
       try {
         const response = await fetch(`${prefix}/${encodeURIComponent(sessionId)}/messages`, { cache: "no-store", signal: controller.signal, headers: etag ? { "If-None-Match": etag } : {} });
+        if (disposed || denied) return;
         if (response.status === 304) { if (!disposed) setState("ready"); return; }
         if (sharedAccount && [401, 403, 404].includes(response.status)) {
+          denied = true; setAccessEnded(true); clearTimeout(retryTimer); clearTimeout(ackTimer.current);
+          awaitingRef.current = null; setSending(false); setError("");
           setMessages([]); messagesRef.current = []; setPending([]); setConnected(false); socketRef.current?.close();
           throw new Error("Access ended");
         }
@@ -73,7 +79,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
       }
     };
     const refresh = () => {
-      if (disposed || refreshTimer) return;
+      if (disposed || denied || refreshTimer) return;
       refreshTimer = setTimeout(() => { refreshTimer = undefined; void load(); }, 120);
     };
     refreshRef.current = refresh;
@@ -88,13 +94,14 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
       setError("Send not confirmed. Check the conversation before sending again.");
     };
     const connect = () => {
-      if (disposed) return;
+      if (disposed || denied) return;
       clearTimeout(retryTimer);
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       const socket = new WebSocket(`${protocol}//${window.location.host}/ws?sessionId=${encodeURIComponent(sessionId)}${sharedAccount ? "&multiplayer=1&chat=1" : ""}`);
       socketRef.current = socket;
+      lastSignal = Date.now();
       socket.onopen = () => {
-        if (disposed || socketRef.current !== socket) return;
+        if (disposed || denied || socketRef.current !== socket) return;
         attempts = 0;
         setConnected(!sharedAccount);
         refresh();
@@ -103,13 +110,15 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
         if (disposed || socketRef.current !== socket) return;
         setConnected(false);
         unconfirmed();
-        retryTimer = setTimeout(connect, Math.min(500 * 2 ** attempts++, 5000));
+        if (!denied) retryTimer = setTimeout(connect, Math.min(500 * 2 ** attempts++, 5000));
       };
       socket.onerror = () => socket.close();
       socket.onmessage = (event) => {
-        if (disposed || socketRef.current !== socket) return;
+        if (disposed || denied || socketRef.current !== socket) return;
         try {
           const message = JSON.parse(event.data);
+          lastSignal = Date.now();
+          if (message.type === "heartbeat") return;
           if (sharedAccount && message.type === "ready") setConnected(true);
           if (message.type === "chat-input-error" || message.type === "chat-input-accepted") {
             const id = message.requestId || awaitingRef.current;
@@ -127,19 +136,30 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
       };
     };
     const onOnline = () => {
+      if (disposed || denied) return;
+      // A sleeping phone can leave a socket looking open after it has died.
+      if (sharedAccount && socketRef.current && Date.now() - lastSignal > 25000) {
+        setConnected(false);
+        unconfirmed();
+        const stale = socketRef.current; socketRef.current = null; stale.close();
+      }
       if (!socketRef.current || socketRef.current.readyState === WebSocket.CLOSED) connect();
       refresh();
     };
+    const onOffline = () => { if (sharedAccount) { setConnected(false); socketRef.current?.close(); } };
     const onVisible = () => { if (!document.hidden) onOnline(); };
     connect();
     void load();
     const interval = setInterval(load, 1400);
+    const heartbeat = sharedAccount ? setInterval(() => { if (Date.now() - lastSignal > 25000) onOnline(); }, 5000) : undefined;
     window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       disposed = true;
       controller?.abort();
       clearInterval(interval);
+      clearInterval(heartbeat);
       clearTimeout(retryTimer);
       clearTimeout(refreshTimer);
       clearTimeout(ackTimer.current);
@@ -147,6 +167,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
       socketRef.current?.close();
       socketRef.current = null;
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [sessionId, sharedAccount, prefix]);
@@ -185,6 +206,6 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
     } catch { setError("Connection lost. Try again when connected."); }
   };
 
-  return { messages, pending, state, connected, working, startupPrompt, error, sending, send, answerStartup,
+  return { messages, pending, state, connected, working, startupPrompt, error, sending, accessEnded, send, answerStartup,
     retry: () => refreshRef.current(), dismissPending: (id: string) => setPending((items) => items.filter((item) => item.id !== id)) };
 }

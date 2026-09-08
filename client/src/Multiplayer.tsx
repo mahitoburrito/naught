@@ -7,6 +7,7 @@ import { AgentIcon } from "./components/AgentIcon";
 import "./multiplayer.css";
 import { MultiplayerCanvas, multiplayerNodes, useMultiplayerUI, isMultiplayerNode, sessionArea, type MultiplayerCanvasSession, type CanvasArea } from "./components/MultiplayerCanvas";
 import { useStore } from "./stores/useStore";
+import { useMultiplayerUpdates } from "./hooks/useMultiplayerUpdates";
 
 type User = { id: string; name: string; username: string; role: string; joined: boolean };
 type Preferences = { theme: "dark" | "light"; fontSize: number; instructions: string; model: string };
@@ -14,8 +15,8 @@ type Session = MultiplayerCanvasSession;
 type Me = { user: User; preferences: Preferences; publicOrigin: string; layout?: Record<string, { x: number; y: number }>; layoutAreas?: Record<string, CanvasArea> };
 type SessionNotification = { id: string; sessionId: string; sessionName: string; senderName: string; kind: "shared" | "created"; message: string; createdAt: number; readAt?: number; area: CanvasArea };
 const incomingLink = new URLSearchParams(location.hash.slice(1));
-async function api(path: string, method = "GET", body?: unknown) {
-  const res = await fetch(`/api/multiplayer${path}`, { method, headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function api(path: string, method = "GET", body?: unknown, signal?: AbortSignal) {
+  const res = await fetch(`/api/multiplayer${path}`, { method, signal, headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await res.json();
   if (!res.ok) throw Object.assign(new Error(data.error || "Something went wrong"), { status: res.status });
   return data;
@@ -38,6 +39,7 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
   const [incoming, setIncoming] = useState<SessionNotification | null>(null);
   const seenNotifications = useRef(new Set<string>());
   const accountId = useRef<string | null>(null);
+  const refreshVersion = useRef(0);
   accountId.current = me?.user.id || null;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -51,10 +53,12 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
   const shareSession = ui.shareTarget?.local ? sessions.find(item => item.sourceSessionId === ui.shareTarget?.id) : sessions.find(item => item.id === ui.shareTarget?.id);
   const shareTarget = ui.shareTarget;
   useEffect(() => { if (me && ui.shareTarget) { setPanel("share"); useMultiplayerUI.setState({ open: false }); } }, [me?.user.id, ui.shareTarget]);
-  async function refresh() {
+  async function refresh(signal?: AbortSignal) {
     const userId = accountId.current;
-    const [nextSessions, nextMembers, nextNotifications] = await Promise.all([api("/sessions"), api("/members"), api("/notifications")]);
-    if (!userId || accountId.current !== userId) return;
+    const version = ++refreshVersion.current;
+    const [nextSessions, nextMembers, nextNotifications] = await Promise.all([api("/sessions", "GET", undefined, signal), api("/members", "GET", undefined, signal), api("/notifications", "GET", undefined, signal)]);
+    if (!userId || accountId.current !== userId || signal?.aborted || version !== refreshVersion.current) return;
+    if (![nextSessions, nextMembers, nextNotifications].every(Array.isArray)) throw new Error("Could not refresh shared sessions");
     setSessions(nextSessions); setMembers(nextMembers);
     const activeId = useMultiplayerUI.getState().activeId;
     if (activeId && !nextSessions.some((item: Session) => item.id === activeId)) setSelectedId(null);
@@ -63,6 +67,10 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
     for (const item of nextNotifications) seenNotifications.current.add(item.id);
     setIncoming(previous => fresh || (previous && nextNotifications.some((item: SessionNotification) => item.id === previous.id && !item.readAt) ? previous : null));
   }
+  const syncStatus = useMultiplayerUpdates(me?.user.id, refresh, e => {
+    if (e.status === 401) { setMe(null); setSessions([]); setSelectedId(null); closePanel(); }
+  });
+  useEffect(() => { useMultiplayerUI.setState({ syncStatus }); }, [syncStatus]);
   useEffect(() => {
     if (incomingLink.size) history.replaceState(null, "", location.pathname);
     Promise.all([api("/status").then(async data => {
@@ -88,10 +96,7 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
   useEffect(() => {
     seenNotifications.current.clear(); setNotifications([]); setIncoming(null);
     if (!me) return;
-    void refresh().catch(e => setError(e.message));
     void api("/health").then(setHealth).catch(() => {});
-    const timer = setInterval(() => { void refresh().catch(e => { if (e.status === 401) { setMe(null); setSessions([]); setSelectedId(null); closePanel(); } }); }, 2500);
-    return () => clearInterval(timer);
   }, [me?.user.id]);
   useEffect(() => {
     const id = incomingLink.get("session");
@@ -136,8 +141,8 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
         {!sessions.length && ui.area === "private" && <div className="mp-canvas-empty"><h2>No agents yet</h2><p>Create a private session for you or a teammate.</p><button className="mp-primary" onClick={() => setPanel("new")}>Create agent</button></div>}
       </div>}
       {selected && createPortal(<main className="mp-session-pane focus-chat-surface" style={{ "--mp-chat-font-size": `${me.preferences.fontSize}px` } as CSSProperties}>
-        <div className="mp-chat-header"><AgentIcon agentId={selected.agent} className="h-[22px] w-[22px]" /><strong>{selected.name}</strong><span>{sessionArea(selected) === "shared" ? "Shared" : "Private"}</span>{selected.permission === "owner" && selected.kind !== "local" && <div className="mp-chat-options"><button aria-label="Session options" onClick={() => setOptionsOpen(!optionsOpen)}><Codicon name="ellipsis" size={18} /></button>{optionsOpen && <div role="menu"><button role="menuitem" onClick={() => { setSetupId(setupId === selected.id ? null : selected.id); setOptionsOpen(false); }}>{setupId === selected.id ? "Back to chat" : "Agent setup"}</button><button role="menuitem" onClick={() => void action(async () => { await api(`/sessions/${selected.id}`, "PATCH", { paused: !selected.paused }); setOptionsOpen(false); await refresh(); })}>{selected.paused ? "Resume" : "Pause"}</button></div>}</div>}<button onClick={() => setSelectedId(null)} aria-label="Close session"><Codicon name="close" size={18} /></button></div>
-        {setupId === selected.id && selected.permission === "owner" && selected.kind !== "local" ? <div className="mp mp-agent-setup"><button onClick={() => setSetupId(null)}>Back to chat</button><MultiplayerSetup session={selected} me={me} /></div> : <SessionChat key={`${me.user.id}:${selected.id}`} sessionId={selected.id} sharedAccount={me.user.id} directory={sessionArea(selected) === "shared" ? `Shared with ${selected.permission === "owner" ? "your people" : selected.ownerName}` : "Private workspace"} statusLabel={selected.status || (selected.paused ? "disconnected" : "idle")} statusColor="#8ca987" agentId={selected.agent} agentName={selected.agent === "claude" ? "Claude Code" : "Codex"} agentColor={selected.agent === "claude" ? "#D97757" : "#7A9DFF"} showHeader={false} onShare={selected.permission === "owner" ? () => ui.share({ id: selected.id, name: selected.name }) : undefined} />}
+        <div className="mp-chat-header"><AgentIcon agentId={selected.agent} className="h-[22px] w-[22px]" /><strong>{selected.name}</strong><span title={selected.hostName ? `The agent runs on ${selected.hostName}’s computer. Keep it awake to work together.` : undefined}>{sessionArea(selected) === "shared" ? "Shared" : "Private"}{selected.hostName && ` · ${selected.hostName}’s computer`}</span>{selected.permission === "owner" && selected.kind !== "local" && <div className="mp-chat-options"><button aria-label="Session options" onClick={() => setOptionsOpen(!optionsOpen)}><Codicon name="ellipsis" size={18} /></button>{optionsOpen && <div role="menu"><button role="menuitem" onClick={() => { setSetupId(setupId === selected.id ? null : selected.id); setOptionsOpen(false); }}>{setupId === selected.id ? "Back to chat" : "Agent setup"}</button><button role="menuitem" onClick={() => void action(async () => { await api(`/sessions/${selected.id}`, "PATCH", { paused: !selected.paused }); setOptionsOpen(false); await refresh(); })}>{selected.paused ? "Resume" : "Pause"}</button></div>}</div>}<button onClick={() => setSelectedId(null)} aria-label="Close session"><Codicon name="close" size={18} /></button></div>
+        {setupId === selected.id && selected.permission === "owner" && selected.kind !== "local" ? <div className="mp mp-agent-setup"><button onClick={() => setSetupId(null)}>Back to chat</button><MultiplayerSetup session={selected} me={me} /></div> : <SessionChat key={`${me.user.id}:${selected.id}`} sessionId={selected.id} sharedAccount={me.user.id} directory={sessionArea(selected) === "shared" ? `Shared with ${selected.permission === "owner" ? "your people" : selected.ownerName}` : "Private workspace"} statusLabel={selected.status || (selected.paused ? "disconnected" : "idle")} statusColor="#818895" agentId={selected.agent} agentName={selected.agent === "claude" ? "Claude Code" : "Codex"} agentColor={selected.agent === "claude" ? "#D97757" : "#7A9DFF"} showHeader={false} onShare={selected.permission === "owner" ? () => ui.share({ id: selected.id, name: selected.name }) : undefined} />}
       </main>, document.getElementById("root") || document.body)}
       {panel && <div className={`mp-overlay ${panel === "share" ? "mp-send-overlay" : panel === "inbox" ? "mp-inbox-overlay" : ""}`} onClick={closePanel}><section role="dialog" aria-modal="true" aria-label={panel === "inbox" ? "Shared inbox" : panel === "tools" ? "Agent tools" : panel === "settings" ? "My settings" : panel === "share" ? "Share session" : panel === "team" ? "People and invites" : "New session"} className={`mp-dialog ${panel === "share" ? "mp-share-dialog" : panel === "inbox" ? "mp-inbox-dialog" : ""}`} onClick={e => e.stopPropagation()}><button className="mp-close" onClick={closePanel} aria-label="Close dialog"><Codicon name="close" size={18} /></button>
         {panel === "inbox" && <>
@@ -163,9 +168,9 @@ export default function Multiplayer({ embedded = false }: { embedded?: boolean }
         </form></>}
         {panel === "share" && shareTarget && <>
           <h2>Share session</h2><p className="mp-share-title">{shareTarget.name}</p>
-          {members.length > 1 ? <form className="mp-send-form" onSubmit={e => { const values = form(e); void action(async () => { const path = shareTarget.local ? `/local-sessions/${encodeURIComponent(shareTarget.id)}/share` : `/sessions/${shareTarget.id}/send`; const result = await api(path, "POST", values); await refresh(); setPanel(null); useMultiplayerUI.setState({ shareTarget: null }); setNotice(`Shared with ${result.recipientName}. They can reply in this chat.`); }); }}>
+          {members.length > 1 ? <form className="mp-send-form" onSubmit={e => { const values = form(e); void action(async () => { const path = shareTarget.local ? `/local-sessions/${encodeURIComponent(shareTarget.id)}/share` : `/sessions/${shareTarget.id}/send`; const result = await api(path, "POST", values); await refresh(); setPanel(null); useMultiplayerUI.setState({ shareTarget: null }); setNotice(`Shared with ${result.recipientName}. New replies stay in sync.`); }); }}>
             <div className="mp-send-recipient"><span>To</span><select name="userId" aria-label="Share with">{members.filter(user => user.id !== me.user.id).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></div>
-            <div className="mp-send-footer"><span>Same chat. You can both reply.<br />They’ll get an OpenUI alert.</span><button className="mp-primary" disabled={busy}>{busy ? "Sharing…" : "Share"}</button></div>
+            <div className="mp-send-footer"><span>Share once. New replies stay in sync.<br />You can both prompt the agent.</span><button className="mp-primary" disabled={busy}>{busy ? "Sharing…" : "Share"}</button></div>
           </form> : <button className="mp-primary" onClick={() => setPanel("team")}>Invite someone</button>}
           {shareSession && Object.keys(shareSession.sharedWith || {}).length > 0 && <details className="mp-access-details"><summary>Who has access</summary>
             {members.filter(user => shareSession.sharedWith?.[user.id]).map(user => <div key={user.id} className="mp-member"><span>{user.name}</span><button disabled={busy} onClick={() => void action(async () => { await api(`/sessions/${shareSession.id}/shares/${user.id}`, "DELETE"); await refresh(); })}>Remove</button></div>)}

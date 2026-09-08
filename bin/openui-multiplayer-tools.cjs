@@ -8,7 +8,7 @@ const tool = (name, description, properties = {}, required = []) => ({ name, des
 const sessionId = string("The exact visible session ID returned by session_list.");
 const tools = [
   tool("openui_context", "Identify the current OpenUI session so 'this session' is unambiguous. Use before sending a session when its ID is not given. Never guess from another session's title."),
-  tool("openui_send_session", "Share the SAME OpenUI chat with a named teammate, place it on the Shared canvas, and notify their OpenUI inbox. Everyone with access can read and prompt this agent. The agent keeps its current access; other sessions and host file browsing are not opened. Use when the user says 'send this to Mahit'. Never share by default. Omit sessionId to use the current OpenUI session.", {
+  tool("openui_send_session", "Share the SAME OpenUI chat with a named teammate, place it on the Shared canvas, and notify their OpenUI inbox. Share once: future replies keep syncing, including after reconnect. Everyone with access can read and prompt this agent. This does not transfer the agent or project files to their computer. The agent keeps its current access; other sessions and host file browsing are not opened. Use when the user says 'send this to Mahit'. Never share by default. Omit sessionId to use the current OpenUI session.", {
     sessionId: string("Optional exact session ID; defaults to this OpenUI session."),
     with: string("Exact teammate username or member ID, e.g. mahit"),
     message: string("Optional note in their OpenUI notification."),
@@ -44,7 +44,7 @@ async function call(name, args = {}) {
     app: "OpenUI", currentSessionId: currentId || null,
     kind: currentId ? currentId.startsWith("mp-") ? "isolated" : "local" : "unknown",
     sendTool: "openui_send_session",
-    instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Sharing opens the same conversation, and anyone with access can prompt. If currentSessionId is null, ask which session; never guess or use the most recent one.",
+    instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Sharing opens the same conversation and keeps new replies in sync; anyone with access can prompt. Do not resend after each change. The agent still runs on its original computer; project files are not copied. If currentSessionId is null, ask which session; never guess or use the most recent one.",
   };
   if (name === "openui_send_session" && !args.sessionId && !currentId) throw new Error("No current OpenUI session. Ask which session to send, then supply its exact ID from session_list.");
   const auth = identity();

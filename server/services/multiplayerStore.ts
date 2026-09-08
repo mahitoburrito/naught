@@ -95,6 +95,7 @@ export class MultiplayerStore {
   state: State;
   private setupHash?: string;
   private authBusy = false;
+  private listeners = new Set<() => void>();
 
   constructor(readonly directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -118,7 +119,9 @@ export class MultiplayerStore {
     writeFileSync(temp, JSON.stringify(this.state), { mode: 0o600 });
     chmodSync(temp, 0o600);
     renameSync(temp, this.file);
+    for (const listener of this.listeners) listener();
   }
+  subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   user(id: string) { return this.state.users.find(user => user.id === id); }
   authenticate(token: string | undefined) {
     if (!token || token.length > 100) return undefined;
