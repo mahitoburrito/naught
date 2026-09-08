@@ -8,7 +8,7 @@ import { Codicon } from "./Codicon";
 import type { MultiplayerSyncStatus } from "../hooks/useMultiplayerUpdates";
 
 export type CanvasArea = "private" | "shared";
-export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; hostName?: string; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated" | "file" | "folder"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
+export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; hostName?: string; runner?: { generation: number; state: string; hostName: string }; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated" | "file" | "folder"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
 export type ShareTarget = { id: string; name: string; local?: boolean; kind?: "file" | "folder"; path?: string };
 export const isSharedItem = (item: MultiplayerCanvasSession) => item.kind === "file" || item.kind === "folder";
 export const isMultiplayerNode = (node: { type?: string }) => node.type === "multiplayer" || node.type === "multiplayerArea";

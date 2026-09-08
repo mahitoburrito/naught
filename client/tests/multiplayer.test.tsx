@@ -48,8 +48,34 @@ beforeEach(() => {
   useStore.setState({ nodes: [], sessions: new Map(), viewMode: "canvas" });
   useMultiplayerUI.setState({ open: false, inboxOpen: false, activeId: null, shareTarget: null, name: null, unread: 0, area: "private" });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); delete (window as any).electronAPI; });
 async function flush() { await act(async () => { for (let n = 0; n < 10; n++) await Promise.resolve(); }); }
+
+it("a recipient can Run here from the same chat; local sign-in state never changes another account's pane", async () => {
+  const me = { user: { id: "mahit", name: "Mahit", username: "mahit", role: "member" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
+  const sent = { ...privateSession("sent"), permission: "view" as const, area: "shared", hostName: "Ash" };
+  const listeners = new Map<string, (value: any) => void>();
+  const invoke = vi.fn().mockResolvedValue(null);
+  (window as any).electronAPI = { isElectron: true, invoke, on: (channel: string, callback: any) => listeners.set(channel, callback), removeAllListeners: (channel: string) => listeners.delete(channel) };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.endsWith("/sessions") ? [sent] : path.endsWith("/members") ? [me.user] : path.endsWith("/notifications") || path.endsWith("/items") ? [] : path.endsWith("/messages") ? { state: "ready", messages: [{ id: "original", role: "user", text: "Our original idea" }], working: false } : {} })));
+  render(<Multiplayer embedded />); await flush();
+  act(() => useMultiplayerUI.getState().select("sent")); await flush();
+  expect(screen.getByRole("textbox", { name: "Message Codex" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Session options" }));
+  expect(screen.queryByRole("menuitem", { name: "Agent setup" })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Run here" })); await flush();
+  expect(invoke).toHaveBeenCalledWith("runner:run-here", { sessionId: "sent", accountId: "mahit" });
+  act(() => listeners.get("runner:state")!({ sessionId: "sent", accountId: "ash", phase: "sign-in", message: "Another account's code", userCode: "WRONG-CODE" }));
+  expect(screen.queryByText("WRONG-CODE")).toBeNull();
+  act(() => listeners.get("runner:state")!({ sessionId: "sent", accountId: "mahit", phase: "sign-in", message: "Sign into Codex for this local chat.", userCode: "ABCD-EFGH" }));
+  expect(screen.getByText("ABCD-EFGH")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in", exact: true }));
+  expect(invoke).toHaveBeenCalledWith("runner:open-sign-in", { sessionId: "sent", accountId: "mahit" });
+  act(() => listeners.get("runner:state")!({ sessionId: "sent", accountId: "mahit", phase: "ready", message: "This chat now runs on this computer." })); await flush();
+  expect(screen.queryByText("ABCD-EFGH")).toBeNull();
+  expect(screen.getByText("Our original idea")).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Message Codex" })).toBeTruthy();
+});
 
 it("shows a saved handoff alert, opens that shared session, and drops it when access ends", async () => {
   const sent = { ...privateSession("sent"), name: "Fix login", ownerId: "mahit", ownerName: "Mahit", permission: "view" as const, area: "shared" as const, handoff: "Review the button" };

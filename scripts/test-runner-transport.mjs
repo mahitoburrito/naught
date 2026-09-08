@@ -189,3 +189,14 @@ test('the desktop protocol rejects generic processes, paths, wrong hosts, stale 
   for (const extra of [{ sessionId: '../project' }, { sessionId: `mp-${randomUUID()}`, path: '/Users/private' }]) assert.throws(() => runnerCall(call('state', [{ ...binding, ...extra }, 1]), hostId));
   for (const value of [call('process/spawn', [binding, 'cat /private']), call('image', [binding, '../../private']), call('prompt', [{ ...binding, hostId: 'gateway' }, 'Hello', [], 1]), call('prompt', [binding, 'x'.repeat(65000), [], 1]), call('prompt', [binding, 'Hi', [], 0]), { ...call('state', [binding, 1]), url: 'https://remote.test' }, call('stage', [binding, { rollout: 'fake' }, randomUUID()])]) assert.throws(() => runnerCall(value, hostId));
 });
+
+test('a desktop retries an unavailable local runner at startup without another click or login', { timeout: 10000 }, async t => {
+  const f = await fixture(t), connections = new DesktopConnections(join(f.root, 'retry-connections'));
+  connections.open({ origin: f.origin });
+  assert.equal((await connections.forward('/api/multiplayer/login', 'POST', new Headers({ 'Content-Type': 'application/json' }), Buffer.from(JSON.stringify({ username: 'mahit', password })))).status, 200);
+  let starts = 0;
+  const link = new DesktopRunnerConnection({ connections, directory: join(f.root, 'retry-runner'), name: 'Local retry', createHost: identity => { if (++starts === 1) throw new Error('Fixture local runner not ready'); return f.host(identity.id, identity.userId); } });
+  t.after(() => link.close());
+  await until(() => link.snapshot().state === 'connected', 'startup retry', 8000);
+  assert.equal(starts, 2); assert.equal(link.currentHost().userId, f.mahit.user.id);
+});

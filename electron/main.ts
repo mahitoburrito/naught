@@ -1,7 +1,9 @@
 import { app, BrowserWindow, shell, dialog, ipcMain } from "electron";
 import { join } from "path";
+import { hostname } from "os";
 import { existsSync, readFileSync, lstatSync } from "fs";
-import { startServer, configureNativeFileSync, configureDesktopConnections } from "../server/index";
+import { startServer, configureNativeFileSync, configureDesktopConnections, localMultiplayerOrigin } from "../server/index";
+import { DesktopLocalRunners } from "../server/services/desktopLocalRunners";
 import { NativeFileSync, parseKeepLink, type KeepRequest } from "../server/services/nativeFileSync";
 import { DesktopConnections, parseDesktopOpenLink, type DesktopOpenRequest } from "../server/services/desktopConnections";
 import { getActiveSessionCount } from "../server/services/sessionManager";
@@ -32,6 +34,8 @@ const isDev = process.env.NODE_ENV === "development" || !app.isPackaged;
 const linkScheme = process.env.OPENUI_LINK_SCHEME || "openui";
 let fileSync: NativeFileSync | undefined;
 let desktopConnections: DesktopConnections | undefined;
+let localRunners: DesktopLocalRunners | undefined;
+let trustedRendererOrigin: string | undefined;
 const pendingKeeps: KeepRequest[] = [];
 const pendingOpens: DesktopOpenRequest[] = [];
 function handleKeepLink(url: string) {
@@ -84,6 +88,7 @@ function createWindow() {
     ? `http://localhost:${vitePort}`
     : `http://localhost:${serverPort}`;
   const rendererOrigin = new URL(rendererUrl).origin;
+  trustedRendererOrigin = rendererOrigin;
 
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -193,6 +198,18 @@ app.whenReady().then(async () => {
   desktopConnections = new DesktopConnections(process.env.OPENUI_CONNECTIONS_DIR || join(app.getPath("home"), ".openui-connections"));
   configureDesktopConnections(desktopConnections);
   desktopConnections.on("change", value => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desktop:connections", value); });
+  localRunners = new DesktopLocalRunners({
+    connections: desktopConnections,
+    directory: process.env.OPENUI_RUNNERS_DIR || join(app.getPath("home"), ".openui-runners"),
+    name: hostname().replace(/\.local$/, "").slice(0, 100),
+    chooseFolder: async chat => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const result = await dialog.showOpenDialog(mainWindow, { title: `Run ${chat.name} here`, buttonLabel: "Use this folder", properties: ["openDirectory"], message: "People in this chat can ask its agent to read and edit this folder. Choose only the project you want to use." });
+      return result.canceled ? undefined : result.filePaths[0];
+    },
+    openBrowser: url => shell.openExternal(url),
+  });
+  localRunners.on("change", value => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("runner:state", value); });
   fileSync = new NativeFileSync({
     openBrowser: async url => { if (!await desktopConnections!.approveFilePairing(url)) await shell.openExternal(url); },
     notify: notice => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("file-sync:notice", notice); },
@@ -228,6 +245,29 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
+  const trustedRunnerWindow = (event: Electron.IpcMainInvokeEvent) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || new URL(event.senderFrame.url).origin !== trustedRendererOrigin) throw new Error("Untrusted OpenUI window");
+  };
+  ipcMain.handle("runner:state", (event, input) => { trustedRunnerWindow(event); return localRunners!.snapshot(input); });
+  ipcMain.handle("runner:run-here", async (event, input) => {
+    trustedRunnerWindow(event);
+    // Validate IDs before any native cookie lookup. The renderer never supplies
+    // a path, cookie, login URL or receiving host address.
+    localRunners!.snapshot(input);
+    if (!desktopConnections!.active) {
+      const contents = event.sender, origin = await localMultiplayerOrigin();
+      trustedRunnerWindow(event);
+      const readCookie = async () => (await contents.session.cookies.get({ url: trustedRendererOrigin!, name: "openui_multiplayer" }))[0];
+      const cookie = await readCookie();
+      if (!cookie?.expirationDate) throw new Error("Sign into this local OpenUI chat first");
+      await desktopConnections!.adoptLocal({ origin, item: input.sessionId, accountId: input.accountId, cookie: `openui_multiplayer=${cookie.value}`, expiresAt: cookie.expirationDate * 1000 }, async () => {
+        trustedRunnerWindow(event); return (await readCookie())?.value === cookie.value;
+      });
+    }
+    trustedRunnerWindow(event); return localRunners!.start(input);
+  });
+  ipcMain.handle("runner:cancel", (event, input) => { trustedRunnerWindow(event); return localRunners!.cancel(input); });
+  ipcMain.handle("runner:open-sign-in", (event, input) => { trustedRunnerWindow(event); return localRunners!.openSignIn(input); });
   ipcMain.handle("file-sync:state", event => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Untrusted OpenUI window");
     return fileSync?.notice || null;
@@ -294,6 +334,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  void localRunners?.close();
   void fileSync?.stop();
   destroyBrowserView();
   cleanupPRBE();

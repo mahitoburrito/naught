@@ -30,6 +30,7 @@ export class DesktopConnections extends EventEmitter {
   private file: string;
   private authRevision = new Map<string, number>();
   private pendingItem?: string;
+  private selectionRevision = 0;
   constructor(readonly directory: string) {
     super();
     mkdirSync(directory, { recursive: true, mode: 0o700 }); chmodSync(directory, 0o700);
@@ -49,6 +50,19 @@ export class DesktopConnections extends EventEmitter {
   private save() { const temp = this.file + "." + randomUUID(); writeFileSync(temp, JSON.stringify(this.state), { mode: 0o600, flag: "wx" }); renameSync(temp, this.file); }
   get active() { const value = this.state.active && this.state.connections[this.state.active]; return value ? { id: value.id, origin: value.origin } : null; }
   snapshot() { return { enabled: true, active: this.state.active, item: this.pendingItem, connections: Object.values(this.state.connections).map(({ id, origin }) => ({ id, origin })) }; }
+  /** Native main-process only. Adopt the embedded gateway's existing login
+   * after checking its account. No HTTP route accepts cookies or calls this. */
+  async adoptLocal(input: { origin: string; item: string; accountId: string; cookie: string; expiresAt: number }, stillCurrent: () => Promise<boolean>) {
+    const request = desktopOpenRequest(input), url = new URL(request.origin), revision = this.selectionRevision;
+    if (this.active || url.protocol !== "http:" || url.hostname !== "localhost" || !/^mp-[a-f0-9-]{36}$/.test(input.item) || !/^[a-f0-9-]{36}$/.test(input.accountId) || !/^openui_multiplayer=[A-Za-z0-9_-]{43}$/.test(input.cookie) || !Number.isFinite(input.expiresAt) || input.expiresAt <= Date.now()) throw new Error("Use the current local OpenUI sign-in");
+    const response = await fetch(`${request.origin}/api/multiplayer/me`, { headers: { Origin: request.origin, Cookie: input.cookie }, redirect: "error", signal: AbortSignal.timeout(10000) });
+    const me: any = response.ok ? await response.json() : null;
+    if (me?.user?.id !== input.accountId || !await stillCurrent() || this.active || revision !== this.selectionRevision) throw new Error("OpenUI sign-in changed. Open the chat again.");
+    const id = this.id(request.origin);
+    if (!this.state.connections[id] && Object.keys(this.state.connections).length >= 20) throw new Error("Remove an old OpenUI connection first");
+    this.state.connections[id] = { id, origin: request.origin, cookie: input.cookie, expiresAt: Math.min(input.expiresAt, Date.now() + 30 * 86400000) };
+    this.open(request);
+  }
   publishingAccount() {
     const connection = this.connection(), cookie = connection.cookie;
     const check = () => { if (this.state.connections[this.state.active || ""] !== connection || connection.cookie !== cookie) throw new Error("OpenUI sign-in changed. Share again from the chosen account."); };
@@ -66,18 +80,18 @@ export class DesktopConnections extends EventEmitter {
       if (Object.keys(this.state.connections).length >= 20) throw new Error("Remove an old OpenUI connection first");
       this.state.connections[id] = { id, origin: request.origin };
     }
-    this.pendingItem = request.item;
+    this.selectionRevision++; this.pendingItem = request.item;
     this.state.active = id; this.save(); this.emit("change", { ...this.snapshot(), item: request.item });
     return { ...this.snapshot(), item: request.item };
   }
   select(id: unknown) {
     if (id !== null && (typeof id !== "string" || !Object.hasOwn(this.state.connections, id))) throw new Error("OpenUI connection not found");
-    this.pendingItem = undefined;
+    this.selectionRevision++; this.pendingItem = undefined;
     this.state.active = id as string | null; this.save(); this.emit("change", this.snapshot()); return this.snapshot();
   }
   remove(id: string) {
     if (!Object.hasOwn(this.state.connections, id)) throw new Error("OpenUI connection not found");
-    delete this.state.connections[id]; if (this.state.active === id) { this.state.active = null; this.pendingItem = undefined; }
+    this.selectionRevision++; delete this.state.connections[id]; if (this.state.active === id) { this.state.active = null; this.pendingItem = undefined; }
     this.save(); this.emit("change", this.snapshot()); return this.snapshot();
   }
   private connection() {

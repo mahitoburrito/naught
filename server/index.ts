@@ -107,9 +107,11 @@ async function multiplayerPort() {
     const existing = await fetch(`http://localhost:${port}/api/multiplayer/status`, { signal: AbortSignal.timeout(500) });
     if (existing.ok) return port;
   } catch {}
-  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port, localPort: boundPort, nativeSync: nativeFileSync ? true : undefined }).catch(error => { multiplayerRuntime = undefined; throw error; });
+  if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port, localPort: boundPort, nativeSync: nativeFileSync ? true : undefined, nativeRunners: true }).catch(error => { multiplayerRuntime = undefined; throw error; });
   return (await multiplayerRuntime).port;
 }
+/** Trusted native caller; never accepts a browser-supplied credential target. */
+export async function localMultiplayerOrigin() { return `http://localhost:${await multiplayerPort()}`; }
 app.post("/api/multiplayer/open", async (c) => {
   if (desktopConnections?.active) return c.json({ url: desktopConnections.active.origin + "/multiplayer" });
   try { return c.json({ url: multiplayerLocalUrl(await multiplayerPort()) }); }

@@ -12,6 +12,7 @@ export interface SessionRunnerHost {
   id: string;
   name: string;
   userId: string;
+  receiving?: boolean;
   available?(): boolean;
   checkpoint(binding: RunnerBinding, moveId: string): Promise<CodexCheckpoint>;
   stage(binding: RunnerBinding, checkpoint: CodexCheckpoint, moveId: string): Promise<void>;
@@ -151,9 +152,11 @@ export class SessionRunnerCoordinator {
     this.assertAccess(id, userId);
     const grant = this.store.state.grants[id], entry = this.data.sessions[id];
     return { ...this.summary(id), generation: entry?.generation || 1, state: this.summary(id)?.state || "active",
+      hostId: entry?.binding.hostId || "gateway",
       canMove: grant.agent === "codex" && !grant.localSessionId && !grant.paused && entry?.move?.phase !== "stopped" && !!this.hosts.get(entry?.binding.hostId || "gateway") && this.hosts.get(entry?.binding.hostId || "gateway")?.available?.() !== false,
-      targets: [...this.hosts.values()].filter(host => host.userId === userId && host.available?.() !== false).map(({ id, name }) => ({ id, name })),
-      requestId: entry?.move?.userId === userId ? entry.move.requestId : undefined };
+      targets: [...this.hosts.values()].filter(host => host.receiving !== false && host.userId === userId && host.available?.() !== false).map(({ id, name }) => ({ id, name })),
+      requestId: entry?.move?.userId === userId ? entry.move.requestId : undefined,
+      targetHostId: entry?.move?.userId === userId ? entry.move.target.hostId : undefined };
   }
   private finish(id: string, phase: Receipt["state"]) {
     const entry = this.data.sessions[id], move = entry.move!;
@@ -228,7 +231,7 @@ export class SessionRunnerCoordinator {
         return previous;
       }
       const targetHost = this.hosts.get(targetHostId), grant = this.store.state.grants[id];
-      if (!targetHost || targetHost.userId !== userId) throw new MultiplayerError("Choose your own connected computer", 403);
+      if (!targetHost || targetHost.receiving === false || targetHost.userId !== userId) throw new MultiplayerError("Choose your own connected computer", 403);
       if (grant.agent !== "codex" || grant.localSessionId || grant.paused) throw new MultiplayerError("This native session cannot move from its current host yet", 409);
       if (this.moving(id)) {
         if (entry.move!.requestId !== requestId || entry.move!.userId !== userId || entry.move!.target.hostId !== targetHostId) throw new MultiplayerError("This session already has a move to finish", 409);

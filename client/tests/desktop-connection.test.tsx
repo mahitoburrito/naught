@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete (window as any).elect
 it("opens the shared chat in the installed UI and keeps local cards when the connection changes", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const listeners = new Map<string, (...args: any[]) => void>();
-  (window as any).electronAPI = { isElectron: true, on: (name: string, callback: (...args: any[]) => void) => listeners.set(name, callback), removeAllListeners: (name: string) => listeners.delete(name), invoke: vi.fn() };
+  (window as any).electronAPI = { isElectron: true, on: (name: string, callback: (...args: any[]) => void) => listeners.set(name, callback), removeAllListeners: (name: string) => listeners.delete(name), invoke: vi.fn().mockResolvedValue(null) };
   const local = { id: "local-card", type: "agent", position: { x: 52, y: 73 }, data: { label: "My existing local session" } };
   useStore.setState({ nodes: [local], appearanceMode: "light" });
   useMultiplayerUI.setState({ open: false, activeId: null, shareTarget: null });

@@ -278,20 +278,21 @@ export class MultiplayerSandbox {
     });
     return { nativeId: checkpoint.nativeId, path, cwd: "/workspace", sourceCwd: checkpoint.sourceCwd, state: "staged" as const };
   }
-  async remove(id: string) {
+  async remove(id: string, options: { keepHome?: boolean } = {}) {
     const n = sandboxNames(id);
     this.terminals.get(id)?.kill(); this.terminals.delete(id); this.buffers.delete(id);
     await docker(["rm", "-f", n.container, n.proxy]).catch(() => {});
     await docker(["network", "rm", n.network]).catch(() => {});
     // Only these generated per-session volumes are eligible for deletion.
-    await docker(["volume", "rm", n.home, n.workspace]).catch(() => {});
+    const deletedVolumes = options.keepHome ? [n.workspace] : [n.home, n.workspace];
+    await docker(["volume", "rm", ...deletedVolumes]).catch(() => {});
     // Keep the ownership record if cleanup failed, so its owner can retry.
     const [containers, networks, volumes] = await Promise.all([
       docker(["container", "ls", "-a", "--format", "{{.Names}}"]),
       docker(["network", "ls", "--format", "{{.Name}}"]),
       docker(["volume", "ls", "--format", "{{.Name}}"]),
     ]);
-    if (containers.split("\n").some(name => [n.container, n.proxy].includes(name)) || networks.split("\n").includes(n.network) || volumes.split("\n").some(name => [n.home, n.workspace].includes(name))) {
+    if (containers.split("\n").some(name => [n.container, n.proxy].includes(name)) || networks.split("\n").includes(n.network) || volumes.split("\n").some(name => deletedVolumes.includes(name))) {
       throw new MultiplayerError("Some session files could not be deleted. Try deleting the session again.", 409);
     }
   }

@@ -64,6 +64,12 @@ export class LocalRunnerProjects {
     finally { try { unlinkSync(temporary); } catch { /* Renamed, or not created. */ } }
   }
   /** Call only after this computer's owner chooses a folder in the native UI. */
+  selection(sessionId: string): LocalProject | undefined {
+    if (this.failed) throw new MultiplayerError("The local project journal needs recovery", 503);
+    const value = SESSION.test(sessionId) && this.data.selections[sessionId];
+    return value ? { ...checkLocalProject(value) } : undefined;
+  }
+  /** Call only after this computer's owner chooses a folder in the native UI. */
   choose(sessionId: string, path: string) {
     if (!SESSION.test(sessionId)) throw new MultiplayerError("Choose a shared chat");
     if (!this.data.selections[sessionId] && Object.keys(this.data.selections).length >= 100) throw new MultiplayerError("The saved project list is full", 409);
@@ -93,5 +99,9 @@ export class LocalRunnerProjects {
     const plan = SESSION.test(runnerId) && this.data.runners[runnerId];
     if (!plan) throw new MultiplayerError("Choose this shared chat's project on this computer first", 409);
     return { ...checkLocalProject(plan.project) };
+  }
+  sessionForRunner(runnerId: string) {
+    this.validate(runnerId);
+    return this.data.runners[runnerId].sessionId;
   }
 }

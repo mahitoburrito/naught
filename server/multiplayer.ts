@@ -20,6 +20,7 @@ import { MultiplayerDevices } from "./services/multiplayerDevices";
 import { NativeFilePublisher, type NativeSyncOptions } from "./services/nativeFileSync";
 import { SessionRunnerCoordinator, type SessionRunnerHost } from "./services/sessionRunnerCoordinator";
 import { RunnerDevices } from "./services/runnerDevices";
+import { CodexRunnerHost } from "./services/codexRunnerHost";
 import { RunnerTransportHub, RUNNER_SOCKET_PATH, runnerHostId } from "./services/runnerTransport";
 
 const COOKIE = "openui_multiplayer";
@@ -32,12 +33,24 @@ export function multiplayerLocalUrl(port: number) {
 }
 type Client = { userId: string; sessionId: string; token: string; chat?: boolean; updates?: boolean; version?: string; alive?: boolean };
 type Env = { Variables: { user: MultiplayerUser; authenticated: () => boolean } };
-export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; nativeSync?: true | NativeSyncOptions; runnerHosts?: SessionRunnerHost[] } = {}) {
+export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge; nativeSync?: true | NativeSyncOptions; nativeRunners?: boolean; runnerHosts?: SessionRunnerHost[] } = {}) {
   const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
   const items = new SharedItems(store);
   const devices = new MultiplayerDevices(store);
   const sandbox = options.sandbox || new MultiplayerSandbox();
   const runners = new SessionRunnerCoordinator(store, options.runnerHosts);
+  let gatewayRegistered = !!options.runnerHosts?.some(host => host.id === "gateway");
+  function ensureGatewayRunner() {
+    if (!options.nativeRunners || gatewayRegistered) return;
+    const owner = store.state.users.find(user => user.role === "owner");
+    if (!owner) return;
+    // Existing isolated chats can leave the gateway. Receiving always uses a
+    // personal desktop, which owns its native folder choice and local login.
+    const host = new CodexRunnerHost({ id: "gateway", name: `${owner.name}'s computer`, userId: owner.id, directory: join(store.directory, "gateway-runners"), sandbox,
+      prepareWorkspace: async () => { throw new MultiplayerError("Choose your personal desktop to run this chat", 409); } });
+    runners.register(Object.assign(host, { receiving: false })); gatewayRegistered = true;
+  }
+  ensureGatewayRunner();
   const runnerDevices = new RunnerDevices(store);
   const runnerTransport = new RunnerTransportHub(runnerDevices, runners);
   const localChat = options.localChat || new LocalSessionChat(options.localPort || Number(process.env.OPENUI_LOCAL_PORT || 6968));
@@ -394,9 +407,11 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   // its own registered computer; it cannot supply an execution URL or path.
   app.get("/api/multiplayer/sessions/:id/move", c => {
     visibleChat(c.get("user"), c.req.param("id"));
+    ensureGatewayRunner();
     return c.json(runners.status(c.req.param("id"), c.get("user").id));
   });
   app.post("/api/multiplayer/sessions/:id/move", async c => {
+    ensureGatewayRunner();
     const input = await c.req.json();
     if (!input || Object.keys(input).some(key => !["requestId", "hostId"].includes(key))) throw new MultiplayerError("Choose a connected computer");
     return c.json(await runners.move(c.req.param("id"), c.get("user").id, input.requestId, input.hostId, c.get("authenticated")));
@@ -667,7 +682,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   } };
 }
 if (require.main === module) {
-  startMultiplayer({ nativeSync: true }).then(runtime => {
+  startMultiplayer({ nativeSync: true, nativeRunners: true }).then(runtime => {
     console.log(`[multiplayer] http://localhost:${runtime.port}/multiplayer`);
     if (!runtime.store.state.users.length) console.log(`[multiplayer] Owner setup key: ${runtime.store.setupFile}`);
     const stop = () => { void runtime.close().then(() => process.exit(0)); };

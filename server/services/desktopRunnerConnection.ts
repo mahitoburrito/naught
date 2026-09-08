@@ -20,8 +20,11 @@ export class DesktopRunnerConnection extends EventEmitter {
   private closed = false;
   private selected?: string | null;
   private state: "disconnected" | "connecting" | "connected" = "disconnected";
+  private activeIdentity?: { hostId: string; userId: string; origin: string };
+  private retry?: ReturnType<typeof setTimeout>;
+  private retryCount = 0;
   private readonly hosts = new Map<string, Promise<SessionRunnerHost>>();
-  private readonly reconnect = () => { this.revision++; this.client?.close(); this.client = undefined; this.setState("disconnected"); void this.connect(this.revision); };
+  private readonly reconnect = () => { this.revision++; clearTimeout(this.retry); this.retryCount = 0; this.client?.close(); this.client = undefined; this.activeIdentity = undefined; this.setState("disconnected"); void this.connect(this.revision); };
   private readonly changed = () => {
     const selected = this.options.connections.active?.id || null;
     // Opening another chat on the same account must not break an in-flight
@@ -40,6 +43,8 @@ export class DesktopRunnerConnection extends EventEmitter {
     this.changed();
   }
   snapshot() { return { state: this.state }; }
+  /** Trusted native setup only; no cookie or device key is exposed. */
+  currentHost() { return this.state === "connected" && this.activeIdentity ? { ...this.activeIdentity } : undefined; }
   private setState(state: typeof this.state) { this.state = state; this.emit("change", this.snapshot()); }
   private identity(origin: string, userId: string) {
     if (!RUNNER_UUID.test(userId)) throw new Error("Invalid signed-in runner account");
@@ -87,12 +92,18 @@ export class DesktopRunnerConnection extends EventEmitter {
       if (!current()) return;
       if (host.id !== registered.hostId || host.userId !== user.id) throw new Error("The local runner belongs to another account");
       const client = new RunnerDeviceClient({ origin: account.origin, token: value.token, host }); this.client = client;
-      client.on("connected", () => { if (current()) this.setState("connected"); });
+      client.on("connected", () => { if (current()) { this.retryCount = 0; this.activeIdentity = { hostId: host.id, userId: user.id, origin: account.origin }; this.setState("connected"); } });
       client.on("disconnected", () => { if (current()) this.setState("connecting"); }); client.start();
-    } catch { if (current()) this.setState("disconnected"); }
+    } catch {
+      if (current()) {
+        this.setState("disconnected");
+        this.retry = setTimeout(() => { if (current()) void this.connect(revision); }, Math.min(30000, 1000 * 2 ** Math.min(this.retryCount++, 5)));
+        this.retry.unref();
+      }
+    }
   }
   close() {
-    this.closed = true; this.revision++; this.client?.close(); this.client = undefined;
+    this.closed = true; this.revision++; clearTimeout(this.retry); this.client?.close(); this.client = undefined; this.activeIdentity = undefined;
     this.options.connections.off("change", this.changed); this.options.connections.off("credentials", this.credentialsChanged); this.setState("disconnected");
   }
 }
