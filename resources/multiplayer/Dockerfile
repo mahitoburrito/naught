@@ -6,6 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certifi
 COPY proxy.cjs /opt/openui/proxy.cjs
 COPY sandbox-entry.sh /opt/openui/sandbox-entry.sh
 COPY codex-runner.cjs /opt/openui/codex-runner.cjs
+COPY codex-permissions.cjs /opt/openui/codex-permissions.cjs
+COPY codex-requirements.toml /etc/codex/requirements.toml
 RUN chmod 755 /opt/openui/sandbox-entry.sh
 WORKDIR /workspace
 ENTRYPOINT ["/opt/openui/sandbox-entry.sh"]

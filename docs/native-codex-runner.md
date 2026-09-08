@@ -52,8 +52,11 @@ prevents a second service from starting for that container.
 
 Only activation starts this service. It checks the returned native identity,
 working directory and loaded-thread list. It uses the receiver's project and
-the existing fixed network proxy. It keeps the container's `workspace-write`
-policy; the live test executes a real native `exec_command` that changes the
+the existing fixed network proxy. Its [protected workspace profile](native-runner-login-privacy.md)
+also denies agent reads of native login and control files. A real permission
+probe runs before the source retires; checked state is recorded in the local
+journal and older unprotected receiving services cannot accept new prompts.
+The live test executes a real native `exec_command` that changes the
 chosen file. Docker remains the boundary against other host files and networks.
 
 An idle prompt starts a turn. During a running turn, a prompt uses native steer
@@ -77,7 +80,8 @@ The real path checks preserved native history, source retirement, an actual
 write inside the selected project, both members prompting the same active turn,
 a busy move refused without stranding chat,
 the same native service PID after gateway restart, stale generation/thread
-rejection, no general command endpoint, and another checkpoint after continuing.
+rejection, protected login and control paths, refusal of an older unprotected
+record, no general command endpoint, and another checkpoint after continuing.
 The login case checks missing-login/invalid-config refusal, no activation, and no recreation after
 retirement or discard. Both tests clean up their own containers and files.
 

@@ -15,7 +15,7 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const SESSION = /^mp-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const PHASES = ["creating", "staged", "activating", "active", "capturing", "frozen", "retiring", "retired", "discarded"] as const;
 type Phase = typeof PHASES[number];
-type Record = { version: 1; hostId: string; ownerId: string; runnerId: string; role: "adopted" | "received"; phase: Phase; generation: number; containerId?: string; nativeId?: string; path?: string; cwd?: string; creationMove?: string; checkpointHash?: string; captureMove?: string; cancelled: string[] };
+type Record = { version: 1; hostId: string; ownerId: string; runnerId: string; role: "adopted" | "received"; phase: Phase; generation: number; containerId?: string; nativeId?: string; path?: string; cwd?: string; creationMove?: string; checkpointHash?: string; captureMove?: string; permissions?: "openui_shared"; cancelled: string[] };
 export type CodexRunnerProvider = { id: string; requiresOpenaiAuth: boolean; settings: { name: string; base_url: string; wire_api: "responses"; requires_openai_auth: boolean } };
 export interface CodexRunnerHostOptions {
   id: string;
@@ -67,6 +67,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
   private load(id: string): Record | undefined {
     if (!existsSync(this.file(id))) return;
     const record = this.readJSON(this.file(id)) as Record;
+    if (record.permissions !== undefined && record.permissions !== "openui_shared") throw new Error("Invalid saved runner permissions");
     if (record.version !== 1 || record.hostId !== this.id || record.ownerId !== this.userId || record.runnerId !== id || !["adopted", "received"].includes(record.role) || !PHASES.includes(record.phase) || !Number.isSafeInteger(record.generation) || record.generation < 0 || !Array.isArray(record.cancelled) || record.cancelled.length > 256 || record.cancelled.some(value => !UUID.test(value)) || (record.nativeId !== undefined && !UUID.test(record.nativeId)) || (record.containerId !== undefined && !/^[a-f0-9]{64}$/.test(record.containerId)) || (record.creationMove !== undefined && !UUID.test(record.creationMove)) || (record.captureMove !== undefined && !UUID.test(record.captureMove))) throw new Error("Runner record does not match this computer");
     if (["staged", "activating", "active", "capturing", "frozen"].includes(record.phase) && (!record.containerId || !record.nativeId || !record.path || !record.cwd)) throw new Error("Runner binding is incomplete");
     return record;
@@ -105,8 +106,14 @@ export class CodexRunnerHost implements SessionRunnerHost {
     });
   }
   private async service(record: Record, action: string, data: object = {}) {
+    if (record.role === "received" && record.permissions !== "openui_shared") throw new MultiplayerError("This older runner needs the protected shared-session setup before continuing", 409);
+    if (action !== "status") {
+      const status = await this.service(record, "status");
+      if (status?.state !== "active" || status.permissions !== "openui_shared" || status.nativeId !== record.nativeId || status.generation !== record.generation) throw new MultiplayerError("The protected native runner is not ready", 409);
+    }
     const reply = JSON.parse(await this.command(record, ["node", "/opt/openui/codex-runner.cjs", "request"], JSON.stringify({ ...data, action, nativeId: record.nativeId, generation: record.generation })));
     if (reply.error) throw new MultiplayerError(String(reply.error), 409);
+    if (action === "status" && reply.result?.state === "active" && reply.result.permissions !== "openui_shared") throw new MultiplayerError("This older runner needs the protected shared-session setup before continuing", 409);
     return reply.result;
   }
   private cli(action: string[]) {
@@ -157,7 +164,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
       if (!info) { await this.sandbox.create(id, this.options.preferences || { theme: "light", fontSize: 14, instructions: "Use the selected shared project.", model: "" }); info = await this.sandbox.inspectRunner(id); }
       if (!info || (record.containerId && info.Id !== record.containerId)) throw new MultiplayerError("The receiving runner changed", 409);
       record = this.save({ ...record, containerId: info.Id });
-      if (record.phase === "staged") { await this.sandbox.stageCodexCheckpoint(id, checkpoint, { retrySame: true, containerId: info.Id }); return; }
+      if (record.phase === "staged" && record.permissions === "openui_shared") { await this.sandbox.stageCodexCheckpoint(id, checkpoint, { retrySame: true, containerId: info.Id }); return; }
       const project = await this.options.prepareWorkspace(id, checkpoint);
       if (!project || !/^\/workspace(?:\/[^\x00-\x1f]*)?$/.test(project.cwd) || project.cwd.split("/").includes("..")) throw new MultiplayerError("Choose a project inside the receiving runner");
       await this.command(record, ["node", "-e", "const fs=require('fs'),p=fs.realpathSync(process.argv[1]);if(p!=='/workspace'&&!p.startsWith('/workspace/'))throw Error('Project outside runner');if(!fs.statSync(p).isDirectory())throw Error('Project is not a folder');", project.cwd]);
@@ -165,18 +172,21 @@ export class CodexRunnerHost implements SessionRunnerHost {
       // settings before the coordinator retires the source. It starts no agent.
       try { await this.command(record, this.cli(["features", "list"])); }
       catch { throw new MultiplayerError("Check this computer's Codex settings before moving the session", 409); }
+      try { await this.command(record, ["node", "/opt/openui/codex-permissions.cjs", "check", project.cwd]); }
+      catch { throw new MultiplayerError("This computer could not protect the shared session's login and control files", 409); }
       if (!this.options.provider || this.options.provider.requiresOpenaiAuth) {
         try { await this.command(record, this.cli(["login", "status"])); }
         catch { throw new MultiplayerError("Sign into Codex for this receiving workspace before moving the session", 409); }
       }
       const staged = await this.sandbox.stageCodexCheckpoint(id, checkpoint, { retrySame: true, containerId: info.Id });
-      this.save({ ...record, phase: "staged", path: staged.path, cwd: project.cwd });
+      this.save({ ...record, phase: "staged", path: staged.path, cwd: project.cwd, permissions: "openui_shared" });
     });
   }
   activate(binding: RunnerBinding, value: CodexCheckpoint, generation: number, moveId: string) {
     return this.serial(binding, async id => {
       const checkpoint = readCodexCheckpoint(value).checkpoint;
       let record = this.load(id);
+      if (record?.permissions !== "openui_shared") throw new MultiplayerError("Check this receiver's protected setup before activating it", 409);
       if (!record || record.creationMove !== moveId || record.checkpointHash !== checkpoint.sha256 || record.nativeId !== checkpoint.nativeId || !["staged", "activating", "active"].includes(record.phase) || !Number.isSafeInteger(generation) || generation < 2 || (record.generation !== 0 && record.generation !== generation)) throw new MultiplayerError("This receiving generation is no longer allowed to start", 409);
       if (record.phase === "active") { if ((await this.service(record, "status")).state !== "active") throw new MultiplayerError("The receiving Codex needs recovery", 503); return; }
       const config = { nativeId: record.nativeId, path: record.path, cwd: record.cwd, generation, provider: this.options.provider, model: this.options.preferences?.model || undefined };
@@ -233,6 +243,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
     return this.serial(binding, async id => {
       const record = this.load(id);
       if (!record || ["retired", "discarded"].includes(record.phase)) return "stopped";
+      if (record.role === "received" && record.permissions !== "openui_shared") return "unknown";
       if (record.phase === "staged") { try { await this.info(record); return "staged"; } catch { return "unknown"; } }
       if (!["active", "activating"].includes(record.phase) || record.generation !== generation) return "unknown";
       try {

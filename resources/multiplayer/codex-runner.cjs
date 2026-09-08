@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
+const permissions = require('./codex-permissions.cjs');
 const SOCKET = '/tmp/openui-codex-runner.sock';
 const LOCK = '/tmp/openui-codex-runner.lock';
 const CONFIG = '/home/node/.openui-codex-runner.json';
@@ -31,7 +32,7 @@ async function serve() {
   const pending = new Map(), completed = new Set(); let sequence = 0, buffer = '', dead = false, activeTurn = null, version = 0, initialized = false, lastError = '', submitting = 0;
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(process.env.OPENUI_PROXY_IP || '')) throw new Error('Runner proxy is missing');
   const proxy = `http://${process.env.OPENUI_PROXY_IP}:8080`;
-  const child = spawn('codex', ['app-server', '--listen', 'stdio://'], { cwd, env: { ...process.env, HOME: '/home/node', HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, NO_PROXY: 'localhost,127.0.0.1' }, stdio: ['pipe', 'pipe', 'ignore'] });
+  const child = spawn('codex', ['app-server', ...permissions.args(), '--listen', 'stdio://'], { cwd, env: { ...process.env, HOME: '/home/node', CODEX_HOME: '/home/node/.codex', HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, NO_PROXY: 'localhost,127.0.0.1' }, stdio: ['pipe', 'pipe', 'ignore'] });
   const fail = message => { dead = true; lastError = message; for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error(message)); } pending.clear(); };
   child.on('error', () => fail('Codex could not start'));
   child.on('exit', () => fail('Codex stopped; reconnect the runner'));
@@ -72,8 +73,9 @@ async function serve() {
       if (!account.account) throw new Error('Sign into Codex on the receiving computer first');
     }
     const provider = config.provider ? { modelProvider: config.provider.id, config: { [`model_providers.${config.provider.id}`]: config.provider.settings } } : { modelProvider: 'openai' };
-    const resumed = await rpc('thread/resume', { ...provider, ...(config.model ? { model: config.model } : {}), threadId: config.nativeId, path: config.path, cwd, runtimeWorkspaceRoots: [cwd], sandbox: 'workspace-write', approvalPolicy: 'never', excludeTurns: true });
+    const resumed = await rpc('thread/resume', { ...provider, config: { ...provider.config, ...permissions.config() }, ...(config.model ? { model: config.model } : {}), threadId: config.nativeId, path: config.path, cwd, runtimeWorkspaceRoots: [cwd], permissions: permissions.PROFILE, approvalPolicy: 'never', excludeTurns: true });
     if (resumed.thread.id !== config.nativeId || resumed.cwd !== cwd || resumed.modelProvider !== (config.provider?.id || 'openai')) throw new Error('Codex resumed a different native session or provider');
+    if (resumed.activePermissionProfile?.id !== permissions.PROFILE || resumed.approvalPolicy !== 'never') throw new Error('Codex did not enforce the shared-session permission profile');
     const loaded = await rpc('thread/loaded/list');
     if (loaded.data.length !== 1 || loaded.data[0] !== config.nativeId) throw new Error('This runner must own exactly one native thread');
     initialized = true;
@@ -82,7 +84,7 @@ async function serve() {
   let tail = Promise.resolve(); const requests = new Map();
   async function action(input) {
     if (!input || input.nativeId !== config.nativeId || input.generation !== config.generation) throw new Error('This request belongs to an old or different runner');
-    if (input.action === 'status') return { state: dead ? 'stopped' : initialized ? 'active' : 'starting', nativeId: config.nativeId, generation: config.generation, modelProvider: config.provider?.id || 'openai', working: !!activeTurn, version, pid: process.pid, error: dead ? lastError : undefined };
+    if (input.action === 'status') return { state: dead ? 'stopped' : initialized ? 'active' : 'starting', nativeId: config.nativeId, generation: config.generation, modelProvider: config.provider?.id || 'openai', permissions: initialized ? permissions.PROFILE : undefined, working: !!activeTurn, version, pid: process.pid, error: dead ? lastError : undefined };
     await ready;
     if (dead) throw new Error(lastError);
     if (input.action === 'transcript') {

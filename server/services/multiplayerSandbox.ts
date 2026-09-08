@@ -62,7 +62,7 @@ export class MultiplayerSandbox {
         "require('fs').writeFileSync('/workspace/HANDOFF.md',Buffer.from(process.argv[1],'base64'));", Buffer.from(handoff).toString("base64")]);
       if (agent) {
         if (!["claude", "codex"].includes(agent) || (prefs.model && !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(prefs.model))) throw new MultiplayerError("Invalid agent defaults");
-        const command = `${agent}${prefs.model ? ` --model '${prefs.model}'` : ""}`;
+        const command = `${agent === "codex" ? "node /opt/openui/codex-permissions.cjs run" : agent}${prefs.model ? ` --model '${prefs.model}'` : ""}`;
         await docker(["exec", "--user=1000:1000", n.container, "tmux", "send-keys", "-t", "workspace", "-l", command]);
         await docker(["exec", "--user=1000:1000", n.container, "tmux", "send-keys", "-t", "workspace", "Enter"]);
       }

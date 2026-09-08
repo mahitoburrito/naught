@@ -61,8 +61,9 @@ chat sockets keep their 128 KB limit. Images remain bounded at 20 MB; transcript
 results at 8 MB. Each connection permits at most eight pending calls. This
 version buffers a bounded checkpoint envelope rather than streaming chunks.
 
-The local adapter supplies isolation; the transport is not a sandbox. Native
-generation checks and durable move IDs remain enforced by `CodexRunnerHost`.
+The local adapter supplies isolation; the transport is not a sandbox.
+Codex runners also enforce [login and control-path read denials](native-runner-login-privacy.md).
+Generation checks and durable move IDs remain enforced by `CodexRunnerHost`.
 An already accepted operation may finish after the link drops. Queued calls
 from an old socket cannot begin after reconnecting. The coordinator must still
 receive positive stop confirmation before starting another runner.

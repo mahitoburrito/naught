@@ -1,0 +1,11 @@
+# Fixed inside the read-only image. Project/user config cannot reopen these
+# paths or choose an unsandboxed profile while managed read denials apply.
+[permissions.filesystem]
+deny_read = [
+  "/home/node/.codex/auth.json",
+  "/proc",
+  "/tmp/openui-codex-runner.sock",
+  "/tmp/openui-codex-runner.lock",
+  "/home/node/.openui-codex-runner.json",
+  "/home/node/.openui-permissions-probe",
+]
