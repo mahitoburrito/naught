@@ -13,6 +13,7 @@ import { startMultiplayer } from '../dist/electron/server/multiplayer.js';
 import { MultiplayerSandbox } from '../dist/electron/server/services/multiplayerSandbox.js';
 import { NativeFileSync } from '../dist/electron/server/services/nativeFileSync.js';
 import { SeedRPC, offline } from './fixtures/native-sign-in.mjs';
+import { packagedDesktop } from './fixtures/packaged-desktop.mjs';
 
 const repo = resolve(import.meta.dirname, '..'), root = await mkdtemp(join(tmpdir(), 'openui-run-here-ui-'));
 const exec = promisify(execFile), sandbox = new MultiplayerSandbox(), sourceId = `mp-${randomUUID()}`;
@@ -23,6 +24,7 @@ const port = await freePort(), debugPort = await freePort(), base = `http://loca
 const artifacts = resolve(process.env.OPENUI_TEST_ARTIFACTS || join(root, 'evidence')); await mkdir(artifacts, { recursive: true });
 let project = join(root, 'Mahit project'); await mkdir(project); await writeFile(join(project, 'plan.md'), 'My chosen local project.');
 const binary = process.env.OPENUI_TEST_SYNCTHING_BINARY, nativeSync = binary ? { binary: async () => binary, transport: { loopbackOnly: true, peerAddresses: {} } } : undefined;
+const packaged = process.env.OPENUI_TEST_APP_BUNDLE ? await packagedDesktop(process.env.OPENUI_TEST_APP_BUNDLE, process.env.OPENUI_TEST_APP_SOURCE || repo, root) : undefined;
 let gateway, seed, child, socket, sync, syncTimer, syncStopped = false, syncUpdate, sourceProject, logs = '';
 const ids = new Set([sourceId]);
 async function until(label, fn, timeout = 60000) { const end = Date.now() + timeout; while (Date.now() < end) { if (await fn()) return; await new Promise(r => setTimeout(r, 150)); } throw new Error(label); }
@@ -55,12 +57,13 @@ try {
     await update();
     const loop = async () => { syncUpdate = update(); await syncUpdate; if (!syncStopped) syncTimer = setTimeout(loop, 500); }; syncTimer = setTimeout(loop, 500);
   }
-  const nativeFixture = join(root, 'native.cjs');
+  const nativeFixture = packaged?.fixture || join(root, 'native.cjs');
   // Hooks exist only in this disposable test entry point. Production IPC still
   // receives IDs only; the real native chooser's explanation is asserted.
   await writeFile(nativeFixture, `const {app,dialog}=require('electron');
 const fs=require('fs'),path=require('path'),cp=require('child_process'),util=require('util'),exec=util.promisify(cp.execFile);
-const repo=${JSON.stringify(repo)},root=${JSON.stringify(root)};app.setPath('userData',path.join(root,'profile'));
+const repo=${JSON.stringify(packaged?.codeRoot || repo)},root=${JSON.stringify(root)};app.setPath('userData',path.join(root,'profile'));
+fs.writeFileSync(path.join(root,'packaged-state.json'),JSON.stringify({isPackaged:app.isPackaged,appPath:app.getAppPath(),resourcesPath:process.resourcesPath,userData:app.getPath('userData')}));
 app.on('browser-window-created',(_event,window)=>window.webContents.on('devtools-opened',()=>window.webContents.closeDevTools()));
 (async()=>{const {offline}=await import(${JSON.stringify(new URL('./fixtures/native-sign-in.mjs', import.meta.url).href)});
 dialog.showOpenDialog=async(_window,options)=>{if(!options.message.includes('read and edit this folder')||options.properties.join(',')!=='openDirectory')throw Error('Missing native folder scope');if(${!!binary}&&options.defaultPath!==${JSON.stringify(project)})throw Error('The synced project was not suggested');fs.appendFileSync(path.join(root,'picker-calls'),'picked\\n');return{canceled:false,filePaths:[${JSON.stringify(project)}]}};
@@ -70,7 +73,8 @@ const prbe=require(path.join(repo,'dist/electron/electron/prbe.js'));prbe.initPR
 require(path.join(repo,'dist/electron/electron/main.js'));
 })().catch(e=>{console.error(e.message);app.exit(1)});`, { mode: 0o600 });
   const env = { ...process.env, PORT: String(port), VITE_PORT: String(port), OPENUI_MULTIPLAYER_PORT: String(gateway.port), OPENUI_DATA_DIR: join(root, 'data'), OPENUI_CONTROL_DIR: join(root, 'control'), OPENUI_MULTIPLAYER_DIR: join(root, 'local-gateway'), OPENUI_NATIVE_SYNC_DIR: join(root, 'sync'), OPENUI_CONNECTIONS_DIR: join(root, 'connections'), OPENUI_RUNNERS_DIR: join(root, 'runners'), LAUNCH_CWD: root, OPENUI_DISABLE_AUTO_UPDATE: 'true', OPENUI_LINK_SCHEME: 'openui-run-here-test', PRBE_API_KEY: '' }; delete env.ELECTRON_RUN_AS_NODE;
-  child = spawn(join(repo, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), [nativeFixture, `--remote-debugging-port=${debugPort}`], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  await packaged?.seal();
+  child = spawn(packaged?.executable || join(repo, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), [...(packaged ? [] : [nativeFixture]), `--remote-debugging-port=${debugPort}`], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   for (const stream of [child.stdout, child.stderr]) stream.on('data', b => logs += b);
   let page;
   await until('Native renderer did not open', async () => { try { page = (await fetch(`http://localhost:${debugPort}/json/list`).then(r => r.json())).find(p => p.type === 'page' && p.url.startsWith(base)); return !!page; } catch { return false; } });
@@ -80,6 +84,8 @@ require(path.join(repo,'dist/electron/electron/main.js'));
   const cdp = (method, params = {}) => new Promise((resolve, reject) => { const id = ++sequence, timer = setTimeout(() => { pending.delete(id); reject(new Error('Desktop command timed out')); }, 15000); pending.set(id, { resolve, reject, timer }); socket.send(JSON.stringify({ id, method, params })); });
   const evaluate = async expression => { const r = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.text); return r.result.value; };
   await until('Native page did not finish loading', async () => { try { return await evaluate(`location.origin===${JSON.stringify(base)} && document.readyState==='complete' && !!window.electronAPI`); } catch { return false; } });
+  const packagedState = JSON.parse(await readFile(join(root, 'packaged-state.json'), 'utf8'));
+  if (packaged) assert.equal(packagedState.isPackaged, true, 'the real packaged executable takes production startup paths');
   assert.equal(await evaluate(`fetch('/api/multiplayer/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'mahit',password:${JSON.stringify(password)}})}).then(r=>r.status)`), 200);
   await evaluate(`localStorage.setItem('openui-desktop-ui-state',JSON.stringify({...JSON.parse(localStorage.getItem('openui-desktop-ui-state')||'{}'),appearanceMode:'light',sessionListOpen:false}));location.reload()`);
   await until('Signed-in local canvas did not load', async () => { try { return await evaluate(`!!window.electronAPI && document.documentElement.dataset.theme==='light'`); } catch { return false; } });
@@ -115,6 +121,7 @@ require(path.join(repo,'dist/electron/electron/main.js'));
   }
   await writeFile(join(artifacts, 'run-here-local-chat.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
   const result = { localCookieAdopted: true, nativeMenu: menu, samePublicSession: sourceId, sameNativeThread: started.thread.id, selectedProjectWritten: true, initialFolderChoices: 1, sharedFolderSuggested: !!sync, nativeEditSyncedBack: !!sync, ongoingFileStatusVerified: !!sync, provider: 'scripted loopback; fake login; no paid requests', limitations: ['One Mac with isolated containers', 'Native folder dialog selection is scripted', 'Real sync manager snapshot supplied through a private fixture bridge when enabled', 'No real provider device-code login tested'] };
+  if (packaged) Object.assign(result, { packaged: { ...packaged.evidence, isPackaged: packagedState.isPackaged, profileIsolated: packagedState.userData === join(root, 'profile') } });
   await writeFile(join(artifacts, 'run-here-desktop-evidence.json'), JSON.stringify(result, null, 2)); console.log(JSON.stringify(result));
   if (process.env.OPENUI_KEEP_TEST_PREVIEW === 'true') {
     if (sync) { sync = new NativeFileSync(sync.options); await sync.restore(); await until('Live preview file sync did not return', () => evaluate(`document.querySelector('.mp-local-project')?.textContent.includes('Live sync · saved edits go both ways')`)); }
