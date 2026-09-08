@@ -7,6 +7,7 @@ import { homedir } from "os";
 import type { Session, DetectedRepo } from "../types";
 import { loadBuffer, loadState, saveState } from "./persistence";
 import { generateSessionTitle } from "./titleGenerator";
+import { assertLocalChatWritable, localChatBlocked } from "./localChatFence";
 
 const execAsync = promisify(execCb);
 
@@ -453,6 +454,8 @@ export async function createSession(params: {
     beforeStart,
   } = params;
 
+  assertLocalChatWritable(sessionId);
+
   let workingDir = originalCwd;
   let worktreePath: string | undefined;
   let mainRepoPath: string | undefined;
@@ -512,6 +515,7 @@ export async function createSession(params: {
   if (beforeStart) {
     await beforeStart(workingDir);
   }
+  assertLocalChatWritable(sessionId);
 
   // Use the user's default shell and spawn as login shell to source their profile
   const shell = process.platform === "win32"
@@ -584,13 +588,13 @@ export async function createSession(params: {
 
   const writePromptAfter = (text: string, delay: number) => {
     setTimeout(() => {
-      if (session.pty !== ptyProcess) return;
+      if (session.pty !== ptyProcess || localChatBlocked(sessionId)) return;
       const terminalText = text.includes("\n")
         ? `\x1b[200~${text}\x1b[201~`
         : text;
       ptyProcess.write(terminalText);
       setTimeout(() => {
-        if (session.pty === ptyProcess) ptyProcess.write("\r");
+        if (session.pty === ptyProcess && !localChatBlocked(sessionId)) ptyProcess.write("\r");
       }, 80);
     }, delay);
   };
@@ -732,6 +736,7 @@ export async function createSession(params: {
   const finalCommand = injectPluginDir(command, agentId);
   log(`[pty-write] Writing command: ${finalCommand}`);
   setTimeout(() => {
+    if (session.pty !== ptyProcess || localChatBlocked(sessionId)) return;
     ptyProcess.write(`${finalCommand}\r`);
     commandLaunched = true;
     scheduleStartupInputs();
@@ -742,6 +747,7 @@ export async function createSession(params: {
 }
 
 export function deleteSession(sessionId: string) {
+  assertLocalChatWritable(sessionId);
   const session = sessions.get(sessionId);
   if (!session) return false;
 

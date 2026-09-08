@@ -17,6 +17,9 @@ This is implemented and tested with isolated accounts on one Mac. Two physical
 computers, phone/WAN, real login refresh, full attachment/compaction fidelity,
 Claude and legacy host PTY moves still need verification or implementation.
 The handoff requirements below describe the full target, including those gaps.
+The [local Codex capture helper](local-codex-capture.md) now passes a real
+local-PTY-to-isolated-project continuation test; its ordinary Share orchestration
+is still pending.
 
 The current sharing flow says **Share once. This chat stays connected.** It shows
 **Live chat · replies update automatically**, reconnects automatically and identifies the host computer.

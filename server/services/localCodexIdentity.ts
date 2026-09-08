@@ -7,7 +7,7 @@ const exec = promisify(execFile);
 const UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const ROLLOUT = new RegExp(`^rollout-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-(${UUID})\\.jsonl$`);
 const PREFIX_LIMIT = 1024 * 1024;
-export type LocalProcess = { pid: number; parent: number; started: string };
+export type LocalProcess = { pid: number; parent: number; started: string; state?: string };
 export type LocalOpenFile = { pid: number; command: string; fd: string; type: string; inode: string; path: string };
 export type LocalCodexIdentity = { nativeId: string; path: string; writer: LocalProcess; device: number; inode: number };
 export interface LocalProcessInspector {
@@ -19,11 +19,11 @@ export interface LocalProcessInspector {
  * Never inspect environment variables or scan the user's Codex home. */
 export const localProcessInspector: LocalProcessInspector = {
   async processes() {
-    const { stdout } = await exec("/bin/ps", ["-axo", "pid=,ppid=,lstart="], { timeout: 3000, maxBuffer: 2 * 1024 * 1024, env: { LC_ALL: "C" } });
+    const { stdout } = await exec("/bin/ps", ["-axo", "pid=,ppid=,stat=,lstart="], { timeout: 3000, maxBuffer: 2 * 1024 * 1024, env: { LC_ALL: "C" } });
     return stdout.split("\n").filter(line => line.trim()).map(line => {
-      const row = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+      const row = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
       if (!row) throw new Error("Could not identify the local agent processes");
-      return { pid: Number(row[1]), parent: Number(row[2]), started: row[3] };
+      return { pid: Number(row[1]), parent: Number(row[2]), state: row[3], started: row[4] };
     });
   },
   async files(pids) {
@@ -52,7 +52,7 @@ export const localProcessInspector: LocalProcessInspector = {
   },
 };
 
-function tree(rows: LocalProcess[], root: number) {
+export function localProcessTree(rows: LocalProcess[], root: number) {
   const selected = new Map<number, LocalProcess>();
   const first = rows.find(row => row.pid === root); if (!first) return selected;
   selected.set(root, first);
@@ -96,9 +96,9 @@ function metadata(file: LocalOpenFile) {
  * the file again before capturing history. */
 export async function findLiveCodexTranscript(ptyPid: number, inspector: LocalProcessInspector = localProcessInspector): Promise<LocalCodexIdentity | null> {
   if (!Number.isSafeInteger(ptyPid) || ptyPid < 2) return null;
-  const before = tree(await inspector.processes(), ptyPid);
-  if (!before.size) return null;
-  const files = await inspector.files([...before.keys()]), candidates = new Map<string, LocalCodexIdentity>();
+  const before = localProcessTree(await inspector.processes(), ptyPid);
+  if (!before.size || before.get(ptyPid)?.state?.includes("Z")) return null;
+  const files = await inspector.files([...before.values()].filter(p => !p.state?.includes("Z")).map(p => p.pid)), candidates = new Map<string, LocalCodexIdentity>();
   for (const file of files) {
     const writer = before.get(file.pid), match = ROLLOUT.exec(basename(file.path));
     if (!writer || !match || !/^codex(?:$|[-_])/.test(file.command)) continue;
@@ -115,7 +115,7 @@ export async function findLiveCodexTranscript(ptyPid: number, inspector: LocalPr
     candidates.set(`${file.pid}:${nativeId}`, { nativeId, path: file.path, writer, device: meta.device, inode: meta.inode });
   }
   if (candidates.size !== 1) return null;
-  const after = tree(await inspector.processes(), ptyPid), result = [...candidates.values()][0];
+  const after = localProcessTree(await inspector.processes(), ptyPid), result = [...candidates.values()][0];
   if (!sameProcess(before.get(ptyPid)!, after.get(ptyPid)) || !sameProcess(result.writer, after.get(result.writer.pid))) return null;
   // A changed ancestor also invalidates the path from this terminal to writer.
   for (let pid = result.writer.pid; pid !== ptyPid;) {

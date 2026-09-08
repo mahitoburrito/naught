@@ -1,4 +1,5 @@
 import { submitSessionChat } from "./services/chatSubmission";
+import { localChatBlocked } from "./services/localChatFence";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { createServer, IncomingMessage } from "http";
@@ -326,6 +327,7 @@ export async function startServer(): Promise<number> {
               break;
             }
             case "input":
+              if (localChatBlocked(sessionId)) { ws.send(JSON.stringify({ type: "chat-input-error", message: "This chat is moving. Continue when it reconnects." })); break; }
               if (session.pty) {
                 session.pty.write(msg.data);
                 session.lastInputTime = Date.now();

@@ -3,6 +3,7 @@ import { submitSessionChat } from "../services/chatSubmission";
 import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatImages } from "../services/chatAttachments";
 import { parseClaudeConversation, parseCodexConversation } from "../services/chatTranscript";
 import { findLiveCodexTranscript, type LocalCodexIdentity } from "../services/localCodexIdentity";
+import { localChatBlocked } from "../services/localChatFence";
 import { Hono } from "hono";
 import * as pty from "node-pty";
 import {
@@ -2153,6 +2154,7 @@ apiRoutes.post("/sessions", async (c) => {
 
 apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
   const sessionId = c.req.param("sessionId");
+  if (localChatBlocked(sessionId)) return c.json({ error: "This chat is moving. Continue when it reconnects." }, 409);
   const session = sessions.get(sessionId);
   if (!session) return c.json({ error: "Session not found" }, 404);
   if (session.pty) return c.json({ error: "Session already running" }, 400);
@@ -2241,6 +2243,7 @@ apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
 
   const finalCommand = injectPluginDir(session.command, session.agentId);
   setTimeout(() => {
+    if (session.pty !== ptyProcess || localChatBlocked(sessionId)) return;
     ptyProcess.write(`${finalCommand}\r`);
   }, 300);
 
@@ -2270,6 +2273,7 @@ apiRoutes.patch("/sessions/:sessionId", async (c) => {
 
 apiRoutes.delete("/sessions/:sessionId", (c) => {
   const sessionId = c.req.param("sessionId");
+  if (localChatBlocked(sessionId)) return c.json({ error: "Finish or cancel this chat's handoff first." }, 409);
   const success = deleteSession(sessionId);
 
   if (success) {
@@ -2282,6 +2286,7 @@ apiRoutes.delete("/sessions/:sessionId", (c) => {
 // Soft delete - marks session for deletion, actual delete after timeout
 apiRoutes.post("/sessions/:sessionId/soft-delete", (c) => {
   const sessionId = c.req.param("sessionId");
+  if (localChatBlocked(sessionId)) return c.json({ error: "Finish or cancel this chat's handoff first." }, 409);
   const session = sessions.get(sessionId);
   if (!session) return c.json({ error: "Session not found" }, 404);
 
@@ -2475,6 +2480,7 @@ function quoteUploadPath(path: string): string {
 
 apiRoutes.post("/sessions/:sessionId/upload", async (c) => {
   const sessionId = c.req.param("sessionId");
+  if (localChatBlocked(sessionId)) return c.json({ error: "This chat is moving. Add files when it reconnects." }, 409);
   const session = sessions.get(sessionId);
   if (!session) return c.json({ error: "Session not found" }, 404);
 
@@ -2532,6 +2538,7 @@ apiRoutes.post("/sessions/:sessionId/upload", async (c) => {
   // Inject the saved paths into the PTY so the agent sees them as an attachment.
   // No trailing Enter — the user types their question and submits themselves.
   if (saved.length > 0 && session.pty) {
+    if (localChatBlocked(sessionId)) return c.json({ error: "The files were saved, but this chat started moving before they could be added.", saved, skipped, uploadDir }, 409);
     const injection = saved.map((p) => `${quoteUploadPath(p)} `).join("");
     session.pty.write(injection);
     session.lastInputTime = Date.now();
