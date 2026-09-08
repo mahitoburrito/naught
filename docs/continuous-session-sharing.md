@@ -25,6 +25,12 @@ Entangle is an export/import building block, not the name of a second interface
 or a promise of continuous sync by itself. OpenUI owns the lasting share and
 live updates; a compatible checkpoint importer would handle a deliberate move.
 
+In the UI, call the continuing connection **Live sync**. Share once; no repeated
+exports or invites after an edit. A browser has a **Live preview**; after **Keep
+in sync**, the desktop has a local copy whose saved edits travel both ways.
+An offline computer shows a waiting message and catches up on reconnect.
+Example: Mahit saves `plan.md` twice; both edits arrive without another Share.
+
 ## The experience
 
 1. A session starts private in the existing OpenUI.

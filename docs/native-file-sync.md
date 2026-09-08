@@ -138,16 +138,35 @@ Public discovery and relays are configured. Two physical machines, WAN recovery
 and a stable public gateway address still need integration verification. A
 temporary tunnel address changing is not covered by the same-origin restart test.
 
-The shared file pane now shows account-scoped local connection/conflict state.
-Its single action becomes **Open local copy** or **Reconnect sync**. "Saved edits
-sync both ways" describes ongoing sync, not proof that every file has arrived.
+The shared file pane shows account-scoped connection/conflict state in one line:
+**Live sync · saved edits go both ways**. Its single action becomes **Open local
+copy**. When all of this item's other copies are offline, it says **Waiting for
+another copy · sync resumes when it connects**. Some offline copies produce a
+quiet catch-up message; a temporary service failure says **Reconnecting
+automatically**. Neither asks the user to share again. Only a stopped/expired
+connection offers **Reconnect sync**.
+
+The helper reads Syncthing's `system/connections` once per cycle and counts only
+the current item's authorized peers. A different shared item being online cannot
+make this one look connected. Counts are not delivery acknowledgements: **Live
+sync** means the ongoing connection is available, not that every file has arrived.
+A stopped helper immediately reports disconnected. The file pane and desktop
+notice use the same labels; details explain saved edits, offline catch-up and the
+chosen file/folder boundary. Chat sync and moving an agent remain separate.
+
+The status change passed 54 client checks and all four native-sync checks, with
+real engines and no skipped tests. These include an offline recipient, automatic
+catch-up and a private item's status staying separate from an online shared item.
+The packaged desktop also passed sharing in both directions and showed the new
+label in the existing canvas. See the [desktop evidence](../../../openui-research/multiplayer-sync/ongoing-sync-desktop-evidence.json)
+and [file view](../../../openui-research/multiplayer-sync/ongoing-sync-native-file.png).
+This used fake accounts and a simulated chat agent on one Mac.
 
 Members can publish their own local items through the same Share action. The
 gateway keeps a separate checked copy and transport identity per publishing
 account. See [sharing back](shared-items.md#sharing-back-from-another-desktop).
 
-Next: persistent card-level conflict/reconnect state and explicit publisher
-reconnection after device removal/expiry.
+Next: explicit publisher reconnection after device removal/expiry.
 Session/agent checkpoint handoff, enforced tool/file
 isolation and a distributable personal UI extension system remain separate unfinished
 parts of the larger multiplayer goal.

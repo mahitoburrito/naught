@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { fileSyncLabels } from "../lib/fileSyncStatus";
 type Notice = { state: string; text: string; key?: string; path?: string };
 
 export function NativeSyncNotice() {
@@ -32,13 +33,6 @@ export function NativeSyncNotice() {
     return () => { disposed = true; controller.abort(); clearInterval(timer); };
   }, [notice?.key, notice?.path]);
   if (!notice) return null;
-  const labels: Record<string, string> = {
-    reconnecting: "Waiting for the connection. Your saved copy stays here.",
-    disconnected: "Sync stopped. Open the shared item to reconnect.",
-    unshared: "Sharing ended. Your saved copy stays here; new changes no longer sync.",
-    conflict: "Both copies changed. Your edits are kept for review.",
-    blocked: "Some files could not sync. Your saved copy stays here.",
-  };
   const needsAttention = notice.state === "error" || ["conflict", "blocked"].includes(syncState);
-  return <div className="mp mp-embedded"><div className="mp-handoff-toast" style={{ top: 62, bottom: "auto" }} role={needsAttention ? "alert" : "status"}><div><strong>{needsAttention ? "File sync needs attention" : "Keep in sync"}</strong><span>{labels[syncState] || notice.text}</span></div><button aria-label="Dismiss file sync notice" onClick={() => setNotice(null)}>×</button></div></div>;
+  return <div className="mp mp-embedded"><div className="mp-handoff-toast" style={{ top: 62, bottom: "auto" }} role={needsAttention ? "alert" : "status"}><div><strong>{needsAttention ? "File sync needs attention" : "File sync"}</strong><span>{fileSyncLabels[syncState] || notice.text}</span></div><button aria-label="Dismiss file sync notice" onClick={() => setNotice(null)}>×</button></div></div>;
 }

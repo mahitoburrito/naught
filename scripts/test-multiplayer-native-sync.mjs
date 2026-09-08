@@ -44,8 +44,11 @@ test('real supervised engines sync chosen working copies both ways, recover afte
     peers[a.engine.deviceId] = [`tcp://127.0.0.1:${a.engine.syncPort}`]; peers[b.engine.deviceId] = [`tcp://127.0.0.1:${b.engine.syncPort}`];
     await a.keep(folder.id, chosen); const received = await b.keep(folder.id);
     await a.keep(file.id, brief); const receivedFile = await b.keep(file.id);
-    a.start(); b.start();
+    a.start();
+    await eventually('configured share waits for the other computer', () => a.keptItems().find(item => item.id === folder.id)?.syncState === 'waiting');
+    b.start();
     await eventually('initial working copy', async () => await content(join(received, 'plan.md')) === 'Ash initial');
+    await eventually('status sees the other copy online', () => [a, b].every(client => client.keptItems().find(item => item.id === folder.id)?.syncState === 'connected'));
     assert.equal(await content(join(received, '.env')), null); assert.equal(await content(join(received, 'private.txt')), null);
     await eventually('chosen file without its parent', async () => await content(receivedFile) === 'One chosen file');
     assert.equal(await content(join(receivedFile, '..', 'private-sibling.txt')), null);
@@ -56,12 +59,15 @@ test('real supervised engines sync chosen working copies both ways, recover afte
     await writeFile(join(chosen, 'later.md'), 'Added later');
     await eventually('later addition without sharing again', async () => await content(join(received, 'later.md')) === 'Added later');
     await b.stop();
+    assert.equal(b.keptItems().find(item => item.id === folder.id)?.syncState, 'disconnected', 'a stopped helper must not still claim live sync');
+    await eventually('sender notices the recipient went offline', () => a.keptItems().find(item => item.id === folder.id)?.syncState === 'waiting');
     await writeFile(join(chosen, 'offline.md'), 'Written while disconnected');
     b = new SharedSyncClient({ binary, directory: join(root, 'mahit-device'), incomingDirectory: join(root, 'mahit-incoming'), loopbackOnly: true, peerAddresses: peers });
     // Transport can discover a changed listening address without re-pairing.
     await b.engine.start(); peers[b.engine.deviceId] = [`tcp://127.0.0.1:${b.engine.syncPort}`]; await b.engine.stop();
     b.start();
     await eventually('persistent identity and offline catch-up', async () => await content(join(received, 'offline.md')) === 'Written while disconnected');
+    await eventually('connection returns without another share', () => [a, b].every(client => client.keptItems().find(item => item.id === folder.id)?.syncState === 'connected'));
     await unlink(join(received, 'later.md'));
     await eventually('recipient deletion reached source', async () => await content(join(chosen, 'later.md')) === null);
     await api(ash, `/items/${folder.id}/shares/${mahit.user.id}`, 'DELETE');
@@ -69,6 +75,7 @@ test('real supervised engines sync chosen working copies both ways, recover afte
       const folders = await a.engine.request('config/folders');
       return folders.find(value => value.id === folder.id)?.devices.length === 1 && !b.status.items[folder.id];
     });
+    await eventually('another item being online does not mark a private folder connected', () => a.keptItems().find(item => item.id === folder.id)?.syncState === 'waiting' && a.keptItems().find(item => item.id === file.id)?.syncState === 'connected');
     await writeFile(join(chosen, 'after-revoke.md'), 'PRIVATE AGAIN');
     await new Promise(resolve => setTimeout(resolve, 2500));
     assert.equal(await content(join(received, 'after-revoke.md')), null);

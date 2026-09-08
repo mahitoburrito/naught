@@ -10,7 +10,7 @@ type Identity = { origin: string; token: string; userId: string; expiresAt: numb
 type Binding = { id: string; name: string; kind: "file" | "folder"; localRoot: string; onlyFile?: string; managed?: boolean };
 type State = { version: 1; identity?: Identity; bindings: Record<string, Binding>; publications?: Record<string, string> };
 export type Publication = { publicationId: string; name: string; kind: "file" | "folder"; deviceId: string };
-export type LocalSyncStatus = { state: "syncing" | "reconnecting" | "disconnected"; items: Record<string, BridgeStatus & { path: string }> };
+export type LocalSyncStatus = { state: "syncing" | "reconnecting" | "disconnected"; items: Record<string, BridgeStatus & { path: string; peers: { online: number; total: number } }> };
 
 export function syncOrigin(value: string) {
   const url = new URL(value);
@@ -36,7 +36,7 @@ export class SharedSyncClient {
   get connectionAccount() { return this.state.identity ? { origin: this.state.identity.origin, userId: this.state.identity.userId } : null; }
   keptItems() { return Object.values(this.state.bindings).map(binding => {
     const item = this.status.items[binding.id];
-    const syncState = this.status.state !== "syncing" ? this.status.state : !item ? "unshared" : item.conflicts.length ? "conflict" : item.blocked.length ? "blocked" : "connected";
+    const syncState = this.status.state !== "syncing" ? this.status.state : !item ? "unshared" : item.conflicts.length ? "conflict" : item.blocked.length ? "blocked" : !item.peers.online ? "waiting" : item.peers.online < item.peers.total ? "partial" : "connected";
     return { ...item, id: binding.id, name: binding.name, kind: binding.kind, path: this.localPath(binding), syncState };
   }); }
   constructor(readonly options: SyncthingOptions & { incomingDirectory: string; managedDirectory?: string }) {
@@ -162,10 +162,15 @@ export class SharedSyncClient {
         if (!this.engineStarted) { await this.engine.start(); this.engineStarted = true; }
         // Revoke transport before reading/writing any working copies.
         await this.engine.apply(folders.map(folder => ({ ...folder, stagingPath: this.staging(folder.id) })));
+        // An authorized plan alone does not mean another copy is online. Read
+        // connections once per cycle and count only this item's approved peers.
+        // These counts describe connectivity, never delivery acknowledgements.
+        const connections = folders.length ? (await this.engine.request("system/connections")).connections : {};
         const items: LocalSyncStatus["items"] = {};
         for (const folder of folders) {
           const binding = this.state.bindings[folder.id];
-          items[folder.id] = { ...this.bridge(binding).tick(), path: this.localPath(binding) };
+          const peers = { online: folder.peers.filter(peer => connections?.[peer.deviceId]?.connected === true).length, total: folder.peers.length };
+          items[folder.id] = { ...this.bridge(binding).tick(), path: this.localPath(binding), peers };
         }
         this.authenticationEnded = false;
         return this.status = { state: "syncing", items };
@@ -184,5 +189,5 @@ export class SharedSyncClient {
     const loop = async () => { await this.tick(); if (!this.stopped) this.timer = setTimeout(loop, 1500); };
     void loop();
   }
-  async stop() { this.stopped = true; clearTimeout(this.timer); await this.inFlight; await this.engine.stop(); this.engineStarted = false; }
+  async stop() { this.stopped = true; clearTimeout(this.timer); await this.inFlight; await this.engine.stop(); this.engineStarted = false; this.status = { state: "disconnected", items: {} }; }
 }
