@@ -2,6 +2,7 @@ import { bodyLimit } from "hono/body-limit";
 import { submitSessionChat } from "../services/chatSubmission";
 import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatImages } from "../services/chatAttachments";
 import { parseClaudeConversation, parseCodexConversation } from "../services/chatTranscript";
+import { findLiveCodexTranscript, type LocalCodexIdentity } from "../services/localCodexIdentity";
 import { Hono } from "hono";
 import * as pty from "node-pty";
 import {
@@ -77,6 +78,17 @@ const CODEX_TRANSCRIPT_ROOT = join(homedir(), ".codex", "sessions");
 const CLAUDE_TRANSCRIPT_TAIL_BYTES = 2_000_000;
 const claudeTranscriptCache = new Map<string, string>();
 const codexTranscriptCache = new Map<string, string>();
+const liveCodexTranscripts = new WeakMap<object, { until: number; result: Promise<LocalCodexIdentity | null> }>();
+
+function identifyLiveCodex(session: Session) {
+  const terminal = session.pty!;
+  const previous = liveCodexTranscripts.get(terminal);
+  if (previous && previous.until > Date.now()) return previous.result;
+  const entry = { until: Infinity, result: findLiveCodexTranscript(terminal.pid).catch(() => null) };
+  liveCodexTranscripts.set(terminal, entry);
+  void entry.result.finally(() => { entry.until = Date.now() + 2000; });
+  return entry.result;
+}
 
 type StartupPrompt = {
   id: string;
@@ -1820,7 +1832,7 @@ apiRoutes.post("/sessions/:sessionId/prompt", bodyLimit({ maxSize: 65536 }), asy
     return c.json({ ok: true });
   } catch (error) { return c.json({ error: error instanceof Error ? error.message : "Message could not be sent" }, 409); }
 });
-apiRoutes.get("/sessions/:sessionId/messages", (c) => {
+apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
   const sessionId = c.req.param("sessionId");
   const session = sessions.get(sessionId);
   c.header("Cache-Control", "no-store");
@@ -1860,7 +1872,17 @@ apiRoutes.get("/sessions/:sessionId/messages", (c) => {
   };
 
   if (agentId.includes("codex")) {
-    if (!session.codexSessionId) {
+    let transcriptFile: string | null = null;
+    if (process.platform === "darwin" && session.pty && !session.isRestored) {
+      const terminal = session.pty, identity = await identifyLiveCodex(session);
+      if (sessions.get(sessionId) !== session || session.pty !== terminal || session.pendingDelete) return c.json({ error: "Session changed" }, 409);
+      if (!identity) return session.codexSessionId ? c.json({ available: false, state: "connecting", messages: [] }) : waitingForFirstTranscript();
+      transcriptFile = identity.path;
+      if (session.codexSessionId !== identity.nativeId) {
+        session.codexSessionId = identity.nativeId;
+        saveState(sessions);
+      }
+    } else if (!session.codexSessionId) {
       const recoveredId = recoverCodexTranscriptId(session);
       if (recoveredId) {
         session.codexSessionId = recoveredId;
@@ -1871,7 +1893,7 @@ apiRoutes.get("/sessions/:sessionId/messages", (c) => {
       }
     }
 
-    const transcriptFile = findCodexTranscriptFile(session.codexSessionId);
+    transcriptFile ||= findCodexTranscriptFile(session.codexSessionId!);
     if (!transcriptFile) {
       return waitingForFirstTranscript();
     }
