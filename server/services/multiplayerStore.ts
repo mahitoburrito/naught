@@ -33,12 +33,20 @@ export interface SessionGrant {
   handoff?: string;
   handoffKey?: string;
 }
+export interface SharedItemGrant {
+  userId: string;
+  createdAt: number;
+  name: string;
+  kind: "file" | "folder";
+  sourcePath: string; // Host-only binding; never serialize to a recipient.
+  sharedWith: Record<string, "prompt">;
+}
 export interface SessionNotification {
   id: string;
   userId: string;
   senderId: string;
   sessionId: string;
-  kind: "shared" | "created";
+  kind: "shared" | "created" | "item";
   message: string;
   createdAt: number;
   readAt?: number;
@@ -52,6 +60,7 @@ interface State {
   logins: Record<string, Login>;
   invites: Record<string, Invite>;
   grants: Record<string, SessionGrant>;
+  items?: Record<string, SharedItemGrant>;
   publicOrigin?: string;
   automation?: Record<string, AutomationToken>;
   notifications?: SessionNotification[];
@@ -221,6 +230,15 @@ export class MultiplayerStore {
     const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
     return !!grant && (grant.userId === user.id || Object.hasOwn(grant.sharedWith, user.id));
   }
+  resource(id: string): SessionGrant | SharedItemGrant | undefined {
+    return Object.hasOwn(this.state.grants, id) ? this.state.grants[id]
+      : Object.hasOwn(this.state.items || {}, id) ? this.state.items![id] : undefined;
+  }
+  canAccessResource(user: MultiplayerUser, id: string) {
+    const grant = this.resource(id);
+    return !user.disabled && !!this.user(user.id) && !this.user(user.id)?.disabled && !!grant &&
+      (grant.userId === user.id || Object.hasOwn(grant.sharedWith, user.id));
+  }
   canControl(user: MultiplayerUser, sessionId: string) {
     const grant = Object.hasOwn(this.state.grants, sessionId) ? this.state.grants[sessionId] : undefined;
     return this.canAccess(user, sessionId) && !!grant && !grant.localSessionId && (grant.userId === user.id || grant.sharedWith[user.id] === "control");
@@ -230,7 +248,7 @@ export class MultiplayerStore {
     return this.canAccess(user, sessionId);
   }
   area(sessionId: string): "private" | "shared" {
-    const grant = this.state.grants[sessionId];
+    const grant = this.resource(sessionId);
     return grant && Object.keys(grant.sharedWith).some(id => !this.user(id)?.disabled) ? "shared" : "private";
   }
   notify(userId: string, senderId: string, sessionId: string, kind: SessionNotification["kind"], message = "") {
@@ -245,8 +263,8 @@ export class MultiplayerStore {
   }
   notifications(user: MultiplayerUser) {
     // Resolve titles only after access checks. Revoked sessions disappear from inboxes too.
-    return (this.state.notifications || []).filter(item => item.userId === user.id && this.canAccess(user, item.sessionId)).map(({ userId: _userId, ...item }) => ({
-      ...item, sessionName: this.state.grants[item.sessionId].name, senderName: this.user(item.senderId)?.name || "Teammate", area: this.area(item.sessionId),
+    return (this.state.notifications || []).filter(item => item.userId === user.id && this.canAccessResource(user, item.sessionId)).map(({ userId: _userId, ...item }) => ({
+      ...item, sessionName: this.resource(item.sessionId)!.name, senderName: this.user(item.senderId)?.name || "Teammate", area: this.area(item.sessionId),
     })).sort((a, b) => b.createdAt - a.createdAt);
   }
   removeNotifications(sessionId: string, userId?: string) {

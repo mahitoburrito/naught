@@ -8,6 +8,15 @@ const tool = (name, description, properties = {}, required = []) => ({ name, des
 const sessionId = string("The exact visible session ID returned by session_list.");
 const tools = [
   tool("openui_context", "Identify the current OpenUI session so 'this session' is unambiguous. Use before sending a session when its ID is not given. Never guess from another session's title."),
+  tool("openui_share", "Share selected OpenUI sessions, files or folders with named teammates and notify their OpenUI inbox. Use for 'send this PDF/folder/chat to Mahit'. Private by default. A file shares only that file; a folder includes eligible later additions. Recipients see later saved versions automatically in OpenUI. This does not yet make a synced copy on their computer. Never choose a whole folder when the user names one file, and never infer a path from the agent's working directory. Omit items only to share the current session.", {
+    items: { type: "array", minItems: 1, maxItems: 12, items: { type: "object", properties: { kind: { type: "string", enum: ["session", "file", "folder"] }, id: string("Exact existing OpenUI item/session ID. For a local session, omit to use the current session."), path: string("Exact absolute path for a new local file or folder. Never use together with id.") }, required: ["kind"], additionalProperties: false } },
+    with: { type: "array", minItems: 1, maxItems: 12, items: string("Exact teammate username or member ID, e.g. mahit") },
+    message: string("Optional note for the recipients."),
+  }, ["with"]),
+  tool("item_list", "List only your OpenUI files/folders and those shared with you. Does not browse a host filesystem."),
+  tool("item_read", "Read a shared file's text or list a shared folder. Only the explicitly shared item is accessible.", { id: string("Exact item ID from item_list"), path: string("For a folder, exact relative file path from its returned entries. Omit to list its files.") }, ["id"]),
+  tool("item_remove", "Remove a file or folder you own from OpenUI and end its shares. The original files stay on disk.", { id: string("Exact item ID from item_list") }, ["id"]),
+  tool("openui_revoke", "Stop one person's future access to a session, file or folder you own. Copies already downloaded remain theirs.", { id: string("Exact OpenUI item or session ID"), with: string("Exact username or member ID") }, ["id", "with"]),
   tool("openui_send_session", "Share the SAME OpenUI chat with a named teammate, place it on the Shared canvas, and notify their OpenUI inbox. Share once: future replies keep syncing, including after reconnect. Everyone with access can read and prompt this agent. This does not transfer the agent or project files to their computer. The agent keeps its current access; other sessions and host file browsing are not opened. Use when the user says 'send this to Mahit'. Never share by default. Omit sessionId to use the current OpenUI session.", {
     sessionId: string("Optional exact session ID; defaults to this OpenUI session."),
     with: string("Exact teammate username or member ID, e.g. mahit"),
@@ -43,7 +52,7 @@ async function call(name, args = {}) {
   if (name === "openui_context") return {
     app: "OpenUI", currentSessionId: currentId || null,
     kind: currentId ? currentId.startsWith("mp-") ? "isolated" : "local" : "unknown",
-    sendTool: "openui_send_session",
+    sendTool: "openui_send_session", shareTool: "openui_share",
     instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Sharing opens the same conversation and keeps new replies in sync; anyone with access can prompt. Do not resend after each change. The agent still runs on its original computer; project files are not copied. If currentSessionId is null, ask which session; never guess or use the most recent one.",
   };
   if (name === "openui_send_session" && !args.sessionId && !currentId) throw new Error("No current OpenUI session. Ask which session to send, then supply its exact ID from session_list.");
@@ -62,6 +71,52 @@ async function call(name, args = {}) {
   const id = args.sessionId;
   if (name.startsWith("session_") && !["session_list", "session_create"].includes(name) && !/^mp-[a-f0-9-]{36}$/.test(id || "")) throw new Error("Choose a visible session ID");
   switch (name) {
+    case "item_list": return request("/items");
+    case "item_remove": {
+      if (!/^item-[a-f0-9-]{36}$/.test(args.id || "")) throw new Error("Choose an exact item ID from item_list");
+      return request(`/items/${args.id}`, "DELETE");
+    }
+    case "item_read": {
+      if (!/^item-[a-f0-9-]{36}$/.test(args.id || "")) throw new Error("Choose an exact item ID from item_list");
+      const item = await request(`/items/${args.id}`);
+      const path = args.path || (item.kind === "file" ? item.name : null);
+      return path ? request(`/items/${args.id}/preview?path=${encodeURIComponent(path)}`) : item;
+    }
+    case "openui_revoke": {
+      if (!/^(mp|item)-[a-f0-9-]{36}$/.test(args.id || "")) throw new Error("Choose an exact OpenUI item or session ID");
+      return request(`/${args.id.startsWith("item-") ? "items" : "sessions"}/${args.id}/shares/${await member(args.with)}`, "DELETE");
+    }
+    case "openui_share": {
+      if (!Array.isArray(args.with) || !args.with.length || args.with.length > 12) throw new Error("Choose named teammates");
+      const selected = args.items ?? [{ kind: "session", id: currentId }];
+      if (!Array.isArray(selected) || !selected.length || selected.length > 12) throw new Error("Choose 1–12 exact items");
+      // Validate the entire request before any invitation is sent.
+      for (const item of selected) {
+        if (!item || !["session", "file", "folder"].includes(item.kind) || (item.id && item.path)) throw new Error("Choose a kind and either an exact ID or path");
+        if (item.kind === "session") {
+          const id = item.id || currentId;
+          if (item.path || !id || (id !== currentId && !/^mp-[a-f0-9-]{36}$/.test(id))) throw new Error("Choose the exact session. Do not guess a recent session.");
+        } else if (item.id ? !/^item-[a-f0-9-]{36}$/.test(item.id) : typeof item.path !== "string" || !require("node:path").isAbsolute(item.path)) throw new Error("Choose an exact item ID or absolute file/folder path");
+      }
+      const recipients = [...new Set(await Promise.all(args.with.map(member)))];
+      const results = [];
+      for (const item of selected) for (const userId of recipients) {
+        try {
+          let path, body = { userId, message: args.message ?? "" };
+          if (item.kind === "session") {
+            const id = item.id || currentId;
+            if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid current session ID");
+            path = id.startsWith("mp-") ? `/sessions/${id}/send` : `/local-sessions/${id}/share`;
+          } else if (item.id) {
+            const existing = await request(`/items/${item.id}`);
+            if (existing.kind !== item.kind) throw new Error("The item kind does not match");
+            path = `/items/${item.id}/send`;
+          } else { path = "/items/publish"; body = { ...body, path: item.path, kind: item.kind }; }
+          results.push({ ok: true, ...await request(path, "POST", body) });
+        } catch (error) { results.push({ ok: false, item, recipientId: userId, error: error.message }); }
+      }
+      return { shared: results.filter(item => item.ok), failed: results.filter(item => !item.ok) };
+    }
     case "openui_inbox": return request("/notifications");
     case "openui_send_session": {
       const sourceId = args.sessionId || currentId;

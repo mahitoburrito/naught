@@ -42,6 +42,30 @@
 .mp-area-nav .mp-inbox-toggle { display:flex; align-items:center; border-left:1px solid var(--line-soft,#dddfe4); border-radius:0; margin-left:3px; }
 .mp-area-nav b,.mp-header-badge { border-radius:9px; background:var(--ink,#323640); color:var(--surface,#fff); padding:2px 5px; font-size:10px; margin-left:6px; }
 .mp-sync-status { align-self:center; padding:0 8px; color:var(--ink-muted,#767d89); font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+.mp-item-card { width:240px; min-height:64px; display:flex; gap:12px; align-items:center; padding:13px 16px; border:1px solid var(--line-soft,#dddfe4); border-radius:10px; background:var(--glass-surface-strong,#fff); color:var(--ink-muted,#767d89); box-shadow:0 5px 22px #00000008; }
+.mp-item-card-selected { border-color:var(--line-strong,#aab0bd); }
+.mp-item-card>div { display:flex; flex-direction:column; min-width:0; gap:5px; }
+.mp-item-card strong { font-size:12px; font-weight:500; color:var(--ink,#222833); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mp-item-card span { font-size:10px; }
+.mp-item-view { display:flex; flex-direction:column; min-height:0; flex:1; color:var(--ink); }
+.mp-item-toolbar { display:flex; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line-soft); font-size:11px; color:var(--ink-muted); }
+.mp-item-toolbar>span { flex:1; }
+.mp-item-toolbar button { padding:4px; border:0; background:none; color:inherit; cursor:pointer; }
+.mp-item-toolbar a { color:var(--ink); text-decoration:none; }
+.mp-item-body { flex:1; display:flex; min-height:0; }
+.mp-item-files { width:170px; flex-shrink:0; overflow:auto; border-right:1px solid var(--line-soft); padding:8px; }
+.mp-item-files button { display:flex; align-items:center; gap:7px; width:100%; border:0; background:none; color:var(--ink-muted); padding:8px; text-align:left; font-size:11px; border-radius:5px; cursor:pointer; }
+.mp-item-files button[aria-pressed=true] { color:var(--ink); background:var(--surface); }
+.mp-item-files button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mp-item-preview { overflow:auto; flex:1; min-width:0; padding:20px; }
+.mp-item-preview img { max-width:100%; height:auto; }
+.mp-item-preview pre { white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+.mp-item-preview p,.mp-item-files p { font-size:12px; color:var(--ink-muted); }
+.mp-item-scope { padding:12px 16px; border-top:1px solid var(--line-soft); color:var(--ink-muted); font-size:11px; }
+.mp-item-scope summary { cursor:pointer; }
+.mp-item-scope p { margin:8px 0 0; line-height:1.6; }
+.mp-item-remove { margin-top:12px; padding:0; border:0; background:none; color:inherit; text-decoration:underline; cursor:pointer; }
+@media(max-width:500px) { .mp-item-body { flex-direction:column; } .mp-item-files { width:auto; max-height:160px; flex-shrink:0; border-right:0; border-bottom:1px solid var(--line-soft); } }
 .mp-header-badge { position:absolute; top:-3px; right:-3px; }
 .mp-handoff-toast { position:fixed; z-index:110; right:24px; bottom:24px; max-width:calc(100vw - 48px); display:flex; align-items:center; gap:14px; padding:16px 18px; background:var(--mp-panel); border:1px solid var(--mp-line); border-radius:13px; box-shadow:0 12px 45px #0002; }
 .mp-handoff-toast strong,.mp-handoff-toast span { display:block; font-size:12px; }

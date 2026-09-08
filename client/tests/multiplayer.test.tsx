@@ -61,6 +61,7 @@ it("shows a saved handoff alert, opens that shared session, and drops it when ac
     if (path.endsWith("/status")) body = { needsSetup: false };
     if (path.endsWith("/me")) body = me;
     if (path.endsWith("/sessions")) body = visible;
+    if (path.endsWith("/items")) body = [];
     if (path.endsWith("/members")) body = [me.user];
     if (path.endsWith("/messages")) body = { state: "ready", messages: [{ id: "m1", role: "user", text: "Review the button" }], working: false };
     if (path.endsWith("/health")) body = { ready: true };
@@ -88,7 +89,7 @@ it("shows a saved handoff alert, opens that shared session, and drops it when ac
 
 it("shares the current chat with one action and no permission picker", async () => {
   const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
-  const request = vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.endsWith("/members") ? [me.user, { id: "mahit", name: "Mahit", username: "mahit" }] : path.endsWith("/sessions") || path.endsWith("/notifications") ? [] : path.endsWith("/share") ? { recipientName: "Mahit" } : {} }));
+  const request = vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.endsWith("/members") ? [me.user, { id: "mahit", name: "Mahit", username: "mahit" }] : path.endsWith("/sessions") || path.endsWith("/notifications") || path.endsWith("/items") ? [] : path.endsWith("/share") ? { recipientName: "Mahit" } : {} }));
   vi.stubGlobal("fetch", request);
   render(<Multiplayer embedded />); await flush();
   act(() => useMultiplayerUI.getState().share({ id: "native-current", name: "Fix login", local: true })); await flush();

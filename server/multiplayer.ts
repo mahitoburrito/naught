@@ -14,6 +14,8 @@ import { terminalOutputToPlainText } from "./services/multiplayerReplay";
 import { MultiplayerTunnel } from "./services/multiplayerTunnel";
 import { LocalSessionChat, type LocalChatBridge } from "./services/localSessionChat";
 import { IMAGE_MAX_BYTES } from "./services/chatAttachments";
+import { SharedItems } from "./services/sharedItems";
+import { sharedItemRoutes } from "./routes/sharedItems";
 
 const COOKIE = "openui_multiplayer";
 export function multiplayerLocalUrl(port: number) {
@@ -27,6 +29,7 @@ type Client = { userId: string; sessionId: string; token: string; chat?: boolean
 type Env = { Variables: { user: MultiplayerUser; authenticated: () => boolean } };
 export async function startMultiplayer(options: { port?: number; directory?: string; sandbox?: MultiplayerSandbox; clientDist?: string; localPort?: number; localChat?: LocalChatBridge } = {}) {
   const store = new MultiplayerStore(options.directory || process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"));
+  const items = new SharedItems(store);
   const sandbox = options.sandbox || new MultiplayerSandbox();
   const localChat = options.localChat || new LocalSessionChat(options.localPort || Number(process.env.OPENUI_LOCAL_PORT || 6968));
   const clientDist = options.clientDist || resolve(__dirname, "../../../client/dist");
@@ -41,7 +44,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       permission: grant.userId === user.id ? "owner" : grant.sharedWith[user.id],
       sharedWith: grant.userId === user.id ? grant.sharedWith : undefined,
     }));
-    return createHash("sha256").update(JSON.stringify({ sessions, notifications: store.notifications(user),
+    return createHash("sha256").update(JSON.stringify({ sessions, items: items.list(user), notifications: store.notifications(user),
       members: store.state.users.filter(member => !member.disabled).map(publicUser) })).digest("hex");
   }
   let updateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -160,6 +163,10 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       const path = c.req.path.replace("/api/multiplayer", "");
       let scope: AutomationScope | undefined;
       if (c.req.method === "GET" && ["/me", "/members", "/sessions", "/health", "/notifications"].includes(path)) scope = "read";
+      if (c.req.method === "GET" && (path === "/items" || /^\/items\/item-[a-f0-9-]{36}(\/(preview|content))?$/.test(path))) scope = "read";
+      if (c.req.method === "POST" && (path === "/items/publish" || /^\/items\/item-[a-f0-9-]{36}\/send$/.test(path))) scope = "share";
+      if (c.req.method === "DELETE" && /^\/items\/item-[a-f0-9-]{36}\/shares\/[a-f0-9-]{36}$/.test(path)) scope = "share";
+      if (c.req.method === "DELETE" && /^\/items\/item-[a-f0-9-]{36}$/.test(path)) scope = "manage";
       if (c.req.method === "POST" && path === "/sessions") scope = "create";
       if (c.req.method === "POST" && path === "/handoffs" && automation.record.scopes.includes("create")) scope = "share";
       if (c.req.method === "POST" && /^\/sessions\/mp-[a-f0-9-]{36}\/send$/.test(path)) scope = "share";
@@ -190,7 +197,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.get("/api/multiplayer/notifications", c => c.json(store.notifications(c.get("user"))));
   app.patch("/api/multiplayer/notifications/:id", c => {
     const user = c.get("user");
-    const notification = (store.state.notifications || []).find(item => item.id === c.req.param("id") && item.userId === user.id && store.canAccess(user, item.sessionId));
+    const notification = (store.state.notifications || []).find(item => item.id === c.req.param("id") && item.userId === user.id && store.canAccessResource(user, item.sessionId));
     if (!notification) throw new MultiplayerError("Notification not found", 404);
     notification.readAt ||= Date.now(); store.save(); return c.json({ ok: true });
   });
@@ -199,7 +206,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!positions || typeof positions !== "object" || Array.isArray(positions) || Object.keys(positions).length > 100) throw new MultiplayerError("Invalid canvas layout");
     const next: Record<string, { x: number; y: number }> = {};
     for (const [id, position] of Object.entries(positions) as [string, any][]) {
-      if (!store.canAccess(user, id)) continue;
+      if (!store.canAccessResource(user, id)) continue;
       // A delayed private-card drag must not overwrite its new Shared coordinates.
       if (areas && areas[id] !== store.area(id)) continue;
       if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || Math.abs(position.x) > 100000 || Math.abs(position.y) > 100000) throw new MultiplayerError("Invalid card position");
@@ -229,6 +236,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.post("/api/multiplayer/connection", async c => { owner(c.get("user")); return c.json({ origin: await tunnel.start() }); });
   app.delete("/api/multiplayer/connection", c => { owner(c.get("user")); tunnel.stop(); return c.json({ ok: true }); });
   app.get("/api/multiplayer/health", async c => c.json(await sandbox.health()));
+  app.route("/api/multiplayer/items", sharedItemRoutes(items, host => !!originForHost(host)?.startsWith("http://")));
   app.get("/api/multiplayer/sessions", async c => {
     const user = c.get("user");
     const visible = Object.entries(store.state.grants).filter(([id, grant]) => store.canAccess(user, id) && (!grant.localSessionId || store.area(id) === "shared"));

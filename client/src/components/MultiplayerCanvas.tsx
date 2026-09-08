@@ -8,15 +8,17 @@ import { Codicon } from "./Codicon";
 import type { MultiplayerSyncStatus } from "../hooks/useMultiplayerUpdates";
 
 export type CanvasArea = "private" | "shared";
-export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; hostName?: string; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
+export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; hostName?: string; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated" | "file" | "folder"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string };
+export type ShareTarget = { id: string; name: string; local?: boolean; kind?: "file" | "folder"; path?: string };
+export const isSharedItem = (item: MultiplayerCanvasSession) => item.kind === "file" || item.kind === "folder";
 export const isMultiplayerNode = (node: { type?: string }) => node.type === "multiplayer" || node.type === "multiplayerArea";
 export const sessionArea = (session: MultiplayerCanvasSession): CanvasArea => session.area || (session.permission !== "owner" || Object.keys(session.sharedWith || {}).length ? "shared" : "private");
 export const useMultiplayerUI = create<{
   open: boolean; inboxOpen: boolean; activeId: string | null; name: string | null; count: number; unread: number;
   area: CanvasArea; navigation: number;
   syncStatus: MultiplayerSyncStatus;
-  shareTarget: { id: string; name: string; local?: boolean } | null;
-  share: (target: { id: string; name: string; local?: boolean }) => void;
+  shareTarget: ShareTarget | null;
+  share: (target: ShareTarget) => void;
   show: () => void; select: (id: string | null) => void; navigate: (area: CanvasArea) => void;
 }>(set => ({ open: false, inboxOpen: false, activeId: null, name: null, count: 0, unread: 0, area: "private", navigation: 0, syncStatus: "connecting",
   shareTarget: null, share: shareTarget => set({ shareTarget, open: true }),
@@ -28,7 +30,8 @@ export function MultiplayerNode({ data, selected }: NodeProps) {
   const access = session.paused ? "Paused" : session.permission === "owner" ? isPrivate ? "Private · Only you" : "Shared by you" : "Shared by " + session.ownerName;
   const open = () => { useStore.getState().setSidebarOpen(false); useMultiplayerUI.getState().select(session.id); };
   return <div className="multiplayer-card group relative" onDoubleClick={open} title={access + " · Double-click to open"}>
-    <AgentNodeCard selected={!!selected} displayColor={session.agent === "claude" ? "#D97757" : "#7A9DFF"} displayName={session.name} agentId={session.agent} status="idle" cwd={access} />
+    {isSharedItem(session) ? <div className={`mp-item-card ${selected ? "mp-item-card-selected" : ""}`}><Codicon name={session.kind === "folder" ? "folder" : "file"} size={20} /><div><strong>{session.name}</strong><span>{access}</span></div></div>
+      : <AgentNodeCard selected={!!selected} displayColor={session.agent === "claude" ? "#D97757" : "#7A9DFF"} displayName={session.name} agentId={session.agent} status="idle" cwd={access} />}
     <button type="button" onClick={open} className="multiplayer-card-open nodrag" aria-label={"Open " + session.name}>↗</button>
   </div>;
 }
@@ -99,7 +102,7 @@ export function MultiplayerCanvasNavigation() {
     <button aria-pressed={ui.area === "shared"} onClick={() => navigate("shared")}>Shared</button>
     <button className="mp-inbox-toggle" onClick={() => useMultiplayerUI.setState({ inboxOpen: true })} aria-label={"Shared inbox" + (ui.unread ? ", " + ui.unread + " unread" : "")}><Codicon name="inbox" size={15} />{ui.unread > 0 && <b>{ui.unread}</b>}</button>
     {ui.syncStatus === "reconnecting" && <span className="mp-sync-status" role="status" title="Reconnecting automatically. Shared sessions and invites will catch up.">Reconnecting…</span>}
-  </nav>{emptyShared && <div className="mp-view-empty"><strong>No shared sessions</strong><span>Share once. Keep working together here.</span></div>}</>;
+  </nav>{emptyShared && <div className="mp-view-empty"><strong>Nothing shared yet</strong><span>Share a chat, file or folder to work together here.</span></div>}</>;
 }
 function Canvas({ sessions, layout, layoutAreas }: { sessions: MultiplayerCanvasSession[]; layout: Layout; layoutAreas?: Record<string, CanvasArea> }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<any>(multiplayerNodes(sessions, [], layout, layoutAreas));

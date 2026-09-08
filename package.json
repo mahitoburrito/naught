@@ -56,7 +56,7 @@
     "test:chat": "npm run build:electron && node --test scripts/test-chat-transcript.mjs && npm --prefix client run test:chat",
     "multiplayer": "node dist/electron/server/multiplayer.js",
     "multiplayer:image": "docker build -t openui-multiplayer:1 resources/multiplayer",
-    "test:multiplayer": "npm run build:electron && node --test scripts/test-multiplayer.mjs scripts/test-multiplayer-handoff.mjs scripts/test-multiplayer-desktop.mjs scripts/test-multiplayer-chat.mjs scripts/test-multiplayer-sync.mjs scripts/test-multiplayer-privacy-review.mjs scripts/test-codex-startup.mjs",
+    "test:multiplayer": "npm run build:electron && node --test scripts/test-multiplayer.mjs scripts/test-multiplayer-handoff.mjs scripts/test-multiplayer-desktop.mjs scripts/test-multiplayer-chat.mjs scripts/test-multiplayer-sync.mjs scripts/test-multiplayer-items.mjs scripts/test-multiplayer-privacy-review.mjs scripts/test-codex-startup.mjs",
     "test:multiplayer:sandbox": "npm run build:electron && node --test scripts/test-multiplayer-sandbox.mjs",
     "test:multiplayer:live": "npm run build:electron && node scripts/test-multiplayer-live.mjs",
     "pack:multiplayer": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir --config.npmRebuild=false --config.productName=\"OpenUI Multiplayer\" --config.appId=com.openui.desktop.multiplayer --config.extraMetadata.main=dist/electron/electron/multiplayerPreview.js --config.directories.output=release-multiplayer --config.mac.notarize=false",

@@ -10,6 +10,8 @@ import {
   Check,
 } from "./icons";
 import { HighlightedMarkdown } from "./HighlightedMarkdown";
+import { useMultiplayerUI } from "./MultiplayerCanvas";
+import { Codicon } from "./Codicon";
 
 interface Props {
   path: string;
@@ -106,6 +108,8 @@ export function MarkdownPane({ path, isActive, onClose, onClick }: Props) {
         </div>
 
         <div className="flex items-center gap-0.5 flex-shrink-0">
+          <button onClick={event => { event.stopPropagation(); useMultiplayerUI.getState().share({ id: path, name: fileName, kind: "file", path, local: true }); }}
+            className="w-6 h-6 rounded flex items-center justify-center text-zinc-600 hover:text-zinc-300 hover:bg-surface-active" aria-label="Share file" title="Share this file"><Codicon name="link-external" size={13} /></button>
           <button
             onClick={(e) => {
               e.stopPropagation();

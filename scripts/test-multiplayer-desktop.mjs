@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -21,7 +21,7 @@ test("desktop canvas bridge keeps local terminals local and forwards authenticat
   let logs = ""; child.stdout.on("data", c => logs += c); child.stderr.on("data", c => logs += c);
   const base = `http://localhost:${port}`, cookie = `openui_multiplayer=${auth.token}`;
   const sockets = []; let local;
-  async function request(path, method = "GET", body) { return fetch(base + path, { method, headers: { Origin: base, Cookie: cookie, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
+  async function request(path, method = "GET", body, headers = {}) { return fetch(base + path, { method, headers: { Origin: base, Cookie: cookie, ...headers, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
   async function connect(path) {
     const ws = new WebSocket(base.replace("http", "ws") + path, { headers: { Origin: base, Cookie: cookie } }); const messages = [];
     ws.on("message", data => messages.push(JSON.parse(data))); ws.on("error", () => {}); sockets.push(ws); await once(ws, "open"); return { ws, messages };
@@ -29,6 +29,11 @@ test("desktop canvas bridge keeps local terminals local and forwards authenticat
   try {
     await until(async () => { try { return (await request("/api/config")).ok; } catch { return false; } });
     assert.equal((await request("/api/multiplayer/me")).status, 200);
+    const report = join(directory, "report #1.txt"); await writeFile(report, "Only the selected report");
+    const file = await (await request("/api/multiplayer/items/publish", "POST", { path: report, kind: "file" })).json();
+    const contentPath = `/api/multiplayer/items/${file.id}/preview?path=${encodeURIComponent("report #1.txt")}`;
+    const preview = await request(contentPath); assert.equal((await preview.json()).text, "Only the selected report", "desktop preserves the selected file query");
+    assert.equal((await request(contentPath, "GET", undefined, { "If-None-Match": preview.headers.get("etag") })).status, 304);
     const created = await request("/api/multiplayer/sessions", "POST", { name: "Shared card", agent: "claude" }); assert.equal(created.status, 201); const remote = await created.json();
     assert.equal((await (await request("/api/multiplayer/sessions")).json()).length, 1);
     assert.equal((await (await request("/api/sessions")).json()).length, 0, "multiplayer is not imported as an unrestricted local terminal");
