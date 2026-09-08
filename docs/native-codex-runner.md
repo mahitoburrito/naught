@@ -85,12 +85,12 @@ the same native service PID after gateway restart, stale generation/thread
 rejection, protected login and control paths, refusal of an older unprotected
 record, no general command endpoint, and another checkpoint after continuing.
 The login case checks missing-login/invalid-config refusal, no activation, and no recreation after
-retirement or discard. Both tests clean up their own containers and files.
+retirement or discard. The tests clean up their own containers and files.
 
 The signed-in desktop connector and scoped runner transport are implemented.
-The saved per-chat folder and local mount backend is implemented. Its native
-picker and receiver login callback still need wiring into Electron, together
-with the small **Run here** action. Keep the current canvas.
+The saved per-chat folder, native picker, receiver login and small **Run here**
+action are wired into the existing Electron canvas. The continued chat also
+gets [scoped OpenUI session tools](native-session-tools.md).
 Validate two physical computers, phone/WAN access, saved attachments, native
 account resume and provider-generated compaction. Claude and legacy host PTYs
 still need their own path. Legacy shared host agents retain broad host tools;

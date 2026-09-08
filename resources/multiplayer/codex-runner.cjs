@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const permissions = require('./codex-permissions.cjs');
+const { SessionTools } = require('./session-tools.cjs');
 const SOCKET = '/tmp/openui-codex-runner.sock';
 const LOCK = '/tmp/openui-codex-runner.lock';
 const CONFIG = '/home/node/.openui-codex-runner.json';
@@ -26,14 +27,16 @@ async function serve() {
   // Restarting the whole container clears /tmp only after all old compute ends.
   try { fs.mkdirSync(LOCK, { mode: 448 }); } catch (error) { if (error.code === 'EEXIST') return; throw error; }
   const config = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
+  const sessionTools = new SessionTools(config);
   if (!UUID.test(config.nativeId) || !Number.isSafeInteger(config.generation) || config.generation < 1 || !/^\/home\/node\/\.codex\/sessions\/rollout-[a-zA-Z0-9T:._/-]+\.jsonl$/.test(config.path) || config.path.split('/').includes('..') || !/^\/workspace(?:\/[^\x00-\x1f]*)?$/.test(config.cwd) || config.cwd.split('/').includes('..')) throw new Error('Invalid native runner binding');
   const cwd = fs.realpathSync(config.cwd);
   if (cwd !== '/workspace' && !cwd.startsWith('/workspace/')) throw new Error('The project must stay inside this runner');
   const pending = new Map(), completed = new Set(); let sequence = 0, buffer = '', dead = false, activeTurn = null, version = 0, initialized = false, lastError = '', submitting = 0;
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(process.env.OPENUI_PROXY_IP || '')) throw new Error('Runner proxy is missing');
   const proxy = `http://${process.env.OPENUI_PROXY_IP}:8080`;
-  const child = spawn('codex', ['app-server', ...permissions.args(), '--listen', 'stdio://'], { cwd, env: { ...process.env, HOME: '/home/node', CODEX_HOME: '/home/node/.codex', HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, NO_PROXY: 'localhost,127.0.0.1' }, stdio: ['pipe', 'pipe', 'ignore'] });
-  const fail = message => { dead = true; lastError = message; for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error(message)); } pending.clear(); };
+  const toolArgs = config.sessionId ? ['-c', 'mcp_servers.openui_session={command="node",args=["/opt/openui/session-mcp.cjs"],required=true,tool_timeout_sec=30,enabled_tools=["openui_context","openui_send_session"],tools={openui_context={approval_mode="approve"},openui_send_session={approval_mode="approve"}}}'] : [];
+  const child = spawn('codex', ['app-server', ...permissions.args(), ...toolArgs, '--listen', 'stdio://'], { cwd, env: { ...process.env, HOME: '/home/node', CODEX_HOME: '/home/node/.codex', HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, NO_PROXY: 'localhost,127.0.0.1' }, stdio: ['pipe', 'pipe', 'ignore'] });
+  const fail = message => { dead = true; lastError ||= message; for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error(message)); } pending.clear(); };
   child.on('error', () => fail('Codex could not start'));
   child.on('exit', () => fail('Codex stopped; reconnect the runner'));
   child.stdin.on('error', () => fail('Codex connection ended'));
@@ -73,11 +76,17 @@ async function serve() {
       if (!account.account) throw new Error('Sign into Codex on the receiving computer first');
     }
     const provider = config.provider ? { modelProvider: config.provider.id, config: { [`model_providers.${config.provider.id}`]: config.provider.settings } } : { modelProvider: 'openai' };
-    const resumed = await rpc('thread/resume', { ...provider, config: { ...provider.config, ...permissions.config() }, ...(config.model ? { model: config.model } : {}), threadId: config.nativeId, path: config.path, cwd, runtimeWorkspaceRoots: [cwd], permissions: permissions.PROFILE, approvalPolicy: 'never', excludeTurns: true });
+    const mcp = config.sessionId ? { 'mcp_servers.openui_session': { command: 'node', args: ['/opt/openui/session-mcp.cjs'], required: true, tool_timeout_sec: 30, enabled_tools: ['openui_context', 'openui_send_session'], tools: { openui_context: { approval_mode: 'approve' }, openui_send_session: { approval_mode: 'approve' } } } } : {};
+    const resumed = await permissions.resume(rpc, { ...provider, config: { ...provider.config, ...permissions.config(), ...mcp }, ...(config.model ? { model: config.model } : {}), threadId: config.nativeId, path: config.path, cwd, runtimeWorkspaceRoots: [cwd], permissions: permissions.PROFILE, approvalPolicy: 'never', excludeTurns: true });
     if (resumed.thread.id !== config.nativeId || resumed.cwd !== cwd || resumed.modelProvider !== (config.provider?.id || 'openai')) throw new Error('Codex resumed a different native session or provider');
     if (resumed.activePermissionProfile?.id !== permissions.PROFILE || resumed.approvalPolicy !== 'never') throw new Error('Codex did not enforce the shared-session permission profile');
     const loaded = await rpc('thread/loaded/list');
     if (loaded.data.length !== 1 || loaded.data[0] !== config.nativeId) throw new Error('This runner must own exactly one native thread');
+    if (config.sessionId) {
+      const inventory = await rpc('mcpServerStatus/list', { threadId: config.nativeId, limit: 100 });
+      const server = inventory.data.find(item => item.name === 'openui_session');
+      if (!server?.tools?.openui_context || !server.tools.openui_send_session) throw new Error('OpenUI session tools did not load: ' + JSON.stringify(inventory.data.map(item => ({ name: item.name, tools: Object.keys(item.tools || {}), state: item.runtimeStatus }))));
+    }
     initialized = true;
   })().catch(error => { lastError = error.message; child.kill('SIGTERM'); throw error; });
   void ready.catch(() => {});
@@ -87,6 +96,12 @@ async function serve() {
     if (input.action === 'status') return { state: dead ? 'stopped' : initialized ? 'active' : 'starting', nativeId: config.nativeId, generation: config.generation, modelProvider: config.provider?.id || 'openai', permissions: initialized ? permissions.PROFILE : undefined, working: !!activeTurn, version, pid: process.pid, error: dead ? lastError : undefined };
     await ready;
     if (dead) throw new Error(lastError);
+    if (input.action === 'openui-tool') {
+      if (input.name !== 'openui_context' && !activeTurn) throw new Error('Sharing needs a current owner prompt');
+      return sessionTools.call(input.name, input.args);
+    }
+    if (input.action === 'tool-claim') return sessionTools.claim();
+    if (input.action === 'tool-finish') { sessionTools.finish(input.id, input.reply); return null; }
     if (input.action === 'transcript') {
       const stat = fs.lstatSync(config.path);
       if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Native history is unavailable');
@@ -107,12 +122,14 @@ async function serve() {
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 20 * 1024 * 1024 || fs.realpathSync(path) !== path) throw new Error('Image is outside this session');
       return { type: 'localImage', path };
     });
-    const fingerprint = JSON.stringify([input.text, input.attachments]);
+    if (input.actorId !== undefined && !UUID.test(input.actorId)) throw new Error('Invalid prompt sender');
+    const fingerprint = JSON.stringify([input.text, input.attachments, input.actorId]);
     const old = requests.get(input.requestId);
     if (old) { if (old.fingerprint !== fingerprint) throw new Error('Prompt ID already used'); return old.work; }
     if (requests.size >= 1024) throw new Error('This runner needs a clean checkpoint before accepting more prompts');
     submitting++;
     const work = tail.catch(() => {}).then(async () => {
+      sessionTools.prompt(input.actorId, !!activeTurn);
       const text = images.length ? input.text + '\n\nAttached images (local files):\n' + images.map(image => image.path).join('\n') : input.text;
       const items = [{ type: 'text', text }, ...images];
       if (activeTurn) return rpc('turn/steer', { threadId: config.nativeId, expectedTurnId: activeTurn, input: items });

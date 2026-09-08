@@ -65,6 +65,8 @@ export class DesktopLocalRunners extends EventEmitter {
       }
       this.runtimes.set(identity.id, runtime);
       return new CodexRunnerHost({ ...identity, sandbox: this.sandbox, provider: options.provider,
+        toolsAvailable: () => this.link.currentHost()?.hostId === identity.id,
+        sessionTool: input => this.shareFromRunner(runtime, input),
         createWorkspace: async (binding, _checkpoint, preferences) => {
           await this.sandbox.createForLocalProject(binding.runnerId, preferences, projects.plan(binding));
           await options.afterCreateWorkspace?.(binding.runnerId);
@@ -86,6 +88,31 @@ export class DesktopLocalRunners extends EventEmitter {
     return { sessionId: input.sessionId, accountId: input.accountId };
   }
   private key(origin: string, input: Input) { return `${origin}\n${input.accountId}\n${input.sessionId}`; }
+  private async shareFromRunner(runtime: Runtime, input: { sessionId: string; runnerId: string; generation: number; actorId: string; name: string; args: unknown }) {
+    const args = input.args as { with?: string; message?: string };
+    if (input.name !== "openui_send_session" || !args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(key => !["with", "message"].includes(key)) || typeof args.with !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(args.with) || args.message !== undefined && (typeof args.message !== "string" || args.message.length > 1000 || /[\x00-\x08\x0b-\x1f\x7f]/.test(args.message))) throw new MultiplayerError("Choose an exact teammate for this chat");
+    const revision = this.revision;
+    const current = () => {
+      const host = this.link.currentHost();
+      if (this.closed || revision !== this.revision || !host || host.hostId !== runtime.hostId || host.userId !== runtime.userId || host.origin !== runtime.origin) throw new MultiplayerError("Reconnect this chat's own OpenUI account", 403);
+      if (input.actorId !== runtime.userId) throw new MultiplayerError("This prompt cannot use another person's sharing rights. The owner can share from their OpenUI.", 403);
+      if (runtime.projects.sessionForRunner(input.runnerId) !== input.sessionId) throw new MultiplayerError("This tool belongs to another chat", 403);
+    };
+    current();
+    const account = this.options.connections.publishingAccount();
+    const status = await account.request(`/sessions/${input.sessionId}/move`, "GET"); current();
+    if (status.state !== "active" || status.hostId !== runtime.hostId || status.runnerId !== input.runnerId || status.generation !== input.generation) throw new MultiplayerError("This chat has moved. Use its current runner.", 409);
+    if (status.canShare !== true) throw new MultiplayerError("Only the owner can share this chat. Receiving it does not change ownership.", 403);
+    const scopes = await account.request("/automation", "GET"); current();
+    if (!Array.isArray(scopes) || !scopes.some(item => item.expiresAt > Date.now() && item.scopes?.includes("share"))) throw new MultiplayerError("Sending sessions is off in Agent tools. Enable it in your OpenUI first.", 403);
+    const members = await account.request("/members", "GET"); current();
+    const matches = members.filter((member: any) => member.id === args.with || member.username?.toLowerCase() === args.with!.toLowerCase());
+    if (matches.length !== 1) throw new MultiplayerError("Use an exact teammate username from OpenUI");
+    // The existing endpoint checks session ownership again and creates the
+    // lasting grant + inbox notification. No account key enters the container.
+    const result = await account.request(`/sessions/${input.sessionId}/agent-send`, "POST", { userId: matches[0].id, message: args.message || "" });
+    return { id: result.id, recipientName: result.recipientName, area: result.area, notificationId: result.notificationId, url: result.url };
+  }
   private syncedFolders(origin: string, userId: string) {
     return (this.options.syncedItems?.() || []).filter(item => {
       if (item.origin !== origin || item.userId !== userId || item.kind !== "folder" || !/^item-[a-f0-9-]{36}$/.test(item.id)) return false;

@@ -37,7 +37,21 @@ async function check(cwd) {
     for (const path of [PROBE, proof]) { try { fs.unlinkSync(path); } catch {} }
   }
 }
-module.exports = { PROFILE, config, args, check };
+async function resume(rpc, params) {
+  try { return await rpc('thread/resume', params); }
+  catch (error) {
+    // Codex can race while mounting a missing protected project directory for
+    // its instruction reader. Retry only that explicit pre-turn failure, once,
+    // after the SAME service proves it has no loaded thread. A timeout or a
+    // missing reply is never evidence of absence. Do not loosen permissions.
+    if (!/failed to load AGENTS\.md[\s\S]*bwrap: Can't remount readonly/.test(error.message || '')) throw error;
+    const loaded = await rpc('thread/loaded/list');
+    if (!Array.isArray(loaded?.data) || loaded.data.length !== 0) throw error;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return rpc('thread/resume', params);
+  }
+}
+module.exports = { PROFILE, config, args, check, resume };
 if (require.main === module) {
   if (process.argv[2] === 'check') check(process.argv[3]).catch(error => { process.stderr.write(error.message + '\n'); process.exitCode = 1; });
   else if (process.argv[2] === 'run') {

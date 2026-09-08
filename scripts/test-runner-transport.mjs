@@ -38,7 +38,7 @@ async function fixture(t) {
     async discard(b, move) { calls.push(['discard', b, move]); states.set(b.runnerId, 'stopped'); },
     async activate(b, value, gen, move) { assert.deepEqual(value, cp); assert.ok(![...states.values()].includes('active')); assert.ok(![...states.values()].includes('frozen')); calls.push(['activate', b, gen, move]); states.set(b.runnerId, 'active'); gens.set(b.runnerId, gen); },
     async state(b, gen) { return states.get(b.runnerId) === 'active' && gens.get(b.runnerId) !== gen ? 'unknown' : states.get(b.runnerId) || 'stopped'; },
-    async prompt(b, text, images, gen) { assert.equal(gens.get(b.runnerId), gen); calls.push(['prompt', b, text, images]); await hooks.prompt?.(); },
+    async prompt(b, text, images, gen, actorId) { assert.equal(gens.get(b.runnerId), gen); calls.push(['prompt', b, text, images, actorId]); await hooks.prompt?.(); },
     async messages(b) { calls.push(['messages', b]); return { state: 'ready', available: true, working: false, messages: [{ role: 'user', text: 'The same old chat' }] }; },
     async pause(b, paused, gen) { assert.equal(gens.get(b.runnerId), gen); calls.push(['pause', b, paused]); },
     async image() { return new Response(image, { headers: { 'Content-Type': 'image/png' } }); },
@@ -71,7 +71,10 @@ test('real outbound socket carries full checkpoint, both prompts, images and pau
   const requestId = randomUUID(), move = await f.api(f.mahit, `/sessions/${f.id}/move`, 'POST', { requestId, hostId: pair.hostId });
   assert.equal(move.status, 200, await move.clone().text()); assert.equal((await move.json()).generation, 2);
   assert.equal(f.calls.filter(c => c[0] === 'activate').length, 1);
-  for (const user of [f.ash, f.mahit]) assert.equal((await f.api(user, `/sessions/${f.id}/prompt`, 'POST', { text: `${user.user.name} continues` })).status, 200);
+  for (const user of [f.ash, f.mahit]) {
+    assert.equal((await f.api(user, `/sessions/${f.id}/prompt`, 'POST', { text: `${user.user.name} continues`, actorId: f.stranger.user.id })).status, 200);
+    assert.equal(f.calls.filter(call => call[0] === 'prompt').at(-1)[4], user.user.id, 'sender comes from authentication, never the request body');
+  }
   assert.equal((await f.api(f.stranger, `/sessions/${f.id}/messages`)).status, 404);
   assert.equal((await (await f.api(f.mahit, `/sessions/${f.id}/messages`)).json()).messages[0].text, 'The same old chat');
   const { host, binding, generation } = f.runtime.runners.routed(f.id);
@@ -186,6 +189,8 @@ test('the desktop protocol rejects generic processes, paths, wrong hosts, stale 
   const hostId = runnerHostId(randomUUID()), binding = { hostId, runnerId: `mp-${randomUUID()}` };
   const call = (method, args) => ({ type: 'call', id: randomUUID(), method, args });
   assert.doesNotThrow(() => runnerCall(call('state', [{ ...binding, sessionId: `mp-${randomUUID()}` }, 1]), hostId));
+  assert.doesNotThrow(() => runnerCall(call('prompt', [binding, 'Send this', [], 2, randomUUID()]), hostId));
+  for (const actor of [null, 'another user', { id: randomUUID() }]) assert.throws(() => runnerCall(call('prompt', [binding, 'Send this', [], 2, actor]), hostId));
   for (const extra of [{ sessionId: '../project' }, { sessionId: `mp-${randomUUID()}`, path: '/Users/private' }]) assert.throws(() => runnerCall(call('state', [{ ...binding, ...extra }, 1]), hostId));
   for (const value of [call('process/spawn', [binding, 'cat /private']), call('image', [binding, '../../private']), call('prompt', [{ ...binding, hostId: 'gateway' }, 'Hello', [], 1]), call('prompt', [binding, 'x'.repeat(65000), [], 1]), call('prompt', [binding, 'Hi', [], 0]), { ...call('state', [binding, 1]), url: 'https://remote.test' }, call('stage', [binding, { rollout: 'fake' }, randomUUID()])]) assert.throws(() => runnerCall(value, hostId));
 });

@@ -379,6 +379,13 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const input = await c.req.json();
     return c.json(shareSession(c.get("user"), c.req.param("id"), textField(input.userId, "recipient", 100), input.permission ?? "prompt", input.message ?? ""));
   });
+  // The personal desktop keeps its cookie outside the agent. Check its current
+  // agent switch here, at the mutation, so turning it off wins over a queued call.
+  app.post("/api/multiplayer/sessions/:id/agent-send", async c => {
+    const input = await c.req.json(), user = c.get("user");
+    if (!c.get("authenticated")() || !Object.values(store.state.automation || {}).some(record => record.userId === user.id && record.expiresAt > Date.now() && record.scopes.includes("share"))) throw new MultiplayerError("Sending sessions is off in Agent tools", 403);
+    return c.json(shareSession(user, c.req.param("id"), textField(input.userId, "recipient", 100), "prompt", input.message ?? ""));
+  });
   app.post("/api/multiplayer/local-sessions/:localId/share", async c => {
     const user = c.get("user"); owner(user);
     // Only the host's local desktop/agent can publish its local session IDs.
@@ -437,7 +444,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       await runners.withRunner(id, user.id, authenticated, async (host, binding, generation) => {
         const current = store.state.grants[id];
         if (current.paused) throw new MultiplayerError("This session is paused", 409);
-        if (host && binding) await host.prompt(binding, text, attachments as string[] || [], generation);
+        if (host && binding) await host.prompt(binding, text, attachments as string[] || [], generation, user.id);
         else if (current.localSessionId) await localChat.prompt(current.localSessionId, text, attachments as string[]);
         else await sandbox.prompt(id, current.agent, text, attachments as string[]);
       });

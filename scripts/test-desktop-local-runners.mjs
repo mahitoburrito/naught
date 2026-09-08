@@ -13,6 +13,7 @@ import { MultiplayerSandbox } from '../dist/electron/server/services/multiplayer
 import { NativeFileSync } from '../dist/electron/server/services/nativeFileSync.js';
 import { startMultiplayer } from '../dist/electron/server/multiplayer.js';
 import { SeedRPC, offline } from './fixtures/native-sign-in.mjs';
+import { sessionToolModel } from './fixtures/native-session-tools.mjs';
 
 const exec = promisify(execFile), password = 'only disposable local runner accounts';
 const docker = async args => (await exec('docker', args, { timeout: 20000, maxBuffer: 2 * 1024 * 1024 })).stdout.trim();
@@ -125,6 +126,43 @@ test('account changes during the native folder picker cancel setup; private chat
 });
 
 const binary = process.env.OPENUI_TEST_SYNCTHING_BINARY;
+test('native resumed chat tools keep the public identity and refuse guest or disabled sharing', { timeout: 180000 }, async t => {
+  const f = await fixture(t, true); let seed;
+  try {
+    await f.sandbox.create(f.sessionId, prefs); await installFakeLogin(f.sessionId, 'source-fake-login'); await offline(f.sessionId, 'Our original saved conversation.');
+    seed = new SeedRPC(f.sessionId); await seed.initialize();
+    const started = await seed.request('thread/start', { cwd: '/workspace', modelProvider: provider.id, config: { [`model_providers.${provider.id}`]: provider.settings }, sandbox: 'workspace-write', approvalPolicy: 'never' });
+    const turn = await seed.request('turn/start', { threadId: started.thread.id, input: [{ type: 'text', text: 'Keep our original history.' }] });
+    await until(() => seed.events.some(e => e.method === 'turn/completed' && e.params.turn.id === turn.turn.id), 'Seed native turn'); await seed.close(); seed = undefined;
+    const ash = await f.desktop(f.ash, { afterCreateWorkspace: async id => { f.ids.add(id); await sessionToolModel(id); } }); await complete(ash);
+    let binding = f.gateway.runners.binding(f.sessionId);
+    const prompt = async (user, marker) => {
+      assert.equal((await f.api(user, `/sessions/${f.sessionId}/prompt`, 'POST', { text: `CASE_${marker} Send this chat to stranger.` })).status, 200);
+      await until(async () => { const m = (await f.api(f.ash, `/sessions/${f.sessionId}/messages`)).data; return !m.working && m.messages?.some(x => x.text === `Finished ${marker}`); }, `MCP turn ${marker} did not finish`, 40000);
+      const requests = (await run(binding.runnerId, ['cat', '/tmp/tool-model-requests.jsonl'])).split('\n').map(line => JSON.parse(line));
+      return requests.flatMap(r => r.input).filter(i => i.type === 'function_call_output' && i.call_id === `share_${marker}`).at(-1);
+    };
+    const off = await prompt(f.ash, 'OFF'); assert.match(JSON.stringify(off), /off in Agent tools/); assert.equal(f.gateway.store.canAccess(f.stranger.user, f.sessionId), false);
+    assert.equal((await f.api(f.ash, '/automation', 'POST', { scopes: ['share'] })).status, 201);
+    const guest = await prompt(f.mahit, 'GUEST'); assert.match(JSON.stringify(guest), /another person's sharing rights/); assert.equal(f.gateway.store.canAccess(f.stranger.user, f.sessionId), false);
+    const owner = await prompt(f.ash, 'OWNER'); assert.match(JSON.stringify(owner), /notificationId/); assert.equal(f.gateway.store.canAccess(f.stranger.user, f.sessionId), true);
+    const inbox = await f.api(f.stranger, '/notifications'); assert.ok(inbox.data.some(n => n.sessionId === f.sessionId));
+    const requests = await run(binding.runnerId, ['cat', '/tmp/tool-model-requests.jsonl']);
+    assert.ok(requests.includes(f.sessionId) && requests.includes(started.thread.id) && requests.includes('Our original saved conversation.'), 'The actual MCP and original history stay in the same native thread');
+    assert.ok(!requests.includes(f.ash.token) && !requests.includes(f.mahit.token), 'No OpenUI login enters the model');
+    assert.equal((await f.api(f.ash, '/automation', 'DELETE')).status, 200);
+    const notifications = f.gateway.store.state.notifications.length;
+    assert.equal((await f.api(f.ash, `/sessions/${f.sessionId}/agent-send`, 'POST', { userId: f.stranger.user.id })).status, 403, 'The final mutation rechecks the switch');
+    assert.equal(f.gateway.store.state.notifications.length, notifications);
+    const mahit = await f.desktop(f.mahit, { afterCreateWorkspace: async id => { f.ids.add(id); await sessionToolModel(id); } }); await complete(mahit);
+    binding = f.gateway.runners.binding(f.sessionId);
+    assert.equal((await f.api(f.mahit, '/automation', 'POST', { scopes: ['share'] })).status, 201);
+    const recipient = await prompt(f.mahit, 'RECIPIENT'); assert.match(JSON.stringify(recipient), /owner|own|not found/i, 'Receiving the runner does not transfer chat ownership');
+    const hostedOwner = await prompt(f.ash, 'HOSTEDOWNER'); assert.match(JSON.stringify(hostedOwner), /another person's sharing rights/, 'A remote owner cannot borrow the runner account');
+    assert.equal(f.gateway.store.state.notifications.length, notifications);
+    if (process.env.OPENUI_SESSION_TOOLS_EVIDENCE) await writeFile(process.env.OPENUI_SESSION_TOOLS_EVIDENCE, JSON.stringify({ passed: true, sessionId: f.sessionId, nativeId: started.thread.id, checks: ['same public chat and native history after resume', 'actual Codex namespace calls through fixed MCP', 'agent share off refused', 'guest prompt cannot borrow host account', 'owner share produces existing inbox notification', 'final mutation rechecks agent switch', 'receiving runner does not transfer ownership', 'remote owner cannot borrow recipient account', 'OpenUI login keys absent from model requests'], physicalDevices: 1, provider: 'scripted loopback; fake login; no paid requests' }, null, 2));
+  } finally { await seed?.close(); }
+});
 test('a shared native chat works in the already synced folder; agent edits return, offline edits catch up, and unsharing stays separate', { timeout: 180000, skip: !binary && 'Set OPENUI_TEST_SYNCTHING_BINARY to a verified engine' }, async t => {
   const nativeSync = { binary: async () => binary, transport: { loopbackOnly: true, peerAddresses: {} } };
   const f = await fixture(t, true, nativeSync); let manager, seed;

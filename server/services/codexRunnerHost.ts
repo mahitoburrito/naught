@@ -33,6 +33,8 @@ export interface CodexRunnerHostOptions {
    * this computer owner's own login. Must be idempotent; never execute the
    * incoming project. The returned path is inside this isolated container. */
   prepareWorkspace: (runnerId: string, checkpoint: CodexCheckpoint) => Promise<{ cwd: string }>;
+  toolsAvailable?: () => boolean;
+  sessionTool?: (input: { sessionId: string; runnerId: string; generation: number; actorId: string; name: string; args: unknown }) => Promise<unknown>;
 }
 
 /** Real local Docker adapter. Its private journal is owned by one desktop
@@ -43,6 +45,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
   private readonly sandbox: MultiplayerSandbox;
   private readonly tails = new Map<string, Promise<unknown>>();
   private failed = false;
+  private readonly toolWatches = new Set<string>();
   constructor(private readonly options: CodexRunnerHostOptions) {
     this.id = options.id; this.name = options.name; this.userId = options.userId;
     if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(this.id) || !UUID.test(this.userId) || !this.name || this.name.length > 100) throw new Error("Invalid local runner owner");
@@ -178,6 +181,8 @@ export class CodexRunnerHost implements SessionRunnerHost {
       if (!info || (record.containerId && info.Id !== record.containerId)) throw new MultiplayerError("The receiving runner changed", 409);
       record = this.save({ ...record, containerId: info.Id });
       await this.info(record);
+      try { await this.command(record, ["node", "-e", "require('/opt/openui/session-tools.cjs');require('fs').accessSync('/opt/openui/session-mcp.cjs');"]); }
+      catch { throw new MultiplayerError("Update this computer's multiplayer image before moving the chat", 409); }
       if (record.phase === "staged" && record.permissions === "openui_shared") { await this.sandbox.stageCodexCheckpoint(id, checkpoint, { retrySame: true, containerId: info.Id }); return; }
       const project = await this.options.prepareWorkspace(id, checkpoint);
       if (!project || !/^\/workspace(?:\/[^\x00-\x1f]*)?$/.test(project.cwd) || project.cwd.split("/").includes("..")) throw new MultiplayerError("Choose a project inside the receiving runner");
@@ -203,7 +208,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
       if (record?.permissions !== "openui_shared") throw new MultiplayerError("Check this receiver's protected setup before activating it", 409);
       if (!record || record.creationMove !== moveId || record.checkpointHash !== checkpoint.sha256 || record.nativeId !== checkpoint.nativeId || !["staged", "activating", "active"].includes(record.phase) || !Number.isSafeInteger(generation) || generation < 2 || (record.generation !== 0 && record.generation !== generation)) throw new MultiplayerError("This receiving generation is no longer allowed to start", 409);
       if (record.phase === "active") { if ((await this.service(record, "status")).state !== "active") throw new MultiplayerError("The receiving Codex needs recovery", 503); return; }
-      const config = { nativeId: record.nativeId, path: record.path, cwd: record.cwd, generation, provider: this.options.provider, model: this.options.preferences?.model || undefined };
+      const config = { sessionId: record.sessionId, nativeId: record.nativeId, path: record.path, cwd: record.cwd, generation, provider: this.options.provider, model: this.options.preferences?.model || undefined };
       record = this.save({ ...record, phase: "activating", generation });
       await this.command(record, ["node", "-e", "const fs=require('fs'),path='/home/node/.openui-codex-runner.json';let raw='';process.stdin.on('data',b=>{raw+=b;if(raw.length>4096)process.exit(1)});process.stdin.on('end',()=>{if(fs.existsSync(path)){if(fs.lstatSync(path).isSymbolicLink()||fs.readFileSync(path,'utf8')!==raw)throw Error('Native binding changed');return;}fs.writeFileSync(path,raw,{flag:'wx',mode:384});});"], JSON.stringify(config));
       await exec(DOCKER, ["exec", "-d", "--user=1000:1000", record.containerId!, "node", "/opt/openui/codex-runner.cjs", "serve"], { timeout: 20000, maxBuffer: 4096 });
@@ -212,7 +217,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
       while (Date.now() < deadline) {
         try {
           const status = await this.service(record, "status");
-          if (status.state === "active" && status.nativeId === record.nativeId && status.generation === generation) { this.save({ ...record, phase: "active" }); return; }
+          if (status.state === "active" && status.nativeId === record.nativeId && status.generation === generation) { this.save({ ...record, phase: "active" }); this.watchTools(id); return; }
           if (status.state === "stopped") throw new Error(status.error || "Native Codex stopped");
         } catch (error) { last = (error as Error).message; }
         await new Promise(resolve => setTimeout(resolve, 100));
@@ -265,18 +270,43 @@ export class CodexRunnerHost implements SessionRunnerHost {
         const status = await this.service(record, "status");
         if (status.nativeId === record.nativeId && status.generation === generation && status.state === "active") {
           if (record.phase === "activating") this.save({ ...record, phase: "active" });
-          return "active";
+          this.watchTools(id); return "active";
         }
         return "unknown";
       } catch { return "unknown"; }
     });
   }
-  prompt(binding: RunnerBinding, text: string, attachments: string[], generation: number) {
+  private watchTools(id: string) {
+    if (!this.options.sessionTool || this.toolWatches.has(id) || this.options.toolsAvailable?.() === false) return;
+    this.toolWatches.add(id);
+    const tick = async () => {
+      let record;
+      try { record = this.load(id); }
+      catch { this.toolWatches.delete(id); return; }
+      if (!record || record.phase !== "active" || record.role !== "received" || !record.sessionId || this.failed || this.options.toolsAvailable?.() === false) { this.toolWatches.delete(id); return; }
+      try {
+        const calls = await this.service(record, "tool-claim");
+        if (!Array.isArray(calls) || calls.length > 8 || Buffer.byteLength(JSON.stringify(calls)) > 32768) throw new Error("Invalid OpenUI tool requests");
+        for (const call of calls) {
+          if (!call || !UUID.test(call.id) || !UUID.test(call.actorId) || call.name !== "openui_send_session") throw new Error("Invalid OpenUI tool request");
+          let reply;
+          try { reply = { ok: true, data: await this.options.sessionTool!({ sessionId: record.sessionId, runnerId: id, generation: record.generation, actorId: call.actorId, name: call.name, args: call.args }) }; }
+          catch (error) { reply = { ok: false, error: error instanceof MultiplayerError ? error.message : "OpenUI could not confirm sharing. Check the Share panel before retrying." }; }
+          // A claimed action is never repeated after an ambiguous connection.
+          await this.service(record, "tool-finish", { id: call.id, reply });
+        }
+      } catch { /* A missing reply expires in the native tool; never replay it. */ }
+      const timer = setTimeout(tick, 1000); timer.unref();
+    };
+    void tick();
+  }
+  prompt(binding: RunnerBinding, text: string, attachments: string[], generation: number, actorId?: string) {
     return this.serial(binding, async id => {
       const record = this.load(id);
       if (!record || record.phase !== "active" || record.generation !== generation) throw new MultiplayerError("This prompt belongs to an old or inactive runner", 409);
       if (record.role === "adopted") { await this.info(record); return this.sandbox.prompt(id, "codex", text, attachments); }
-      await this.service(record, "prompt", { requestId: randomUUID(), text, attachments });
+      this.watchTools(id);
+      await this.service(record, "prompt", { requestId: randomUUID(), text, attachments, actorId });
     });
   }
   async messages(binding: RunnerBinding) {

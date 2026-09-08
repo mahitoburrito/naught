@@ -22,7 +22,7 @@ export interface SessionRunnerHost {
   activate(binding: RunnerBinding, checkpoint: CodexCheckpoint, generation: number, moveId: string): Promise<void>;
   state(binding: RunnerBinding, generation: number): Promise<"active" | "staged" | "stopped" | "unknown">;
   messages(binding: RunnerBinding): Promise<any>;
-  prompt(binding: RunnerBinding, text: string, attachments: string[], generation: number): Promise<void>;
+  prompt(binding: RunnerBinding, text: string, attachments: string[], generation: number, actorId?: string): Promise<void>;
   pause(binding: RunnerBinding, paused: boolean, generation: number): Promise<void>;
   image(binding: RunnerBinding, id: string): Promise<Response>;
   upload(binding: RunnerBinding, body: FormData): Promise<any>;
@@ -154,6 +154,7 @@ export class SessionRunnerCoordinator {
     return { ...this.summary(id), generation: entry?.generation || 1, state: this.summary(id)?.state || "active",
       hostId: entry?.binding.hostId || "gateway",
       runnerId: entry?.binding.runnerId || id,
+      canShare: grant.userId === userId,
       canMove: grant.agent === "codex" && !grant.localSessionId && !grant.paused && entry?.move?.phase !== "stopped" && !!this.hosts.get(entry?.binding.hostId || "gateway") && this.hosts.get(entry?.binding.hostId || "gateway")?.available?.() !== false,
       targets: [...this.hosts.values()].filter(host => host.receiving !== false && host.userId === userId && host.available?.() !== false).map(({ id, name }) => ({ id, name })),
       requestId: entry?.move?.userId === userId ? entry.move.requestId : undefined,

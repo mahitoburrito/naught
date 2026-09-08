@@ -5,13 +5,18 @@ file-sync client passes a real two-engine test. **Keep in sync**, one-time
 approval and checked helper install are wired. The installed desktop can use
 its own UI and login against the shared account service. See [native file sync](native-file-sync.md)
 and [desktop connections](desktop-connections.md).
-Session migration below is not exposed to users yet. The agent still runs on
-its original host. The [native Codex checkpoint primitives](native-session-checkpoint.md)
-pass an isolated runner test. A [durable coordinator](session-runner-coordinator.md)
-now routes the same shared session through a [real local Codex adapter](native-codex-runner.md).
-The [paired-computer transport](paired-runner-transport.md) and signed-in desktop
-connector now pass the real native continuation test. Selected-folder/login
-setup and the move UI still need to connect those parts for users.
+Supported isolated Codex chats now expose **Run here** in the existing chat
+menu. The native picker, receiving person's own login, durable coordinator and
+outbound computer connection are connected. The same native conversation
+continues in the chosen local project. An already synced folder is suggested
+when unambiguous, and the chat shows its ongoing file-sync state. See
+[local project sync](synced-local-projects.md), [native Codex](native-codex-runner.md)
+and [session tools](native-session-tools.md).
+
+This is implemented and tested with isolated accounts on one Mac. Two physical
+computers, phone/WAN, real login refresh, full attachment/compaction fidelity,
+Claude and legacy host PTY moves still need verification or implementation.
+The handoff requirements below describe the full target, including those gaps.
 
 The current sharing flow says **Share once. New replies stay in sync.** It shows
 **Chat in sync**, reconnects automatically and identifies the host computer.
@@ -22,10 +27,12 @@ snapshot, with polling as a fallback and ETags for unchanged chat history.
 Tests cover missed replies, gateway restart, private activity and revocation,
 along with ongoing file edits, restart recovery and the native desktop chat.
 The linked implementation reports record the checks. These use disposable
-accounts and a fake agent, not Mahit's computer or a real model run.
+accounts and scripted model replies; native Codex and file-sync engines are real.
+They do not prove Mahit's computer or a real provider login.
 
 Example: Ash sends “Fix login” to Mahit once. Both see that same chat in their
-own OpenUI. A future **Run here** action will continue the work on his computer.
+own OpenUI. For supported Codex chats, **Run here** continues the native
+conversation in his chosen local project.
 
 Entangle is an export/import building block, not the name of a second interface
 or a promise of continuous sync by itself. OpenUI owns the lasting share and
@@ -47,8 +54,8 @@ Example: Mahit saves `plan.md` twice; both edits arrive without another Share.
    Their fonts, panels, canvas positions and interface code remain personal.
 4. Messages, agent output, task state and invitations update live. Reconnecting
    catches up from the last saved update.
-5. The chat identifies the original host. A proposed **Run here** action would
-   move the agent. On first use, Mahit would choose a project folder and use his own
+5. The chat identifies the active host. **Run here** moves a supported native
+   Codex agent. On first use, Mahit chooses a project folder and uses his own
    agent login. The same OpenUI session stays open while execution changes host.
 6. Only the chosen file or folder is eligible for file sharing. **Keep in sync**
    creates a fresh local copy. Saved file changes then sync automatically.

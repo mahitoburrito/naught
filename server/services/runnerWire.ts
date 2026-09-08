@@ -31,7 +31,7 @@ export function runnerCall(value: any, hostId: string): RunnerCall {
     }
     case "state": valid = value.args.length === 2 && generation(a); break;
     case "messages": valid = value.args.length === 1; break;
-    case "prompt": valid = value.args.length === 4 && typeof a === "string" && a.length > 0 && Buffer.byteLength(a) <= 60 * 1024 && Array.isArray(b) && b.length <= IMAGE_MAX_COUNT && b.every(id => typeof id === "string" && IMAGE_ID.test(id)) && generation(c); break;
+    case "prompt": valid = (value.args.length === 4 || value.args.length === 5 && RUNNER_UUID.test(value.args[4])) && typeof a === "string" && a.length > 0 && Buffer.byteLength(a) <= 60 * 1024 && Array.isArray(b) && b.length <= IMAGE_MAX_COUNT && b.every(id => typeof id === "string" && IMAGE_ID.test(id)) && generation(c); break;
     case "pause": valid = value.args.length === 3 && typeof a === "boolean" && generation(b); break;
     case "image": valid = value.args.length === 2 && typeof a === "string" && IMAGE_ID.test(a); break;
     case "upload": valid = value.args.length === 2; if (valid) unpackImage(a, true); break;
@@ -80,7 +80,7 @@ export async function invokeRunner(host: SessionRunnerHost, call: RunnerCall) {
     case "discard": await host.discard(binding, a); break;
     case "state": result = await host.state(binding, a); break;
     case "messages": result = await host.messages(binding); break;
-    case "prompt": await host.prompt(binding, a, b, c); break;
+    case "prompt": await host.prompt(binding, a, b, c, call.args[4]); break;
     case "pause": await host.pause(binding, a, b); break;
     case "image": {
       const response = await host.image(binding, a);
