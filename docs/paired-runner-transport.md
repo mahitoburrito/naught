@@ -22,8 +22,10 @@ The constructor requires a trusted local `createHost` factory. It receives the
 checked account, host ID, origin and private journal directory. That factory
 must create the `CodexRunnerHost` with the recipient's selected project and own
 login. It must not choose a project from an incoming browser path or execute
-project code during setup. This factory is not wired into Electron startup yet:
-the real selected-folder sync and login flow still need implementation.
+project code during setup. The [local project backend](local-runner-projects.md)
+now stores per-chat choices and mounts the chosen folder with saved edits in
+both directions. This factory is not wired into Electron startup yet: the
+native picker and receiver login flow still need implementation.
 
 `POST /api/multiplayer/runner-devices` accepts an ID, display name and SHA-256
 hash of a locally generated random key, using the user's ordinary cookie login.
@@ -88,7 +90,7 @@ sharing that directory, OS/Docker restart recovery, WAN sleep/wake behavior and
 two physical machines need further work or verification.
 
 This does not yet enable a complete **Run here** user flow. Remaining wiring:
-recipient folder selection and ongoing file sync, own native login, attachments
+the native folder picker, connecting kept folders to that choice, own native login, attachments
 across a move, the existing chat's small control, and phone access. Legacy host
 PTY agents still retain broad host tools; these new API checks do not isolate
 those processes. No UI redesign is part of this transport change.

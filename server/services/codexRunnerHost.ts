@@ -15,7 +15,7 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const SESSION = /^mp-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const PHASES = ["creating", "staged", "activating", "active", "capturing", "frozen", "retiring", "retired", "discarded"] as const;
 type Phase = typeof PHASES[number];
-type Record = { version: 1; hostId: string; ownerId: string; runnerId: string; role: "adopted" | "received"; phase: Phase; generation: number; containerId?: string; nativeId?: string; path?: string; cwd?: string; creationMove?: string; checkpointHash?: string; captureMove?: string; permissions?: "openui_shared"; cancelled: string[] };
+type Record = { version: 1; hostId: string; ownerId: string; runnerId: string; sessionId?: string; role: "adopted" | "received"; phase: Phase; generation: number; containerId?: string; nativeId?: string; path?: string; cwd?: string; creationMove?: string; checkpointHash?: string; captureMove?: string; permissions?: "openui_shared"; cancelled: string[] };
 export type CodexRunnerProvider = { id: string; requiresOpenaiAuth: boolean; settings: { name: string; base_url: string; wire_api: "responses"; requires_openai_auth: boolean } };
 export interface CodexRunnerHostOptions {
   id: string;
@@ -25,6 +25,10 @@ export interface CodexRunnerHostOptions {
   sandbox?: MultiplayerSandbox;
   preferences?: MultiplayerPreferences;
   provider?: CodexRunnerProvider;
+  /** Local desktop code can create the sandbox with this chat's explicitly
+   * selected project. The gateway never supplies a local filesystem path. */
+  createWorkspace?: (binding: RunnerBinding, checkpoint: CodexCheckpoint, preferences: MultiplayerPreferences) => Promise<void>;
+  validateWorkspace?: (runnerId: string) => Promise<void>;
   /** Trusted native desktop integration: stage ONLY the selected project and
    * this computer owner's own login. Must be idempotent; never execute the
    * incoming project. The returned path is inside this isolated container. */
@@ -53,8 +57,10 @@ export class CodexRunnerHost implements SessionRunnerHost {
     }
   }
   private key(binding: RunnerBinding) {
-    if (binding.hostId !== this.id || !SESSION.test(binding.runnerId)) throw new MultiplayerError("This session belongs to another computer", 403);
+    if (binding.hostId !== this.id || !SESSION.test(binding.runnerId) || (binding.sessionId !== undefined && !SESSION.test(binding.sessionId))) throw new MultiplayerError("This session belongs to another computer", 403);
     if (this.failed) throw new MultiplayerError("The local runner journal needs recovery", 503);
+    const record = this.load(binding.runnerId);
+    if (record?.sessionId && record.sessionId !== binding.sessionId) throw new MultiplayerError("This runner belongs to another shared chat", 403);
     return binding.runnerId;
   }
   private file(id: string) { return join(this.options.directory, `${id}.json`); }
@@ -67,6 +73,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
   private load(id: string): Record | undefined {
     if (!existsSync(this.file(id))) return;
     const record = this.readJSON(this.file(id)) as Record;
+    if (record.sessionId !== undefined && !SESSION.test(record.sessionId)) throw new Error("Invalid shared chat identity");
     if (record.permissions !== undefined && record.permissions !== "openui_shared") throw new Error("Invalid saved runner permissions");
     if (record.version !== 1 || record.hostId !== this.id || record.ownerId !== this.userId || record.runnerId !== id || !["adopted", "received"].includes(record.role) || !PHASES.includes(record.phase) || !Number.isSafeInteger(record.generation) || record.generation < 0 || !Array.isArray(record.cancelled) || record.cancelled.length > 256 || record.cancelled.some(value => !UUID.test(value)) || (record.nativeId !== undefined && !UUID.test(record.nativeId)) || (record.containerId !== undefined && !/^[a-f0-9]{64}$/.test(record.containerId)) || (record.creationMove !== undefined && !UUID.test(record.creationMove)) || (record.captureMove !== undefined && !UUID.test(record.captureMove))) throw new Error("Runner record does not match this computer");
     if (["staged", "activating", "active", "capturing", "frozen"].includes(record.phase) && (!record.containerId || !record.nativeId || !record.path || !record.cwd)) throw new Error("Runner binding is incomplete");
@@ -93,6 +100,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
     return work;
   }
   private async info(record: Record, running = true) {
+    if (record.role === "received") await this.options.validateWorkspace?.(record.runnerId);
     const info = await this.sandbox.inspectRunner(record.runnerId);
     if (!info || info.Id !== record.containerId || (running && (!info.State.Running || info.State.Paused))) throw new MultiplayerError("Reconnect this exact isolated runner", 503);
     return info;
@@ -158,12 +166,18 @@ export class CodexRunnerHost implements SessionRunnerHost {
       if (!UUID.test(moveId) || id !== `mp-${moveId}`) throw new MultiplayerError("Invalid receiving runner");
       let record = this.load(id);
       if (record && (record.creationMove !== moveId || record.checkpointHash !== checkpoint.sha256 || !["creating", "staged"].includes(record.phase))) throw new MultiplayerError("This destination belongs to a different or completed move", 409);
-      if (!record) record = this.save({ version: 1, hostId: this.id, ownerId: this.userId, runnerId: id, role: "received", phase: "creating", generation: 0, creationMove: moveId, checkpointHash: checkpoint.sha256, nativeId: checkpoint.nativeId, cancelled: [] });
+      if (!record) record = this.save({ version: 1, hostId: this.id, ownerId: this.userId, runnerId: id, sessionId: binding.sessionId, role: "received", phase: "creating", generation: 0, creationMove: moveId, checkpointHash: checkpoint.sha256, nativeId: checkpoint.nativeId, cancelled: [] });
       let info = await this.sandbox.inspectRunner(id);
       if (!info && record.containerId) throw new MultiplayerError("The receiving runner stopped; start a new move instead of recreating it", 409);
-      if (!info) { await this.sandbox.create(id, this.options.preferences || { theme: "light", fontSize: 14, instructions: "Use the selected shared project.", model: "" }); info = await this.sandbox.inspectRunner(id); }
+      if (!info) {
+        const preferences = this.options.preferences || { theme: "light", fontSize: 14, instructions: "Use the selected shared project.", model: "" };
+        if (this.options.createWorkspace) await this.options.createWorkspace(binding, checkpoint, preferences);
+        else await this.sandbox.create(id, preferences);
+        info = await this.sandbox.inspectRunner(id);
+      }
       if (!info || (record.containerId && info.Id !== record.containerId)) throw new MultiplayerError("The receiving runner changed", 409);
       record = this.save({ ...record, containerId: info.Id });
+      await this.info(record);
       if (record.phase === "staged" && record.permissions === "openui_shared") { await this.sandbox.stageCodexCheckpoint(id, checkpoint, { retrySame: true, containerId: info.Id }); return; }
       const project = await this.options.prepareWorkspace(id, checkpoint);
       if (!project || !/^\/workspace(?:\/[^\x00-\x1f]*)?$/.test(project.cwd) || project.cwd.split("/").includes("..")) throw new MultiplayerError("Choose a project inside the receiving runner");

@@ -19,7 +19,8 @@ const generation = (value: any) => Number.isSafeInteger(value) && value > 0;
 export function runnerCall(value: any, hostId: string): RunnerCall {
   if (!exact(value, ["type", "id", "method", "args"]) || value.type !== "call" || !RUNNER_UUID.test(value.id) || !Array.isArray(value.args)) throw bad();
   const [binding, a, b, c] = value.args;
-  if (!exact(binding, ["hostId", "runnerId"]) || !HOST.test(binding.hostId) || binding.hostId !== hostId || !SESSION.test(binding.runnerId)) throw bad();
+  const validBinding = exact(binding, ["hostId", "runnerId"]) || (exact(binding, ["hostId", "runnerId", "sessionId"]) && SESSION.test(binding.sessionId));
+  if (!validBinding || !HOST.test(binding.hostId) || binding.hostId !== hostId || !SESSION.test(binding.runnerId)) throw bad();
   let valid = false;
   switch (value.method) {
     case "checkpoint": case "retire": case "restore": case "discard": valid = value.args.length === 2 && RUNNER_UUID.test(a); break;

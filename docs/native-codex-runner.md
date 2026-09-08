@@ -27,12 +27,14 @@ same frozen snapshot. Cancellation can unfreeze it; a refusal before freezing
 leaves it alone. Retirement positively removes the exact container, including
 all background commands. Its local project and login volumes are preserved.
 
-The receiving adapter creates a fresh isolated container. Its required
-`prepareWorkspace` callback stages the selected project and this computer
-owner's own login. That callback is trusted desktop code, never a browser URL
-or a path supplied by another member. It must be idempotent, preserve conflicts,
-copy the required selected files and attachments, and execute no project code.
-The returned project path must resolve inside `/workspace`.
+The receiving adapter creates a fresh isolated container. Its optional
+`createWorkspace` hook can mount the recipient's explicitly selected local
+folder using [the saved local project binding](local-runner-projects.md).
+`validateWorkspace` checks that choice before received-runner commands. The
+required `prepareWorkspace` callback prepares this computer owner's own login
+and any selected attachments. These are trusted local callbacks, never paths
+supplied by another member; setup must be idempotent and execute no project
+code. The returned project path must resolve inside `/workspace`.
 
 Read-only `codex features list` validates the receiver's model settings before
 the source retires; reserved built-in provider IDs cannot be overridden. The
@@ -86,8 +88,9 @@ The login case checks missing-login/invalid-config refusal, no activation, and n
 retirement or discard. Both tests clean up their own containers and files.
 
 The signed-in desktop connector and scoped runner transport are implemented.
-The adapter's selected-folder sync and receiver login callback still need
-wiring into Electron, together with the small **Run here** action. Keep the current canvas.
+The saved per-chat folder and local mount backend is implemented. Its native
+picker and receiver login callback still need wiring into Electron, together
+with the small **Run here** action. Keep the current canvas.
 Validate two physical computers, phone/WAN access, saved attachments, native
 account resume and provider-generated compaction. Claude and legacy host PTYs
 still need their own path. Legacy shared host agents retain broad host tools;

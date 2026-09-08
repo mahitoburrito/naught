@@ -75,6 +75,7 @@ test('real outbound socket carries full checkpoint, both prompts, images and pau
   assert.equal((await f.api(f.stranger, `/sessions/${f.id}/messages`)).status, 404);
   assert.equal((await (await f.api(f.mahit, `/sessions/${f.id}/messages`)).json()).messages[0].text, 'The same old chat');
   const { host, binding, generation } = f.runtime.runners.routed(f.id);
+  assert.equal(binding.sessionId, f.id, 'the public chat identity survives the device transport');
   await host.pause(binding, true, generation); await host.pause(binding, false, generation);
   const form = new FormData(); form.set('image', new Blob([f.image], { type: 'image/png' }), 'test.png');
   assert.equal((await host.upload(binding, form)).attachment.id, f.imageId);
@@ -184,5 +185,7 @@ test('signed-in personal desktop pairs without another login; account changes cl
 test('the desktop protocol rejects generic processes, paths, wrong hosts, stale shapes and oversized prompts', () => {
   const hostId = runnerHostId(randomUUID()), binding = { hostId, runnerId: `mp-${randomUUID()}` };
   const call = (method, args) => ({ type: 'call', id: randomUUID(), method, args });
+  assert.doesNotThrow(() => runnerCall(call('state', [{ ...binding, sessionId: `mp-${randomUUID()}` }, 1]), hostId));
+  for (const extra of [{ sessionId: '../project' }, { sessionId: `mp-${randomUUID()}`, path: '/Users/private' }]) assert.throws(() => runnerCall(call('state', [{ ...binding, ...extra }, 1]), hostId));
   for (const value of [call('process/spawn', [binding, 'cat /private']), call('image', [binding, '../../private']), call('prompt', [{ ...binding, hostId: 'gateway' }, 'Hello', [], 1]), call('prompt', [binding, 'x'.repeat(65000), [], 1]), call('prompt', [binding, 'Hi', [], 0]), { ...call('state', [binding, 1]), url: 'https://remote.test' }, call('stage', [binding, { rollout: 'fake' }, randomUUID()])]) assert.throws(() => runnerCall(value, hostId));
 });

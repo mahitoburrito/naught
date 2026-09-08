@@ -57,6 +57,7 @@ test('one public chat moves once; duplicate requests return the durable receipt,
   assert.equal(f.coordinator.terminalAllowed(f.id), false);
   await f.prompt();
   const newBinding = f.coordinator.binding(f.id);
+  assert.equal(newBinding.sessionId, f.id, 'the local receiver can find this public chat\'s chosen project');
   assert.deepEqual(f.calls.at(-1).slice(0, 2), ['prompt', newBinding.runnerId]);
   await assert.rejects(f.target.prompt(newBinding, 'Stale', [], 1), /old generations/);
   await f.reload(); assert.deepEqual(await f.move(requestId), first);

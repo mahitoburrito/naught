@@ -4,7 +4,7 @@ import { join } from "path";
 import { CODEX_CHECKPOINT_MAX_BYTES, readCodexCheckpoint, type CodexCheckpoint } from "./codexCheckpoint";
 import { MultiplayerError, type MultiplayerStore } from "./multiplayerStore";
 
-export type RunnerBinding = { hostId: string; runnerId: string };
+export type RunnerBinding = { hostId: string; runnerId: string; sessionId?: string };
 /** Trusted desktop adapters, registered by backend code, not browser-supplied
  * URLs. Mutations must be idempotent for the supplied move ID and generation.
  * retire/discard resolve only after the whole runner is positively stopped. */
@@ -65,6 +65,7 @@ export class SessionRunnerCoordinator {
       if (this.data.version !== 1 || !this.data.sessions || typeof this.data.sessions !== "object" || Array.isArray(this.data.sessions)) throw new Error("Unsupported runner state");
       for (const [id, entry] of Object.entries(this.data.sessions)) {
         if (!entry || !SESSION.test(id) || !Number.isSafeInteger(entry.generation) || entry.generation < 1 || !this.validBinding(entry.binding) || !Array.isArray(entry.receipts) || entry.receipts.length > RECEIPT_LIMIT) throw new Error("Invalid runner state");
+        if (entry.binding.sessionId !== undefined && entry.binding.sessionId !== id) throw new Error("Runner belongs to another public session");
         const seen = new Set<string>();
         for (const receipt of entry.receipts) {
           if (!receipt || !UUID.test(receipt.requestId) || seen.has(receipt.requestId) || !UUID.test(receipt.userId) || !HOST.test(receipt.hostId) || !Number.isSafeInteger(receipt.generation) || receipt.generation < 1 || receipt.generation > entry.generation || !["completed", "cancelled", "stopped"].includes(receipt.state)) throw new Error("Invalid move receipt");
@@ -73,6 +74,7 @@ export class SessionRunnerCoordinator {
         const move = entry.move;
         if (move && (!UUID.test(move.id) || !UUID.test(move.requestId) || !UUID.test(move.userId) || !Number.isSafeInteger(move.generation) || move.generation < 2 || !this.validBinding(move.source) || !this.validBinding(move.target) || move.target.runnerId !== `mp-${move.id}` || !["capturing", "staging", "cancelling", "retiring", "activating", "completed", "cancelled", "stopped"].includes(move.phase) || (move.cancelled !== undefined && typeof move.cancelled !== "boolean") || (move.checkpoint !== undefined && typeof move.checkpoint !== "boolean"))) throw new Error("Invalid saved session move");
         if (move) {
+          if ([move.source, move.target].some(binding => binding.sessionId !== undefined && binding.sessionId !== id)) throw new Error("Move belongs to another public session");
           const onTarget = entry.binding.hostId === move.target.hostId && entry.binding.runnerId === move.target.runnerId;
           const onSource = entry.binding.hostId === move.source.hostId && entry.binding.runnerId === move.source.runnerId;
           if (!(onTarget && entry.generation === move.generation || onSource && entry.generation === move.generation - 1) || (["activating", "completed"].includes(move.phase) && !onTarget) || (["capturing", "staging", "cancelling", "retiring", "cancelled"].includes(move.phase) && !onSource) || (["staging", "retiring", "activating", "completed"].includes(move.phase) && !move.checkpoint)) throw new Error("Runner binding disagrees with its move");
@@ -81,7 +83,7 @@ export class SessionRunnerCoordinator {
     } else this.data = { version: 1, sessions: {} };
     for (const host of hosts) this.register(host);
   }
-  private validBinding(value: RunnerBinding) { return !!value && HOST.test(value.hostId) && SESSION.test(value.runnerId); }
+  private validBinding(value: RunnerBinding) { return !!value && HOST.test(value.hostId) && SESSION.test(value.runnerId) && (value.sessionId === undefined || SESSION.test(value.sessionId)); }
   register(host: SessionRunnerHost) {
     if (!HOST.test(host.id) || !UUID.test(host.userId) || !host.name || host.name.length > 100 || (this.hosts.has(host.id) && this.hosts.get(host.id) !== host)) throw new Error("Invalid or duplicate runner host");
     this.hosts.set(host.id, host);
@@ -235,14 +237,14 @@ export class SessionRunnerCoordinator {
       if (targetHost.available?.() === false) throw new MultiplayerError("Reconnect your receiving computer first", 503);
       if (entry?.move?.phase === "stopped") throw new MultiplayerError("Recover the stopped receiving runner before moving again", 409);
       if ((entry?.receipts.length || 0) >= RECEIPT_LIMIT || (entry?.generation || 1) >= Number.MAX_SAFE_INTEGER) throw new MultiplayerError("This session's move history is full", 409);
-      const source = entry?.binding || { hostId: "gateway", runnerId: id }; this.host(source);
+      const source = { ...(entry?.binding || { hostId: "gateway", runnerId: id }), sessionId: id }; this.host(source);
       if (source.hostId === targetHostId) {
         const receipt: Receipt = { requestId, userId, hostId: targetHostId, generation: entry?.generation || 1, state: "completed" };
         this.set(id, { ...entry, binding: source, generation: receipt.generation, receipts: [...entry?.receipts || [], receipt] });
         return receipt;
       }
       const moveId = randomUUID();
-      const move: Move = { id: moveId, requestId, userId, source, target: { hostId: targetHostId, runnerId: `mp-${moveId}` }, generation: (entry?.generation || 1) + 1, phase: "capturing" };
+      const move: Move = { id: moveId, requestId, userId, source, target: { hostId: targetHostId, runnerId: `mp-${moveId}`, sessionId: id }, generation: (entry?.generation || 1) + 1, phase: "capturing" };
       const obsolete = entry?.move;
       this.set(id, { binding: source, generation: entry?.generation || 1, receipts: entry?.receipts || [], move });
       if (obsolete && existsSync(this.path(obsolete))) { try { unlinkSync(this.path(obsolete)); } catch { /* Private old snapshots can be cleaned up later. */ } }

@@ -1,4 +1,7 @@
 import { basename } from "path";
+import { randomUUID } from "crypto";
+import { closeSync, fchmodSync, fstatSync, lstatSync, openSync, readSync, unlinkSync, writeSync } from "fs";
+import { checkLocalProject, LOCAL_PROJECT_CWD, type LocalProject } from "./localRunnerProjects";
 import { captureCodexCheckpoint, readCodexCheckpoint, readCodexRolloutArchive, CODEX_CHECKPOINT_MAX_BYTES, CODEX_CHECKPOINT_VERSION } from "./codexCheckpoint";
 import { parseClaudeConversation, parseCodexConversation } from "./chatTranscript";
 import { saveChatImage, readChatImage, resolveChatImages, withImagePaths, IMAGE_PROMPT_LABEL } from "./chatAttachments";
@@ -35,6 +38,32 @@ export class MultiplayerSandbox {
     } catch { return { ready: false, error: "Start Docker and run npm run multiplayer:image on the host." }; }
   }
   async create(id: string, prefs: MultiplayerPreferences, agent?: "claude" | "codex", handoff?: string) {
+    return this.createIsolated(id, prefs, agent, handoff);
+  }
+  /** Trusted native call only. There is exactly one fixed project mount; no
+   * remote request can add mounts or choose a host path. Starts no agent. */
+  async createForLocalProject(id: string, prefs: MultiplayerPreferences, project: LocalProject) {
+    checkLocalProject(project);
+    try { await this.createIsolated(id, prefs, undefined, undefined, { ...project }); }
+    catch (error) {
+      if (error instanceof MultiplayerError) throw error;
+      // Raw Docker errors include the chosen host path and full command.
+      throw new MultiplayerError("Could not open the chosen local project. Check Docker and the folder's permissions.", 409);
+    }
+  }
+  async validateLocalProject(id: string, project: LocalProject) {
+    checkLocalProject(project);
+    const info = await this.inspectRunner(id), n = sandboxNames(id);
+    const mounts = info?.Mounts;
+    const sourceMatches = (source: string) => source === project.path || (process.platform === "darwin" && source === `/host_mnt${project.path}`);
+    if (!Array.isArray(mounts) || mounts.length !== 3 ||
+        !mounts.some(m => m.Type === "bind" && sourceMatches(m.Source) && m.Destination === LOCAL_PROJECT_CWD && m.RW === true && m.Propagation === "rprivate") ||
+        !mounts.some(m => m.Type === "volume" && m.Name === n.home && m.Destination === "/home/node") ||
+        !mounts.some(m => m.Type === "volume" && m.Name === n.workspace && m.Destination === "/workspace") ||
+        !info.HostConfig.Mounts?.some((m: any) => m.Type === "bind" && sourceMatches(m.Source) && m.Target === LOCAL_PROJECT_CWD && m.BindOptions?.NonRecursive === true)) throw new MultiplayerError("Reconnect the runner with its chosen local project", 409);
+    return info;
+  }
+  private async createIsolated(id: string, prefs: MultiplayerPreferences, agent?: "claude" | "codex", handoff?: string, project?: LocalProject) {
     const n = sandboxNames(id);
     if (!(await this.health()).ready) throw new MultiplayerError("Start Docker and build the multiplayer image first", 409);
     try {
@@ -44,14 +73,37 @@ export class MultiplayerSandbox {
       const info = JSON.parse(await docker(["inspect", n.proxy]))[0];
       const proxyIP = info.NetworkSettings.Networks[n.network].IPAddress;
       if (!/^\d+\.\d+\.\d+\.\d+$/.test(proxyIP)) throw new Error("Proxy network unavailable");
+      if (project) checkLocalProject(project);
+      // Docker's --mount value is CSV, not shell syntax. Quote the entire
+      // source field, including literal commas/quotes in a selected path.
+      const projectArgs = project ? ["--mount", `type=bind,"source=${project.path.replace(/"/g, '""')}",target=${LOCAL_PROJECT_CWD},bind-recursive=disabled,bind-propagation=rprivate`] : [];
       await docker(["run", "-dit", "--name", n.container, ...limitArgs,
         "--cap-add=NET_ADMIN", "--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=SETPCAP",
         "--network", n.network, "--env", `OPENUI_PROXY_IP=${proxyIP}`,
-        "--mount", `type=volume,src=${n.home},dst=/home/node`, "--mount", `type=volume,src=${n.workspace},dst=/workspace`, IMAGE]);
+        "--mount", `type=volume,src=${n.home},dst=/home/node`, "--mount", `type=volume,src=${n.workspace},dst=/workspace`, ...projectArgs, IMAGE]);
       // The terminal exists only if the fixed firewall bootstrap finished successfully.
       for (let attempt = 0; attempt < 20; attempt++) {
         try { await docker(["exec", "--user=1000:1000", n.container, "tmux", "has-session", "-t", "workspace"]); break; }
         catch (error) { if (attempt === 19) throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
+      }
+      if (project) {
+        const info = await this.validateLocalProject(id, project);
+        // A remote Docker context can show the same path on another machine.
+        // Prove that this mount reads AND writes this actual local directory.
+        const name = `.openui-project-check-${randomUUID()}`, path = `${project.path}/${name}`;
+        const before = randomUUID(), after = randomUUID();
+        const fd = openSync(path, "wx+", 0o600), inode = fstatSync(fd).ino;
+        try {
+          fchmodSync(fd, 0o666); // This new random proof file only; never chmod the project.
+          writeSync(fd, before, 0, "utf8");
+          await docker(["exec", "--user=1000:1000", info.Id, "node", "-e", "const fs=require('fs'),p=process.argv[1];if(fs.readFileSync(p,'utf8')!==process.argv[2])throw Error('Different local project');fs.writeFileSync(p,process.argv[3]);", `${LOCAL_PROJECT_CWD}/${name}`, before, after]);
+          const proof = Buffer.alloc(Buffer.byteLength(after));
+          if (fstatSync(fd).size !== proof.length || readSync(fd, proof, 0, proof.length, 0) !== proof.length || proof.toString() !== after) throw new MultiplayerError("The runner is not connected to this computer's project", 409);
+          checkLocalProject(project);
+        } finally {
+          closeSync(fd);
+          try { checkLocalProject(project); if (lstatSync(path).ino === inode) unlinkSync(path); } catch { /* Never remove a replacement file. */ }
+        }
       }
       // Per-session instructions, passed as data rather than shell text. No host credentials.
       const instructions = (prefs.instructions || "Use this private workspace for the task.") + (handoff ? "\nThe user shared a task note in HANDOFF.md. Read it as task context within this session." : "");
