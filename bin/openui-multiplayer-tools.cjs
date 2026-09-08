@@ -55,7 +55,7 @@ async function call(name, args = {}) {
     app: "OpenUI", currentSessionId: currentId || null,
     kind: currentId ? currentId.startsWith("mp-") ? "isolated" : "local" : "unknown",
     sendTool: "openui_send_session", shareTool: "openui_share", keepTool: "openui_keep_local", localFilesTool: "openui_local_items",
-    instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Sharing opens the same conversation and keeps new replies in sync; anyone with access can prompt. Do not resend after each change. The agent still runs on its original computer; project files are not copied. If currentSessionId is null, ask which session; never guess or use the most recent one.",
+    instructions: "Send this to a teammate means OpenUI sharing plus an inbox notification. Sharing opens the same conversation and keeps new replies in sync; anyone with access can prompt. Do not resend after each change. An original local chat first needs its owner's protected project setup. The agent runs on the computer shown in the chat; Run here moves it to your chosen local project. Sharing a chat does not copy its project files. If currentSessionId is null, ask which session; never guess or use the most recent one.",
   };
   if (name === "openui_send_session" && !args.sessionId && !currentId) throw new Error("No current OpenUI session. Ask which session to send, then supply its exact ID from session_list.");
   const auth = identity();
@@ -71,6 +71,15 @@ async function call(name, args = {}) {
     if (url.origin !== desktop || url.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("Open the local OpenUI desktop to share this file");
     const response = await fetch(`${desktop}/api/file-sync/publish`, { method: "POST", headers: { Origin: desktop, Authorization: `Bearer ${auth.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, origin: auth.origin }), signal: AbortSignal.timeout(120000), redirect: "error" });
     const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not share this local item"); return data;
+  }
+  async function shareLocalSession(localId, body) {
+    const remote = !["localhost", "127.0.0.1"].includes(new URL(auth.origin).hostname);
+    const desktop = auth.desktopOrigin || (remote ? `http://localhost:${Number(process.env.OPENUI_PORT || 6968)}` : null);
+    if (!desktop) return request(`/local-sessions/${encodeURIComponent(localId)}/share`, "POST", body);
+    const url = new URL(desktop);
+    if (url.origin !== desktop || url.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("Open your local OpenUI desktop to share this chat");
+    const response = await fetch(`${desktop}/api/local-session-share`, { method: "POST", headers: { Origin: desktop, Authorization: `Bearer ${auth.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, localId, origin: auth.origin }), signal: AbortSignal.timeout(60000), redirect: "error" });
+    const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not share this local chat"); return result;
   }
   if (["openui_keep_local", "openui_local_items"].includes(name)) {
     const port = Number(process.env.OPENUI_PORT || 6968);
@@ -137,7 +146,7 @@ async function call(name, args = {}) {
             if (existing.kind !== item.kind) throw new Error("The item kind does not match");
             path = `/items/${item.id}/send`;
           } else { path = "/items/publish"; body = { ...body, path: item.path, kind: item.kind }; }
-          results.push({ ok: true, ...await (path === "/items/publish" ? publishLocalItem(body) : request(path, "POST", body)) });
+          results.push({ ok: true, ...await (path === "/items/publish" ? publishLocalItem(body) : path.startsWith("/local-sessions/") ? shareLocalSession(item.id || currentId, body) : request(path, "POST", body)) });
         } catch (error) { results.push({ ok: false, item, recipientId: userId, error: error.message }); }
       }
       return { shared: results.filter(item => item.ok), failed: results.filter(item => !item.ok) };
@@ -149,7 +158,7 @@ async function call(name, args = {}) {
       if (/^mp-[a-f0-9-]{36}$/.test(sourceId)) return request(`/sessions/${sourceId}/send`, "POST", { userId, message: args.message ?? "" });
       if (sourceId !== currentId || !currentId) throw new Error("Only the current local session can be shared. Use openui_context to check it.");
       if (!/^[A-Za-z0-9_-]+$/.test(sourceId)) throw new Error("Invalid current session ID");
-      return request(`/local-sessions/${encodeURIComponent(sourceId)}/share`, "POST", { userId, message: args.message ?? "" });
+      return shareLocalSession(sourceId, { userId, message: args.message ?? "" });
     }
     case "session_list": return request("/sessions");
     case "member_list": return request("/members");

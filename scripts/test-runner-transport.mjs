@@ -13,6 +13,7 @@ import { RunnerDeviceClient, runnerHostId } from '../dist/electron/server/servic
 import { runnerCall } from '../dist/electron/server/services/runnerWire.js';
 import { DesktopConnections } from '../dist/electron/server/services/desktopConnections.js';
 import { DesktopRunnerConnection } from '../dist/electron/server/services/desktopRunnerConnection.js';
+import { DesktopLocalSources, agentSourceAccount } from '../dist/electron/server/services/desktopLocalSources.js';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -51,9 +52,9 @@ async function fixture(t) {
     async api(user, path, method = 'GET', body, extra = {}) {
       return fetch(f.origin + '/api/multiplayer' + path, { method, headers: { Origin: f.origin, Cookie: `openui_multiplayer=${user.token}`, 'Content-Type': 'application/json', ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
     },
-    async pair(user = mahit) {
+    async pair(user = mahit, kind) {
       const deviceId = randomUUID(), token = `our_${randomBytes(32).toString('base64url')}`;
-      const response = await f.api(user, '/runner-devices', 'POST', { id: deviceId, name: 'My own computer', tokenHash: tokenHash(token) }); assert.equal(response.status, 201);
+      const response = await f.api(user, '/runner-devices', 'POST', { id: deviceId, name: 'My own computer', tokenHash: tokenHash(token), ...(kind ? { kind } : {}) }); assert.equal(response.status, 201);
       return { ...(await response.json()), token, deviceId, host: host(runnerHostId(deviceId), user.user.id) };
     },
     async connect(pair) {
@@ -204,4 +205,69 @@ test('a desktop retries an unavailable local runner at startup without another c
   t.after(() => link.close());
   await until(() => link.snapshot().state === 'connected', 'startup retry', 8000);
   assert.equal(starts, 2); assert.equal(link.currentHost().userId, f.mahit.user.id);
+});
+
+test('a member publishes an original source privately, then both people use its protected runner after reconnect', { timeout: 20000 }, async t => {
+  const f = await fixture(t), source = await f.pair(f.mahit, 'source'), target = await f.pair();
+  await f.connect(source); await f.connect(target);
+  const id = `mp-${randomUUID()}`, input = { id, hostId: source.hostId, sourceSessionId: 'same-raw-local-id', name: 'Mahit original', userId: f.ash.user.id };
+  f.states.delete(f.id); f.states.set(id, 'active');
+  assert.equal((await f.api(f.ash, '/source-sessions', 'POST', input)).status, 403, 'another user cannot publish a source');
+  assert.equal((await f.api(f.mahit, '/source-sessions', 'POST', { ...input, hostId: target.hostId })).status, 403, 'a receiving runner is not an original source');
+  const sent = await f.api(f.mahit, '/source-sessions', 'POST', input); assert.equal(sent.status, 202, await sent.clone().text());
+  assert.equal(f.runtime.store.canAccess(f.ash.user, id), false); assert.deepEqual(f.runtime.store.notifications(f.ash.user), []);
+  assert.equal((await f.api(f.ash, `/sessions/${id}/messages`)).status, 404);
+  assert.equal((await f.api(f.mahit, '/source-sessions', 'POST', { ...input, id: `mp-${randomUUID()}` })).status, 409);
+  const status = await (await f.api(f.mahit, `/sessions/${id}/move`)).json();
+  assert.equal(status.localSource, true); assert.equal(status.canMove, true);
+  assert.ok(status.targets.every(host => host.id !== source.hostId));
+  assert.equal((await f.api(f.mahit, '/runner-devices', 'POST', { id: source.id, name: 'Switched', tokenHash: tokenHash(source.token) })).status, 409, 'source kind is immutable');
+  const moved = await f.api(f.mahit, `/sessions/${id}/move`, 'POST', { requestId: randomUUID(), hostId: target.hostId });
+  assert.equal(moved.status, 200, await moved.clone().text());
+  assert.equal(f.runtime.store.canAccess(f.ash.user, id), true); assert.equal(f.runtime.store.notifications(f.ash.user).length, 1);
+  for (const user of [f.ash, f.mahit]) assert.equal((await f.api(user, `/sessions/${id}/prompt`, 'POST', { text: 'Continue this same chat' })).status, 200);
+  await f.reload(); await until(() => f.runtime.runnerTransport.online(target.id));
+  assert.equal((await f.api(f.ash, `/sessions/${id}/prompt`, 'POST', { text: 'Still connected' })).status, 200);
+  assert.equal(f.runtime.store.notifications(f.ash.user).length, 1, 'reconnect does not resend an invite');
+  assert.equal(JSON.parse(await readFile(join(f.directory, 'runner-devices.json'), 'utf8')).devices.find(device => device.id === source.id).kind, 'source');
+  assert.ok(f.runtime.runners.status(id, f.mahit.user.id).targets.every(host => host.id !== source.hostId));
+});
+
+test('a remote source without its saved coordinator binding cannot fall back to gateway files', { timeout: 10000 }, async t => {
+  const f = await fixture(t), id = `mp-${randomUUID()}`;
+  f.runtime.store.state.grants[id] = { userId: f.mahit.user.id, createdBy: f.mahit.user.id, createdAt: Date.now(), name: 'Incomplete source', agent: 'codex', localSessionId: 'native', sourceSessionId: 'native', sourceHostId: `device-${randomUUID()}`, sharedWith: {} }; f.runtime.store.save();
+  const listed = await f.api(f.mahit, '/sessions'); assert.equal(listed.status, 200);
+  assert.ok((await listed.json()).some(row => row.id === id && row.name === 'Incomplete source'));
+  for (const suffix of ['messages', `images/${f.imageId}`]) assert.equal((await f.api(f.mahit, `/sessions/${id}/${suffix}`)).status, 409);
+  assert.equal((await f.api(f.mahit, `/sessions/${id}/prompt`, 'POST', { text: 'Never on gateway' })).status, 409);
+  assert.equal(f.calls.length, 0);
+});
+
+test('personal source mappings survive reconnect and agent sharing uses only the caller key', { timeout: 20000 }, async t => {
+  const f = await fixture(t), connections = new DesktopConnections(join(f.root, 'source-connections'));
+  connections.open({ origin: f.origin });
+  assert.equal((await connections.forward('/api/multiplayer/login', 'POST', new Headers({ 'Content-Type': 'application/json' }), Buffer.from(JSON.stringify({ username: 'mahit', password })))).status, 200);
+  let reads = 0;
+  const options = { connections, directory: join(f.root, 'personal-sources'), name: 'Mahit sources', chat: {
+    info: async id => { reads++; return { sessionId: id, name: 'Local idea', agent: 'codex', status: 'idle' }; },
+    messages: async () => ({ messages: [{ role: 'user', text: 'Only this local chat' }], working: false }),
+  }, access: { terminal: () => ({ pid: 999999 }), drain: async () => {} } };
+  let publisher = new DesktopLocalSources(options); t.after(() => publisher.close());
+  const wrong = f.runtime.store.issueAutomation(f.ash.user, ['read', 'share']);
+  await assert.rejects(publisher.share('local-native', { userId: f.ash.user.id }, agentSourceAccount(f.origin, `Bearer ${wrong.token}`)), /own connected desktop/);
+  assert.equal(reads, 0, 'wrong account rejected before local lookup');
+  const own = f.runtime.store.issueAutomation(f.mahit.user, ['read', 'share']);
+  const ownAccount = agentSourceAccount(f.origin, `Bearer ${own.token}`);
+  const sent = await publisher.share('local-native', { userId: f.ash.user.id }, ownAccount);
+  assert.equal(sent.needsLocalSetup, true); assert.equal(reads, 1);
+  assert.equal(f.runtime.store.canAccess(f.ash.user, sent.id), false);
+  assert.match(JSON.stringify(await (await f.api(f.mahit, `/sessions/${sent.id}/messages`)).json()), /Only this local chat/);
+  const binding = f.runtime.runners.binding(sent.id); publisher.close();
+  await until(() => !f.runtime.runnerTransport.online(binding.hostId.slice(7)));
+  publisher = new DesktopLocalSources(options);
+  const retry = await publisher.share('local-native', { userId: f.ash.user.id }, ownAccount);
+  assert.equal(retry.id, sent.id); assert.equal(reads, 1, 'saved source ID reused');
+  const revokedBetweenSteps = { origin: f.origin, request: async (...args) => { const result = await ownAccount.request(...args); if (args[0] === '/source-session-intents') f.runtime.store.revokeAutomation(f.mahit.user.id); return result; } };
+  await assert.rejects(publisher.share('another-local', { userId: f.ash.user.id }, revokedBetweenSteps), /sign in/);
+  assert.equal(Object.values(f.runtime.store.state.grants).some(grant => grant.sourceSessionId === 'another-local'), false, 'saved desktop cookie cannot rescue a revoked agent action');
 });

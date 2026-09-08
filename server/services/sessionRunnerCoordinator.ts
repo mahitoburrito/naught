@@ -142,6 +142,7 @@ export class SessionRunnerCoordinator {
     return this.serial(id, async () => {
       this.assertAccess(id, userId);
       const grant = this.store.state.grants[id], host = this.hosts.get(hostId), entry = this.data.sessions[id];
+      if (grant.sourceHostId && grant.sourceHostId !== hostId) throw new MultiplayerError("Choose this chat's original desktop", 403);
       if (!SESSION.test(id) || !grant.localSessionId || grant.userId !== userId || !host?.localSource || host.userId !== userId || host.receiving !== false) throw new MultiplayerError("Choose this chat's original desktop", 403);
       if (entry) return;
       this.set(id, { binding: { hostId, runnerId: id, sessionId: id }, generation: 1, receipts: [] });
@@ -307,13 +308,17 @@ export class SessionRunnerCoordinator {
       this.assertAccess(id, userId); if (!authenticated()) throw new MultiplayerError("Please sign in", 401);
       const entry = this.data.sessions[id];
       if (this.moving(id) || entry?.move?.phase === "stopped") throw new MultiplayerError("This session is waiting for its move to finish", 409);
+      if (!entry && this.store.state.grants[id]?.sourceHostId) throw new MultiplayerError("Reconnect the original desktop to finish sharing this chat", 409);
       return action(entry ? this.host(entry.binding) : undefined, entry?.binding, entry?.generation || 1);
     });
   }
   routed(id: string) {
     this.check();
     const entry = this.data.sessions[id];
-    if (!entry) return undefined;
+    if (!entry) {
+      if (this.store.state.grants[id]?.sourceHostId) throw new MultiplayerError("Reconnect the original desktop to finish sharing this chat", 409);
+      return undefined;
+    }
     if (this.moving(id) || entry.move?.phase === "stopped") throw new MultiplayerError("This session is moving. Its saved chat will return when connected.", 409);
     return { host: this.host(entry.binding), binding: entry.binding, generation: entry.generation };
   }

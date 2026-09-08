@@ -40,6 +40,7 @@ export class RunnerTransportHub {
     const call = (method: RunnerMethod, args: any[]) => this.call(device.id, method, args);
     const host: SessionRunnerHost = {
       id, name: device.name, userId: device.userId, available: () => this.online(device.id),
+      ...(device.kind === "source" ? { receiving: false, localSource: true } : {}),
       checkpoint: (...args) => call("checkpoint", args), stage: (...args) => call("stage", args),
       retire: (...args) => call("retire", args), restore: (...args) => call("restore", args),
       discard: (...args) => call("discard", args), activate: (...args) => call("activate", args),

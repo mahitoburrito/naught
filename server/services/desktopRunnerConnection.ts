@@ -33,7 +33,7 @@ export class DesktopRunnerConnection extends EventEmitter {
     this.selected = selected; this.reconnect();
   };
   private readonly credentialsChanged = (id: string) => { if (id === this.options.connections.active?.id) this.reconnect(); };
-  constructor(private readonly options: { connections: DesktopConnections; directory: string; name: string; createHost: DesktopRunnerFactory }) {
+  constructor(private readonly options: { connections: DesktopConnections; directory: string; name: string; kind?: "source"; createHost: DesktopRunnerFactory }) {
     super();
     mkdirSync(options.directory, { recursive: true, mode: 0o700 });
     const stat = lstatSync(options.directory);
@@ -77,7 +77,7 @@ export class DesktopRunnerConnection extends EventEmitter {
       const account = this.options.connections.publishingAccount();
       const { user } = await account.request("/me", "GET"); if (!current()) return;
       const { value, directory } = this.identity(account.origin, user.id);
-      const registered = await account.request("/runner-devices", "POST", { id: value.id, name: this.options.name, tokenHash: tokenHash(value.token) });
+      const registered = await account.request("/runner-devices", "POST", { id: value.id, name: this.options.name, tokenHash: tokenHash(value.token), ...(this.options.kind ? { kind: this.options.kind } : {}) });
       if (!current()) return;
       if (registered.id !== value.id || registered.userId !== user.id || registered.hostId !== runnerHostId(value.id)) throw new Error("The computer link returned another identity");
       // Re-login/reconnect must reuse the same local journal owner while an

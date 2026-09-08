@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { LocalCodexCapture } from '../dist/electron/server/services/localCodexCapture.js';
 import { localChatBlocked, holdLocalChat, releaseLocalChat } from '../dist/electron/server/services/localChatFence.js';
+import { restoreDesktopSourceFences } from '../dist/electron/server/services/desktopLocalSources.js';
 
 async function fixture({ active = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'openui-local-capture-')), directory = join(root, 'move'), nativeId = randomUUID(), moveId = randomUUID(), sessionId = 'local-' + randomUUID();
@@ -45,6 +46,17 @@ test('capture pauses its own tree, keeps full bytes, and restores after a restar
     await reopened.restore(); assert.equal(reopened.phase, 'restored');
     assert.deepEqual(f.calls.slice(-2), [[1000002, 'SIGCONT'], [1000001, 'SIGCONT']]);
     assert.equal(localChatBlocked(f.sessionId), false);
+  } finally { await f.close(); }
+});
+
+test('personal desktop source journals restore fences before local input opens', async () => {
+  const f = await fixture();
+  try {
+    await f.capture.checkpoint();
+    const root = join(f.root, 'sources'), parent = join(root, 'a'.repeat(64), 'runners', `mp-${randomUUID()}`);
+    await mkdir(parent, { recursive: true }); await rename(f.directory, join(parent, f.moveId));
+    releaseLocalChat(f.sessionId, f.moveId); assert.equal(localChatBlocked(f.sessionId), false);
+    restoreDesktopSourceFences(root); assert.equal(localChatBlocked(f.sessionId), true);
   } finally { await f.close(); }
 });
 

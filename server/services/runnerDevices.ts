@@ -4,7 +4,7 @@ import { join } from "path";
 import { MultiplayerError, tokenHash, type MultiplayerStore, type MultiplayerUser } from "./multiplayerStore";
 
 export const RUNNER_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-export type RunnerDevice = { id: string; userId: string; name: string; tokenHash: string; expiresAt: number; revoked?: true };
+export type RunnerDevice = { id: string; userId: string; name: string; tokenHash: string; expiresAt: number; revoked?: true; kind?: "source" };
 type State = { version: 1; devices: RunnerDevice[] };
 const LIMIT = 256 * 1024;
 
@@ -24,6 +24,7 @@ export class RunnerDevices {
       if (this.state.version !== 1 || !Array.isArray(this.state.devices) || this.state.devices.length > 1000) throw new Error("Invalid runner devices");
       const ids = new Set<string>(), hashes = new Set<string>();
       for (const device of this.state.devices) {
+        if (device?.kind !== undefined && device.kind !== "source") throw new Error("Invalid saved computer kind");
         if (!device || !RUNNER_UUID.test(device.id) || !RUNNER_UUID.test(device.userId) || !/^[a-f0-9]{64}$/.test(device.tokenHash) || typeof device.name !== "string" || !device.name.trim() || device.name.length > 100 || !Number.isSafeInteger(device.expiresAt) || (device.revoked !== undefined && device.revoked !== true) || ids.has(device.id) || hashes.has(device.tokenHash)) throw new Error("Invalid saved runner key");
         ids.add(device.id); hashes.add(device.tokenHash);
       }
@@ -48,11 +49,11 @@ export class RunnerDevices {
   all() { return this.state.devices.filter(device => this.usable(device)); }
   list(user: MultiplayerUser) { return this.all().filter(device => device.userId === user.id).map(({ id, name, expiresAt }) => ({ id, name, expiresAt })); }
   register(user: MultiplayerUser, input: unknown) {
-    const value = input as { id: string; name: string; tokenHash: string };
-    if (!value || Object.keys(value).some(key => !["id", "name", "tokenHash"].includes(key)) || !RUNNER_UUID.test(value.id) || typeof value.name !== "string" || !value.name.trim() || value.name.length > 100 || !/^[a-f0-9]{64}$/.test(value.tokenHash)) throw new MultiplayerError("Invalid computer connection");
+    const value = input as { id: string; name: string; tokenHash: string; kind?: "source" };
+    if (!value || Object.keys(value).some(key => !["id", "name", "tokenHash", "kind"].includes(key)) || value.kind !== undefined && value.kind !== "source" || !RUNNER_UUID.test(value.id) || typeof value.name !== "string" || !value.name.trim() || value.name.length > 100 || !/^[a-f0-9]{64}$/.test(value.tokenHash)) throw new MultiplayerError("Invalid computer connection");
     const existing = this.state.devices.find(device => device.id === value.id);
     if (existing) {
-      if (existing.userId !== user.id || existing.tokenHash !== value.tokenHash || !this.usable(existing)) throw new MultiplayerError("This computer link cannot be replaced. Create a new link.", 409);
+      if (existing.userId !== user.id || existing.tokenHash !== value.tokenHash || existing.kind !== value.kind || !this.usable(existing)) throw new MultiplayerError("This computer link cannot be replaced. Create a new link.", 409);
       return { ...existing };
     }
     if (this.state.devices.some(device => device.tokenHash === value.tokenHash) || this.state.devices.length >= 1000 || this.all().filter(device => device.userId === user.id).length >= 10) throw new MultiplayerError("Remove an old computer connection first", 409);

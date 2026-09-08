@@ -25,6 +25,7 @@ import { saveState } from "./services/persistence";
 import { NativeFileSync } from "./services/nativeFileSync";
 import { DesktopConnections } from "./services/desktopConnections";
 import { agentPublishingAccount, publishFromDesktop } from "./services/desktopPublishing";
+import { DesktopLocalSources, agentSourceAccount, restoreDesktopSourceFences } from "./services/desktopLocalSources";
 
 const PREFERRED_PORT = Number(process.env.PORT) || 6968;
 const QUIET = !!process.env.OPENUI_QUIET;
@@ -65,6 +66,9 @@ app.use("*", async (c, next) => {
 let multiplayerRuntime: ReturnType<typeof startMultiplayer> | undefined;
 let nativeFileSync: NativeFileSync | undefined;
 let desktopConnections: DesktopConnections | undefined;
+let desktopSources: DesktopLocalSources | undefined;
+export function configureDesktopSources(manager: DesktopLocalSources) { desktopSources = manager; }
+export const desktopLocalSourceAccess = { terminal: (id: string) => { const session = sessions.get(id); return session && !session.pendingDelete && !session.isRestored && session.agentId.includes("codex") ? session.pty || undefined : undefined; }, drain: drainSessionChat };
 export function configureNativeFileSync(manager: NativeFileSync) { nativeFileSync = manager; }
 export function configureDesktopConnections(manager: DesktopConnections) { desktopConnections = manager; }
 app.get("/api/desktop-connections", c => c.json(desktopConnections?.snapshot() || { enabled: false, active: null, connections: [] }));
@@ -103,6 +107,21 @@ app.post("/api/file-sync/publish", async c => {
     return c.json(await publishFromDesktop(nativeFileSync, account, input));
   } catch (error) { return c.json({ error: (error as Error).message }, 400); }
 });
+app.post("/api/local-session-share", async c => {
+  try {
+    const raw = await c.req.text(); if (raw.length > 32768) return c.json({ error: "Request too large" }, 413);
+    const { origin, localId, ...input } = JSON.parse(raw);
+    if (typeof localId !== "string" || !/^[A-Za-z0-9_-]{1,160}$/.test(localId) || origin !== desktopConnections?.active?.origin) return c.json({ error: "Use your selected OpenUI connection" }, 403);
+    const authorization = c.req.header("authorization") || "";
+    const account = agentSourceAccount(origin, authorization);
+    if (desktopConnections?.active?.local) {
+      return fetch(`${origin}/api/multiplayer/local-sessions/${localId}/share`, { method: "POST", headers: { Origin: origin, Authorization: authorization, "Content-Type": "application/json" }, body: JSON.stringify(input), redirect: "error", signal: AbortSignal.timeout(60000) });
+    }
+    if (!desktopSources) return c.json({ error: "Open the desktop app to share a local chat" }, 503);
+    const result = await desktopSources.share(localId, input, account);
+    return c.json(result, result.needsLocalSetup ? 202 : 200);
+  } catch (error) { return c.json({ error: (error as Error).message }, (error as any).status || 400); }
+});
 async function multiplayerPort() {
   const port = Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
   try {
@@ -110,7 +129,7 @@ async function multiplayerPort() {
     if (existing.ok) return port;
   } catch {}
   if (!multiplayerRuntime) multiplayerRuntime = startMultiplayer({ port, localPort: boundPort, nativeSync: nativeFileSync ? true : undefined, nativeRunners: true,
-    localSource: { terminal: id => { const session = sessions.get(id); return session && !session.pendingDelete && !session.isRestored && session.agentId.includes("codex") ? session.pty || undefined : undefined; }, drain: drainSessionChat },
+    localSource: desktopLocalSourceAccess,
   }).catch(error => { multiplayerRuntime = undefined; throw error; });
   return (await multiplayerRuntime).port;
 }
@@ -147,6 +166,12 @@ app.all("/api/multiplayer/*", async c => {
   }
   if (desktopConnections?.active) {
     try {
+      const localShare = /^\/api\/multiplayer\/local-sessions\/([A-Za-z0-9_-]{1,160})\/share$/.exec(c.req.path);
+      if (method === "POST" && localShare && !desktopConnections.active.local && !c.req.header("authorization")) {
+        if (!desktopSources) return c.json({ error: "Open the updated desktop to share a local chat" }, 503);
+        const result = await desktopSources.share(localShare[1], JSON.parse(new TextDecoder().decode(body)));
+        return c.json(result, result.needsLocalSetup ? 202 : 200);
+      }
       if (method === "POST" && c.req.path === "/api/multiplayer/items/publish" && !c.req.header("authorization")) {
         if (!nativeFileSync) return c.json({ error: "Open the desktop app to share local files" }, 503);
         return c.json(await publishFromDesktop(nativeFileSync, desktopConnections.publishingAccount(), JSON.parse(new TextDecoder().decode(body))));
@@ -224,6 +249,7 @@ function tryListen(app: Hono, port: number): Promise<{ server: any; port: number
 // Start server, auto-resolving port conflicts
 export async function startServer(): Promise<number> {
   restoreLocalSourceFences(join(process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"), "local-sources"));
+  restoreDesktopSourceFences(join(process.env.OPENUI_RUNNERS_DIR || join(homedir(), ".openui-runners"), "sources"));
   await restoreSessions();
 
   const MAX_ATTEMPTS = 10;

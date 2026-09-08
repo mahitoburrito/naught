@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "fs";
 import { join } from "path";
 import { LocalCodexCapture } from "./localCodexCapture";
 import { localChatBlocked } from "./localChatFence";
-import { MultiplayerError, type MultiplayerStore } from "./multiplayerStore";
+import { MultiplayerError, type MultiplayerStore, type SessionGrant } from "./multiplayerStore";
 import type { LocalChatBridge } from "./localSessionChat";
 import type { RunnerBinding, SessionRunnerHost } from "./sessionRunnerCoordinator";
 import type { CodexCheckpoint } from "./codexCheckpoint";
@@ -46,21 +46,24 @@ function savedCaptures(directory: string, access: LocalSourceAccess) {
 /** Source-only adapter. The grant resolves the local ID; no caller supplies a
  * PID, history path, receiving folder, command or credentials. */
 export class LocalCodexSourceHost implements SessionRunnerHost {
-  readonly id = LOCAL_SOURCE_HOST;
+  readonly id: string;
   readonly receiving = false;
   readonly localSource = true;
   readonly name: string;
   readonly userId: string;
   private readonly directory: string;
   private readonly captures: Map<string, LocalCodexCapture>;
-  constructor(private readonly options: { store: MultiplayerStore; userId: string; name: string; chat: LocalChatBridge; access: LocalSourceAccess }) {
+  private readonly resolveSource: (id: string) => Pick<SessionGrant, "userId" | "agent" | "sourceSessionId" | "localSessionId"> | undefined;
+  constructor(private readonly options: { userId: string; name: string; chat: LocalChatBridge; access: LocalSourceAccess } & ({ store: MultiplayerStore } | { id: string; directory: string; source: LocalCodexSourceHost["resolveSource"] })) {
     this.userId = options.userId; this.name = options.name;
-    this.directory = join(options.store.directory, "local-sources");
+    this.id = "store" in options ? LOCAL_SOURCE_HOST : options.id;
+    this.directory = "store" in options ? join(options.store.directory, "local-sources") : options.directory;
+    this.resolveSource = "store" in options ? id => options.store.state.grants[id] : options.source;
     this.captures = savedCaptures(this.directory, options.access);
   }
   available() { return process.platform === "darwin"; }
   private source(binding: RunnerBinding) {
-    const id = binding.sessionId || binding.runnerId, grant = this.options.store.state.grants[id];
+    const id = binding.sessionId || binding.runnerId, grant = this.resolveSource(id);
     if (binding.hostId !== this.id || !SESSION.test(id) || binding.runnerId !== id || !grant || grant.userId !== this.userId || grant.agent !== "codex") throw new MultiplayerError("This local chat belongs to another source", 403);
     const localId = grant.sourceSessionId || grant.localSessionId;
     if (!localId || !/^[A-Za-z0-9_-]{1,160}$/.test(localId)) throw new MultiplayerError("The original local chat is missing", 409);

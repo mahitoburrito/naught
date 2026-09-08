@@ -2,8 +2,10 @@ import { app, BrowserWindow, shell, dialog, ipcMain } from "electron";
 import { join } from "path";
 import { hostname } from "os";
 import { existsSync, readFileSync, lstatSync } from "fs";
-import { startServer, configureNativeFileSync, configureDesktopConnections, localMultiplayerOrigin } from "../server/index";
+import { startServer, configureNativeFileSync, configureDesktopConnections, configureDesktopSources, desktopLocalSourceAccess, localMultiplayerOrigin } from "../server/index";
 import { DesktopLocalRunners } from "../server/services/desktopLocalRunners";
+import { DesktopLocalSources } from "../server/services/desktopLocalSources";
+import { LocalSessionChat } from "../server/services/localSessionChat";
 import { publishFromAgentDesktop } from "../server/services/desktopPublishing";
 import { NativeFileSync, parseKeepLink, type KeepRequest } from "../server/services/nativeFileSync";
 import { DesktopConnections, parseDesktopOpenLink, type DesktopOpenRequest } from "../server/services/desktopConnections";
@@ -36,6 +38,7 @@ const linkScheme = process.env.OPENUI_LINK_SCHEME || "openui";
 let fileSync: NativeFileSync | undefined;
 let desktopConnections: DesktopConnections | undefined;
 let localRunners: DesktopLocalRunners | undefined;
+let localSources: DesktopLocalSources | undefined;
 let trustedRendererOrigin: string | undefined;
 const pendingKeeps: KeepRequest[] = [];
 const pendingOpens: DesktopOpenRequest[] = [];
@@ -240,6 +243,8 @@ app.whenReady().then(async () => {
   // Start the embedded server
   try {
     serverPort = await startServer();
+    localSources = new DesktopLocalSources({ connections: desktopConnections, directory: join(process.env.OPENUI_RUNNERS_DIR || join(app.getPath("home"), ".openui-runners"), "sources"), name: hostname().replace(/\.local$/, "").slice(0, 100), chat: new LocalSessionChat(serverPort), access: desktopLocalSourceAccess });
+    configureDesktopSources(localSources);
     console.log(`[electron] Server started on port ${serverPort}`);
   } catch (err) {
     // Probe Agent Error Log Trigger
@@ -345,6 +350,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  localSources?.close();
   void localRunners?.close();
   void fileSync?.stop();
   destroyBrowserView();

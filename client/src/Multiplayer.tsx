@@ -84,7 +84,12 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
       const input = { sessionId: chat.id, accountId: me.user.id };
       void native.invoke("runner:state", input).then(state => {
         if (accountId.current !== input.accountId || !pendingPreparations.current.has(key)) return;
-        if (!state || ["cancelled", "error", "ready"].includes(state.phase) && chat.shareRequestedAt! > (state.startedAt || Infinity)) return native.invoke("runner:run-here", input);
+        if (!state || ["cancelled", "error", "ready"].includes(state.phase) && chat.shareRequestedAt! > (state.startedAt || Infinity)) {
+          // Follow the continuing chat once, including a share requested by its
+          // local agent. Do not leave the retired original open behind it.
+          useStore.getState().setViewMode("canvas"); setSelectedId(chat.id); ui.navigate("private");
+          return native.invoke("runner:run-here", input);
+        }
       }).catch(error => { if (accountId.current === input.accountId && pendingPreparations.current.has(key)) setError(error.message || "Open this chat to finish sharing."); });
     }
   }, [sessions, me?.user.id]);
@@ -164,6 +169,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
     const result = await api(path, "POST", shareTarget.kind && shareTarget.local ? { ...values, kind: shareTarget.kind, path: shareTarget.path } : values);
     await refresh(); setPanel(null); useMultiplayerUI.setState({ shareTarget: null });
     if (result.needsLocalSetup) {
+      useStore.getState().setViewMode("canvas");
       setSelectedId(result.id); ui.navigate("private");
       setNotice("Preparing this chat. Your teammate gets access when setup finishes.");
       if (!window.electronAPI?.isElectron) throw new Error("Open this chat in the host desktop to finish sharing.");

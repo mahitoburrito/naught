@@ -30,6 +30,7 @@ export interface SessionGrant {
   sharedWith: Record<string, "view" | "prompt" | "control">;
   localSessionId?: string;
   sourceSessionId?: string; // Original desktop card alias, retained after a move.
+  sourceHostId?: string; // Personal source device. Never resolve its IDs on the gateway's filesystem.
   pendingShares?: Record<string, { message: string; requestedAt: number }>;
   paused?: boolean;
   handoff?: string;
