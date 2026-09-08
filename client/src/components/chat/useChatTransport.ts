@@ -37,13 +37,15 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
     let denied = false;
     let lastSignal = Date.now();
     let inFlight = false;
+    let queued = false;
     let controller: AbortController | undefined;
     let retryTimer: ReturnType<typeof setTimeout>;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
     let etag = "";
     const load = async () => {
-      if (disposed || denied || inFlight) return;
+      if (disposed || denied) return;
+      if (inFlight) { queued = true; return; }
       inFlight = true;
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 8000);
@@ -76,6 +78,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
       } finally {
         clearTimeout(timeout);
         inFlight = false;
+        if (queued && !disposed && !denied) { queued = false; void load(); }
       }
     };
     const refresh = () => {

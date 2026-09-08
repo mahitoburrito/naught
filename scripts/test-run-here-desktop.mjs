@@ -91,6 +91,7 @@ require(path.join(repo,'dist/electron/electron/main.js'));
   await until('Signed-in local canvas did not load', async () => { try { return await evaluate(`!!window.electronAPI && document.documentElement.dataset.theme==='light'`); } catch { return false; } });
   await evaluate(`location.hash='session=${sourceId}'`);
   await until('Shared chat did not open', () => evaluate(`!!document.querySelector('textarea[aria-label="Message Codex"]') && document.body.innerText.includes('Keep our original idea.')`));
+  await until('Shared chat did not explain its ongoing connection', () => evaluate(`document.body.innerText.includes('Live chat · replies update automatically')`));
   assert.equal(await evaluate(`fetch('/api/desktop-connections').then(r=>r.json()).then(x=>x.active)`), null, 'starts on the embedded local gateway');
   await evaluate(`document.querySelector('button[aria-label="Session options"]').click()`);
   const menu = await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].map(x=>x.textContent)`); assert.deepEqual(menu, ['Run here']);
@@ -120,7 +121,7 @@ require(path.join(repo,'dist/electron/electron/main.js'));
     await writeFile(join(artifacts, 'synced-project-stopped.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
   }
   await writeFile(join(artifacts, 'run-here-local-chat.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
-  const result = { localCookieAdopted: true, nativeMenu: menu, samePublicSession: sourceId, sameNativeThread: started.thread.id, selectedProjectWritten: true, initialFolderChoices: 1, sharedFolderSuggested: !!sync, nativeEditSyncedBack: !!sync, ongoingFileStatusVerified: !!sync, provider: 'scripted loopback; fake login; no paid requests', limitations: ['One Mac with isolated containers', 'Native folder dialog selection is scripted', 'Real sync manager snapshot supplied through a private fixture bridge when enabled', 'No real provider device-code login tested'] };
+  const result = { localCookieAdopted: true, nativeMenu: menu, samePublicSession: sourceId, sameNativeThread: started.thread.id, selectedProjectWritten: true, initialFolderChoices: 1, sharedFolderSuggested: !!sync, nativeEditSyncedBack: !!sync, ongoingFileStatusVerified: !!sync, ongoingChatLabelVerified: true, provider: 'scripted loopback; fake login; no paid requests', limitations: ['One Mac with isolated containers', 'Native folder dialog selection is scripted', 'Real sync manager snapshot supplied through a private fixture bridge when enabled', 'No real provider device-code login tested'] };
   if (packaged) Object.assign(result, { packaged: { ...packaged.evidence, isPackaged: packagedState.isPackaged, profileIsolated: packagedState.userData === join(root, 'profile') } });
   await writeFile(join(artifacts, 'run-here-desktop-evidence.json'), JSON.stringify(result, null, 2)); console.log(JSON.stringify(result));
   if (process.env.OPENUI_KEEP_TEST_PREVIEW === 'true') {

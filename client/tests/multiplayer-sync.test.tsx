@@ -80,3 +80,36 @@ it("keeps a ready chat after an unchanged snapshot, then clears it and stops rec
   await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
   expect(Socket.instances).toHaveLength(1); expect(fetcher).toHaveBeenCalledTimes(requests);
 });
+
+it("catches replies arriving during a slow chat read without waiting for the next poll", async () => {
+  let finish!: (response: Response) => void;
+  const snapshot = (text: string) => new Response(JSON.stringify({ state: "ready", messages: [{ id: text, role: "assistant", text }], working: false }));
+  const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; })).mockImplementation(async () => snapshot("Mahit's new reply"));
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(() => useChatTransport("session", "mahit"));
+  act(() => {
+    Socket.instances[0].receive("ready");
+    Socket.instances[0].receive("session-updated");
+    Socket.instances[0].receive("session-updated");
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(120); });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await act(async () => { finish(snapshot("Earlier reply")); }); await flush();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(result.current.messages.at(-1)?.text).toBe("Mahit's new reply");
+});
+
+it("drops a queued chat refresh when access ends during the current read", async () => {
+  let finish!: (response: Response) => void;
+  const fetcher = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(() => useChatTransport("session", "mahit"));
+  act(() => Socket.instances[0].receive("ready"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(120); });
+  await act(async () => { finish(new Response("{}", { status: 403 })); }); await flush();
+  expect(result.current.accessEnded).toBe(true);
+  expect(result.current.messages).toEqual([]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(Socket.instances).toHaveLength(1);
+});

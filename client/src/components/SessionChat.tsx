@@ -185,7 +185,7 @@ function SessionConversation({
     : chatState === "unsupported" ? "Chat is not supported for this agent. Use Terminal."
     : chatState === "unavailable" ? "Could not refresh messages. Retrying…"
     : chatState === "connecting" ? "Connecting to the conversation…"
-    : sharedAccount ? transport.sending || optimisticMessages.some(item => item.delivery === "accepted") ? "Updating chat…" : "Chat in sync" : "";
+    : sharedAccount ? transport.sending || optimisticMessages.some(item => item.delivery === "accepted") ? "Updating chat…" : "Live chat · replies update automatically" : "";
 
   return (
     <section className="focus-chat-surface chat-conversation relative flex h-full min-h-0 flex-col overflow-hidden">

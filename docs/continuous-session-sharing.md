@@ -18,11 +18,13 @@ computers, phone/WAN, real login refresh, full attachment/compaction fidelity,
 Claude and legacy host PTY moves still need verification or implementation.
 The handoff requirements below describe the full target, including those gaps.
 
-The current sharing flow says **Share once. New replies stay in sync.** It shows
-**Chat in sync**, reconnects automatically and identifies the host computer.
+The current sharing flow says **Share once. This chat stays connected.** It shows
+**Live chat · replies update automatically**, reconnects automatically and identifies the host computer.
 Invitations and access changes now push an account-scoped refresh; private
 activity does not notify other accounts. Reconnect reads the latest authorized
 snapshot, with polling as a fallback and ETags for unchanged chat history.
+If a reply arrives during a slow read, one catch-up read follows immediately.
+This keeps new replies moving without another Share or Refresh click.
 
 Tests cover missed replies, gateway restart, private activity and revocation,
 along with ongoing file edits, restart recovery and the native desktop chat.
