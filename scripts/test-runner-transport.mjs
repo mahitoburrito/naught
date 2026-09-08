@@ -271,3 +271,44 @@ test('personal source mappings survive reconnect and agent sharing uses only the
   await assert.rejects(publisher.share('another-local', { userId: f.ash.user.id }, revokedBetweenSteps), /sign in/);
   assert.equal(Object.values(f.runtime.store.state.grants).some(grant => grant.sourceSessionId === 'another-local'), false, 'saved desktop cookie cannot rescue a revoked agent action');
 });
+
+test('private local Codex and Claude chats follow their own login without inviting peers or changing share state', { timeout: 20000 }, async t => {
+  const f = await fixture(t), connections = new DesktopConnections(join(f.root, 'private-connections'));
+  connections.open({ origin: f.origin });
+  await connections.forward('/api/multiplayer/login', 'POST', new Headers({ 'Content-Type': 'application/json' }), Buffer.from(JSON.stringify({ username: 'mahit', password })));
+  const originals = [{ sessionId: 'own-codex', name: 'My private notes', agent: 'codex', status: 'idle' }, { sessionId: 'own-claude', name: 'My private Claude', agent: 'claude', status: 'idle' }], prompts = [];
+  const options = { connections, directory: join(f.root, 'private-sources'), name: 'My desktop', enumerate: () => originals, access: { terminal: () => ({ pid: 999999 }), drain: async () => {} }, chat: {
+    info: async id => originals.find(row => row.sessionId === id), messages: async id => ({ messages: [{ role: 'user', text: id + ' private history' }], working: false }), prompt: async (id, text) => { prompts.push([id, text]); },
+  } };
+  let sources = new DesktopLocalSources(options); t.after(() => sources.close());
+  const privateChats = () => Object.entries(f.runtime.store.state.grants).filter(([, grant]) => grant.localMirror);
+  await until(() => privateChats().length === 2, 'automatic private chats');
+  const [id] = privateChats().find(([, grant]) => grant.agent === 'codex');
+  assert.equal((await (await f.api(f.mahit, '/sessions')).json()).find(row => row.id === id).status, 'idle', 'a connected private source can accept phone prompts');
+  for (const [chatId, grant] of privateChats()) {
+    assert.equal(grant.userId, f.mahit.user.id); assert.deepEqual(grant.sharedWith, {}); assert.equal(grant.pendingShares, undefined);
+    assert.equal(f.runtime.store.canAccess(f.ash.user, chatId), false);
+    assert.equal((await f.api(f.ash, `/sessions/${chatId}/messages`)).status, 404);
+    const read = await f.api(f.mahit, `/sessions/${chatId}/messages`); assert.equal(read.status, 200); assert.match(JSON.stringify(await read.json()), /private history/);
+    assert.equal((await f.api(f.mahit, `/sessions/${chatId}/prompt`, 'POST', { text: 'From my phone' })).status, 200);
+  }
+  assert.equal(prompts.length, 2); assert.deepEqual(f.runtime.store.notifications(f.ash.user), []);
+  const agent = f.runtime.store.issueAutomation(f.mahit.user, ['read', 'share']);
+  assert.equal((await f.api(f.mahit, '/source-sessions/private', 'POST', {}, { Authorization: `Bearer ${agent.token}` })).status, 403, 'agent share permission cannot enumerate native chats');
+  f.runtime.store.state.publicOrigin = 'https://phone.example'; f.runtime.store.save();
+  const phone = await f.api(f.mahit, '/phone-link', 'POST', { sessionId: id }); assert.equal(phone.status, 200);
+  const link = await phone.json(); assert.equal(link.url, `https://phone.example/multiplayer#session=${id}`); assert.match(link.qr, /^data:image\/png;base64,/); assert.equal(link.temporary, false);
+  assert.equal((await f.api(f.ash, '/phone-link', 'POST', { sessionId: id })).status, 404);
+  assert.equal(link.url.includes(f.mahit.token), false);
+  originals[0].name = 'Renamed private notes'; await sources.syncPrivate(); assert.equal(f.runtime.store.state.grants[id].name, originals[0].name);
+  await sources.share('own-codex', { userId: f.ash.user.id });
+  assert.equal(f.runtime.store.state.grants[id].localMirror, undefined); assert.ok(f.runtime.store.state.grants[id].pendingShares); assert.equal(f.runtime.store.canAccess(f.ash.user, id), false);
+  sources.close(); await until(() => !f.runtime.runnerTransport.online(f.runtime.runners.binding(id).hostId.slice(7)));
+  assert.equal((await (await f.api(f.mahit, '/sessions')).json()).find(row => row.id === id).status, 'disconnected');
+  sources = new DesktopLocalSources(options);
+  await until(() => f.runtime.runnerTransport.online(f.runtime.runners.binding(id).hostId.slice(7)));
+  await sources.syncPrivate();
+  assert.equal((await (await f.api(f.mahit, '/sessions')).json()).find(row => row.id === id).status, 'idle', 'reconnecting enables the same chat');
+  assert.equal(f.runtime.store.state.grants[id].localMirror, undefined, 'reconnect cannot turn explicit sharing back into a hidden mirror');
+  assert.equal(Object.values(f.runtime.store.state.grants).filter(grant => grant.sourceSessionId === 'own-codex').length, 1);
+});

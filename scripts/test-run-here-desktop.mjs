@@ -92,11 +92,11 @@ require(path.join(repo,'dist/electron/electron/main.js'));
   await evaluate(`location.hash='session=${sourceId}'`);
   await until('Shared chat did not open', () => evaluate(`!!document.querySelector('textarea[aria-label="Message Codex"]') && document.body.innerText.includes('Keep our original idea.')`));
   await until('Shared chat did not explain its ongoing connection', () => evaluate(`document.body.innerText.includes('Live chat · replies update automatically')`));
-  assert.equal(await evaluate(`fetch('/api/desktop-connections').then(r=>r.json()).then(x=>x.active)`), null, 'starts on the embedded local gateway');
+  await until('Embedded login did not connect quietly', () => evaluate(`fetch('/api/desktop-connections').then(r=>r.json()).then(x=>!!x.active)`));
   await evaluate(`document.querySelector('button[aria-label="Session options"]').click()`);
-  const menu = await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].map(x=>x.textContent)`); assert.deepEqual(menu, ['Run here']);
+  const menu = await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].map(x=>x.textContent)`); assert.deepEqual(menu, ['Open on phone', 'Run here']);
   await writeFile(join(artifacts, 'run-here-menu.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
-  await evaluate(`document.querySelector('[role="menuitem"]').click()`);
+  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent==='Run here').click()`);
   await until('Native Run here did not complete', async () => {
     const state = await evaluate(`window.electronAPI.invoke('runner:state',{sessionId:${JSON.stringify(sourceId)},accountId:${JSON.stringify(mahit.user.id)}})`);
     if (state?.phase === 'error') throw new Error(state.message); return state?.phase === 'ready';

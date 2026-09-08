@@ -1,5 +1,5 @@
 import React from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { NativeMultiplayer } from "../src/components/NativeMultiplayer";
 import { useStore } from "../src/stores/useStore";
@@ -42,6 +42,12 @@ it("opens the shared chat in the installed UI and keeps local cards when the con
   expect(useStore.getState().nodes.find(node => node.id === local.id)).toEqual(local);
   expect(useStore.getState().appearanceMode).toBe("light");
   expect(useMultiplayerUI.getState().area).toBe("shared");
+  expect(screen.queryByRole("dialog", { name: "People and invites" })).toBeNull();
+  const composer = screen.getByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(composer, { target: { value: "Keep my unsent thought" } });
+  await act(async () => listeners.get("desktop:connections")!({ ...connection(), quiet: true }));
+  expect(screen.getByRole("textbox", { name: "Message Codex" })).toBe(composer);
+  expect((composer as HTMLTextAreaElement).value).toBe("Keep my unsent thought");
   expect(screen.queryByRole("dialog", { name: "People and invites" })).toBeNull();
   await act(async () => { remote = false; listeners.get("desktop:connections")!(connection()); });
   expect(screen.queryByText("Keep this exact UI")).toBeNull();

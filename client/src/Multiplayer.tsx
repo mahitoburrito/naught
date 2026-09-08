@@ -21,6 +21,11 @@ type Preferences = { theme: "dark" | "light"; fontSize: number; instructions: st
 type Session = MultiplayerCanvasSession;
 type Me = { user: User; preferences: Preferences; publicOrigin: string; layout?: Record<string, { x: number; y: number }>; layoutAreas?: Record<string, CanvasArea> };
 type SessionNotification = { id: string; sessionId: string; sessionName: string; senderName: string; kind: "shared" | "created" | "item"; message: string; createdAt: number; readAt?: number; area: CanvasArea };
+function keepSessionAddress(id: string | null) {
+  // A session ID is a location, never permission. Remove one-use setup and
+  // invite secrets while keeping phone reloads on the current conversation.
+  history.replaceState(null, "", location.pathname + location.search + (id ? `#${new URLSearchParams({ session: id })}` : ""));
+}
 async function api(path: string, method = "GET", body?: unknown, signal?: AbortSignal) {
   const res = await fetch(`/api/multiplayer${path}`, { method, signal, headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await res.json().catch(() => ({ error: res.statusText || "Request failed" }));
@@ -29,9 +34,13 @@ async function api(path: string, method = "GET", body?: unknown, signal?: AbortS
 }
 export default function Multiplayer({ embedded = false, initialItem, desktopOrigin }: { embedded?: boolean; initialItem?: string; desktopOrigin?: string }) {
   const ui = useMultiplayerUI();
+  const nativeSessions = useStore(state => state.sessions);
   const [incomingLink, setIncomingLink] = useState(() => initialItem ? new URLSearchParams({ session: initialItem }) : new URLSearchParams(location.hash.slice(1)));
   const [desktopScheme, setDesktopScheme] = useState("openui");
   const [me, setMe] = useState<Me | null>(null);
+  useEffect(() => {
+    if (embedded && !desktopOrigin && me && window.electronAPI?.isElectron) void window.electronAPI.invoke("desktop:connect-local", { accountId: me.user.id }).catch(() => {});
+  }, [embedded, desktopOrigin, me?.user.id]);
   useEffect(() => { if (!embedded) { document.documentElement.dataset.theme = me?.preferences.theme || "light"; document.documentElement.style.colorScheme = me?.preferences.theme || "light"; } }, [embedded, me?.preferences.theme]);
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -43,7 +52,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
       if (!next.size) return;
       setIncomingLink(next); setPairingId(next.get("connect"));
       if (next.has("setup") || next.has("invite")) setLink({ setup: next.get("setup"), invite: next.get("invite") });
-      history.replaceState(null, "", location.pathname);
+      keepSessionAddress(next.get("session"));
     };
     window.addEventListener("hashchange", receiveLink);
     return () => window.removeEventListener("hashchange", receiveLink);
@@ -54,7 +63,8 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
   const setSelectedId = ui.select;
   const [setupId, setSetupId] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [panel, setPanel] = useState<"new" | "settings" | "share" | "team" | "tools" | "inbox" | null>(null);
+  const [panel, setPanel] = useState<"new" | "settings" | "share" | "team" | "tools" | "inbox" | "phone" | null>(null);
+  const [phone, setPhone] = useState<{ url: string; qr: string; temporary: boolean } | null>(null);
   const [notifications, setNotifications] = useState<SessionNotification[]>([]);
   const [incoming, setIncoming] = useState<SessionNotification | null>(null);
   const seenNotifications = useRef(new Set<string>());
@@ -121,7 +131,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
   });
   useEffect(() => { useMultiplayerUI.setState({ syncStatus }); }, [syncStatus]);
   useEffect(() => {
-    if (incomingLink.size) history.replaceState(null, "", location.pathname);
+    if (incomingLink.size) keepSessionAddress(incomingLink.get("session"));
     Promise.all([api("/status").then(async data => {
       setNeedsSetup(data.needsSetup);
       if (["openui", "openui-multiplayer"].includes(data.desktopLinkScheme)) setDesktopScheme(data.desktopLinkScheme);
@@ -139,10 +149,10 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
     if (!embedded) return;
     const state = useStore.getState();
     const localNodes = state.nodes.filter(node => !isMultiplayerNode(node));
-    const remoteNodes = me ? multiplayerNodes(sessions, state.nodes, me.layout, me.layoutAreas) : [];
+    const remoteNodes = me ? multiplayerNodes(sessions, state.nodes, me.layout, me.layoutAreas, nativeSessions) : [];
     const previous = state.nodes.filter(isMultiplayerNode);
     if (JSON.stringify(previous) !== JSON.stringify(remoteNodes)) state.setNodes([...localNodes, ...remoteNodes]);
-  }, [embedded, me, sessions]);
+  }, [embedded, me, sessions, nativeSessions]);
   useEffect(() => {
     seenNotifications.current.clear(); setNotifications([]); setIncoming(null);
     if (!me) return;
@@ -155,6 +165,10 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
     setIncomingLink(previous => { const next = new URLSearchParams(previous); next.delete("session"); return next; });
     setSelectedId(session.id); ui.navigate(sessionArea(session));
   }, [sessions, incomingLink]);
+  useEffect(() => {
+    if (embedded || loading || !me || incomingLink.get("session")) return;
+    keepSessionAddress(selected?.id || null);
+  }, [embedded, loading, me?.user.id, incomingLink, selected?.id]);
   useEffect(() => { if (panel === "tools" && me) void api("/automation").then(items => setToolScopes(items[0]?.scopes || [])).catch(e => setError(e.message)); }, [panel, me?.user.id]);
   useEffect(() => { if (panel === "team" && me) void api("/me").then(setMe).catch(e => setError(e.message)); }, [panel, me?.user.id]);
   function closePanel() { setPanel(null); useMultiplayerUI.setState({ shareTarget: null }); }
@@ -181,6 +195,10 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
     await api(`/notifications/${item.id}`, "PATCH");
     useStore.getState().setSidebarOpen(false); useStore.getState().setViewMode("canvas");
     setSelectedId(item.sessionId); ui.navigate(item.area); setPanel(null); setIncoming(null); await refresh();
+  }
+  function openPhone(sessionId?: string) {
+    const userId = me?.user.id; setPanel("phone"); setPhone(null); setOptionsOpen(false);
+    void action(async () => { const result = await api("/phone-link", "POST", sessionId ? { sessionId } : {}); if (accountId.current === userId) setPhone(result); });
   }
   const registration = !!(link.setup || link.invite);
   const title = link.setup ? "Set up your workspace" : link.invite ? "Join your workspace" : "Welcome back";
@@ -212,9 +230,10 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
         <div className="mp-chat-header">
           {selectedIsItem ? <Codicon name={selected.kind === "folder" ? "folder" : "file"} size={20} /> : <AgentIcon agentId={selected.agent} className="h-[22px] w-[22px]" />}
           <strong>{selected.name}</strong><span title={selectedComputer ? `The agent runs on ${selectedComputer}. Keep it awake to work together.` : undefined}>{sessionArea(selected) === "shared" ? "Shared" : "Private"}{selectedComputer && ` · ${selectedComputer}`}</span>
-          {!selectedIsItem && (selected.kind !== "local" && selected.permission === "owner" || canRunHere) && <div className="mp-chat-options">
+          {!selectedIsItem && (window.electronAPI?.isElectron || selected.kind !== "local" && selected.permission === "owner" || canRunHere) && <div className="mp-chat-options">
             <button aria-label="Session options" onClick={() => setOptionsOpen(!optionsOpen)}><Codicon name="ellipsis" size={18} /></button>
             {optionsOpen && <div role="menu">
+              {window.electronAPI?.isElectron && <button role="menuitem" onClick={() => openPhone(selected.id)}>Open on phone</button>}
               {canRunHere && <button role="menuitem" onClick={() => { setOptionsOpen(false); void action(async () => { await window.electronAPI!.invoke("runner:run-here", { sessionId: selected.id, accountId: me.user.id }); }); }}>{selected.preparingShare ? "Finish sharing" : "Run here"}</button>}
               {selected.permission === "owner" && selected.kind !== "local" && <><button role="menuitem" onClick={() => { setSetupId(setupId === selected.id ? null : selected.id); setOptionsOpen(false); }}>{setupId === selected.id ? "Back to chat" : "Agent setup"}</button><button role="menuitem" onClick={() => void action(async () => { await api(`/sessions/${selected.id}`, "PATCH", { paused: !selected.paused }); setOptionsOpen(false); await refresh(); })}>{selected.paused ? "Resume" : "Pause"}</button></>}
             </div>}
@@ -226,7 +245,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
         {canRunHere && <LocalProjectStatus key={`project:${me.user.id}:${selected.id}`} sessionId={selected.id} accountId={me.user.id} />}
         {selectedIsItem ? <SharedItemView key={`${me.user.id}:${selected.id}`} item={selected} accountId={me.user.id} remote={!!desktopOrigin} onAccessEnded={() => setSelectedId(null)} onRemove={selected.permission === "owner" ? () => void action(async () => { await api(`/items/${selected.id}`, "DELETE"); setSelectedId(null); await refresh(); }) : undefined} onShare={selected.permission === "owner" ? () => ui.share({ id: selected.id, name: selected.name, kind: selected.kind as "file" | "folder" }) : undefined} /> : setupId === selected.id && selected.permission === "owner" && selected.kind !== "local" ? <div className="mp mp-agent-setup"><button onClick={() => setSetupId(null)}>Back to chat</button><MultiplayerSetup session={selected} me={me} /></div> : <SessionChat key={`${me.user.id}:${selected.id}`} sessionId={selected.id} sharedAccount={me.user.id} directory={sessionArea(selected) === "shared" ? `Shared with ${selected.permission === "owner" ? "your people" : selected.ownerName}` : "Private workspace"} statusLabel={selected.status || (selected.paused ? "disconnected" : "idle")} statusColor="#818895" agentId={selected.agent} agentName={selected.agent === "claude" ? "Claude Code" : "Codex"} agentColor={selected.agent === "claude" ? "#D97757" : "#7A9DFF"} showHeader={false} onShare={selected.permission === "owner" ? () => ui.share(selected.kind === "local" && selected.sourceSessionId ? { id: selected.sourceSessionId, name: selected.name, local: true } : { id: selected.id, name: selected.name }) : undefined} />}
       </main>, document.getElementById("root") || document.body)}
-      {panel && <div className={`mp-overlay ${panel === "share" ? "mp-send-overlay" : panel === "inbox" ? "mp-inbox-overlay" : ""}`} onClick={closePanel}><section role="dialog" aria-modal="true" aria-label={panel === "inbox" ? "Shared inbox" : panel === "tools" ? "Agent tools" : panel === "settings" ? "My settings" : panel === "share" ? shareTitle : panel === "team" ? "People and invites" : "New session"} className={`mp-dialog ${panel === "share" ? "mp-share-dialog" : panel === "inbox" ? "mp-inbox-dialog" : ""}`} onClick={e => e.stopPropagation()}><button className="mp-close" onClick={closePanel} aria-label="Close dialog"><Codicon name="close" size={18} /></button>
+      {panel && <div className={`mp-overlay ${panel === "share" ? "mp-send-overlay" : panel === "inbox" ? "mp-inbox-overlay" : ""}`} onClick={closePanel}><section role="dialog" aria-modal="true" aria-label={panel === "inbox" ? "Shared inbox" : panel === "tools" ? "Agent tools" : panel === "settings" ? "My settings" : panel === "share" ? shareTitle : panel === "team" ? "People and invites" : panel === "phone" ? "Open on your phone" : "New session"} className={`mp-dialog ${panel === "share" ? "mp-share-dialog" : panel === "inbox" ? "mp-inbox-dialog" : ""}`} onClick={e => e.stopPropagation()}><button className="mp-close" onClick={closePanel} aria-label="Close dialog"><Codicon name="close" size={18} /></button>
         {panel === "inbox" && <>
           <h2>Shared with you</h2>
           {notifications.length ? <div className="mp-inbox-list">{notifications.map(item => <button className="mp-inbox-item" key={item.id} aria-label={`Open ${item.sessionName} from ${item.senderName}`} disabled={busy} onClick={() => void action(() => openNotification(item))}>
@@ -235,6 +254,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
             <Codicon name="chevron-right" size={16} className="mp-inbox-arrow" />
           </button>)}</div> : <div className="mp-inbox-empty"><Codicon name="inbox" size={24} /><p>Nothing shared yet</p><span>Chats, files and folders sent to you appear here.</span></div>}
         </>}
+        {panel === "phone" && <><h2>Open on your phone</h2><p>Scan with your camera, then sign in as you.</p>{phone ? <div className="mp-phone-link"><img src={phone.qr} alt="QR code for your OpenUI address" width={264} height={264} /><button onClick={() => void navigator.clipboard.writeText(phone.url).then(() => setNotice("Phone link copied.")).catch(() => setNotice("Select and copy the link below."))}>Copy link</button><input aria-label="Phone link" readOnly value={phone.url} onFocus={e => e.target.select()} /><p className="mp-caption">Your private chats stay private. Example: reply here, then keep going on your phone.</p><p className="mp-caption">{phone.temporary ? "This test link lasts while OpenUI stays open. A fixed address keeps the same link." : "Keep the computer running your agent awake."}</p></div> : <p role="status">{busy ? "Opening your phone link…" : "Open the link from the workspace host, then try again."}</p>}</>}
         {panel === "new" && <><p className="mp-eyebrow">A fresh, private workspace</p><h2>Open a session</h2><p>The owner gets a separate workspace with their own files.</p>{health && !health.ready && <p className="mp-alert">{health.error}</p>}<form onSubmit={e => { const values = form(e); void action(async () => { const result = await api("/sessions", "POST", values); await refresh(); setPanel(null); if (result.canAccess) { setSelectedId(result.id); ui.navigate("private"); } else setNotice("Session opened for your teammate. Only they can see it until they share it back."); }); }}>
           <label>Name<input name="name" required maxLength={120} placeholder="Fix the login page" /></label>
           <label>Open for<select name="userId" defaultValue={me.user.id}>{members.map(user => <option key={user.id} value={user.id}>{user.id === me.user.id ? "Me" : user.name}</option>)}</select></label>
@@ -272,7 +292,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
           <p className="mp-caption">Keep the tool key on your own computer. Never put it in a shared session: it carries the actions you allow here.</p>
           <p className="mp-caption">Example: “send this to Mahit” shares this session in OpenUI and adds an inbox alert. They open this exact chat and can reply. Prompting uses the agent’s current access.</p>
         </>}
-        {panel === "team" && <><p className="mp-eyebrow">Your people</p><h2>People & shared sessions</h2><button style={{ marginTop: 16 }} onClick={() => setPanel("inbox")}>Shared inbox{ui.unread ? ` · ${ui.unread} new` : ""}</button><div className="mp-actions" style={{ marginTop: 16 }}><button className="mp-primary" onClick={() => setPanel("new")}>New session</button><button onClick={() => setPanel("settings")}>My settings</button><button onClick={() => setPanel("tools")}>Agent tools</button></div>{members.map(user => <div className="mp-member" key={user.id}><span>{user.name}<small>{user.joined ? user.username : "Invite pending"}</small></span>{me.user.role === "owner" && user.id !== me.user.id && <button className="mp-danger" disabled={busy} onClick={() => { if (confirm(`Remove ${user.name} from this workspace? Their access will end.`)) void action(async () => { await api(`/members/${user.id}`, "DELETE"); await refresh(); }); }}>Remove</button>}</div>)}
+        {panel === "team" && <><p className="mp-eyebrow">Your people</p><h2>People & shared sessions</h2><button style={{ marginTop: 16 }} onClick={() => openPhone()}>Open on phone</button><div className="mp-actions" style={{ marginTop: 16 }}><button className="mp-primary" onClick={() => setPanel("new")}>New session</button><button onClick={() => setPanel("settings")}>My settings</button><button onClick={() => setPanel("tools")}>Agent tools</button></div>{members.map(user => <div className="mp-member" key={user.id}><span>{user.name}<small>{user.joined ? user.username : "Invite pending"}</small></span>{me.user.role === "owner" && user.id !== me.user.id && <button className="mp-danger" disabled={busy} onClick={() => { if (confirm(`Remove ${user.name} from this workspace? Their access will end.`)) void action(async () => { await api(`/members/${user.id}`, "DELETE"); await refresh(); }); }}>Remove</button>}</div>)}
           {me.user.role === "owner" && <><form onSubmit={e => { const values = form(e); void action(async () => { const result = await api("/invites", "POST", values); setInvite(result.url); await refresh(); }); }}><label>Invite someone<input name="name" placeholder="Mahit" required maxLength={80} /></label><button disabled={busy}>Create invite link</button></form>{invite && <label>Send this link · valid for 24 hours<input readOnly value={invite} onFocus={e => e.target.select()} /><button onClick={() => void navigator.clipboard.writeText(invite).then(() => setNotice("Invite link copied.")).catch(() => setNotice("Select and copy the link above."))}>Copy link</button></label>}
           <div className="mp-connection"><h3>Join from another computer</h3><p className="mp-caption">Open a temporary link, then create an invite above. Only people with a login can enter. Keep OpenUI open while you work together.</p>
             {me.publicOrigin && <label>Workspace link<input readOnly value={`${me.publicOrigin}/multiplayer`} onFocus={e => e.target.select()} /></label>}

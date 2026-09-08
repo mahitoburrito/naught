@@ -31,6 +31,8 @@ export interface SessionGrant {
   localSessionId?: string;
   sourceSessionId?: string; // Original desktop card alias, retained after a move.
   sourceHostId?: string; // Personal source device. Never resolve its IDs on the gateway's filesystem.
+  localMirror?: true; // Private remote access; keep the original desktop card unchanged.
+  sourceStatus?: "idle" | "disconnected";
   pendingShares?: Record<string, { message: string; requestedAt: number }>;
   paused?: boolean;
   handoff?: string;

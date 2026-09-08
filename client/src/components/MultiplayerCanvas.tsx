@@ -8,7 +8,7 @@ import { Codicon } from "./Codicon";
 import type { MultiplayerSyncStatus } from "../hooks/useMultiplayerUpdates";
 
 export type CanvasArea = "private" | "shared";
-export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; hostName?: string; runner?: { generation: number; state: string; hostName: string }; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated" | "file" | "folder"; sourceSessionId?: string; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string; preparingShare?: boolean; shareRequestedAt?: number };
+export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; hostName?: string; runner?: { generation: number; state: string; hostName: string }; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated" | "file" | "folder"; sourceSessionId?: string; localMirror?: boolean; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string; preparingShare?: boolean; shareRequestedAt?: number };
 export type ShareTarget = { id: string; name: string; local?: boolean; kind?: "file" | "folder"; path?: string };
 export const isSharedItem = (item: MultiplayerCanvasSession) => item.kind === "file" || item.kind === "folder";
 export const isMultiplayerNode = (node: { type?: string }) => node.type === "multiplayer" || node.type === "multiplayerArea";
@@ -37,8 +37,11 @@ export function MultiplayerNode({ data, selected }: NodeProps) {
 }
 const nodeTypes = { multiplayer: MultiplayerNode };
 type Layout = Record<string, { x: number; y: number }>;
-export function multiplayerNodes(sessions: MultiplayerCanvasSession[], existing: any[], layout: Layout = {}, layoutAreas: Record<string, CanvasArea> = {}) {
+export function multiplayerNodes(sessions: MultiplayerCanvasSession[], existing: any[], layout: Layout = {}, layoutAreas: Record<string, CanvasArea> = {}, nativeSessions: ReadonlyMap<string, { sessionId: string }> = new Map()) {
   const local = existing.filter(node => !isMultiplayerNode(node));
+  const nativeIds = new Set([...nativeSessions.values()].map(session => session.sessionId));
+  for (const node of local) if (node.data?.sessionId) nativeIds.add(node.data.sessionId);
+  sessions = sessions.filter(session => !session.localMirror || !session.sourceSessionId || !nativeIds.has(session.sourceSessionId));
   const localRight = local.length ? Math.max(...local.map(node => node.position.x + (node.measured?.width || node.width || 240))) : 0;
   const privateSessions = sessions.filter(session => sessionArea(session) === "private");
   const sharedSessions = sessions.filter(session => sessionArea(session) === "shared");

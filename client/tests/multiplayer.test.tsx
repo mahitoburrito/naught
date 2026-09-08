@@ -42,8 +42,9 @@ describe("separate canvas views", () => {
 });
 
 beforeEach(() => {
+  history.replaceState(null, "", location.pathname);
   vi.useFakeTimers();
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("WebSocket", class { static OPEN = 1; close() {} });
   useStore.setState({ nodes: [], sessions: new Map(), viewMode: "canvas" });
   useMultiplayerUI.setState({ open: false, inboxOpen: false, activeId: null, shareTarget: null, name: null, unread: 0, area: "private" });
@@ -172,4 +173,31 @@ it("shows one card while a local chat is preparing and after it moves", () => {
   const nodes = [local, ...multiplayerNodes([pending], [])];
   expect(canvasNodesForArea(nodes as any, "private").filter(node => !node.hidden).map(node => node.id)).toEqual(["prepared"]);
   expect(canvasNodesForArea(nodes as any, "shared").filter(node => !node.hidden)).toEqual([]);
+});
+
+it("keeps private mirrored chats on their original desktop cards and shows them on a phone", () => {
+  const original = { id: "native-node", type: "agent", position: { x: 24, y: 24 }, data: { label: "My current UI" } };
+  const mirror = { ...privateSession("mirror"), localMirror: true, sourceSessionId: "raw-local", kind: "local" as const };
+  const before = JSON.stringify(original), native = new Map([[original.id, { sessionId: "raw-local" }]]);
+  expect(multiplayerNodes([mirror], [original], {}, {}, native)).toEqual([]);
+  expect(canvasNodesForArea([original], "private", true, native)[0].hidden).not.toBe(true);
+  expect(multiplayerNodes([mirror], []).map(node => node.id)).toEqual([mirror.id]);
+  expect(multiplayerNodes([{ ...mirror, localMirror: undefined, preparingShare: true }], [original], {}, {}, native)).toHaveLength(1);
+  expect(JSON.stringify(original)).toBe(before);
+});
+
+it("keeps the phone's current chat through a reload and clears its address when closed", async () => {
+  const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
+  const own = privateSession("phone-chat");
+  history.replaceState(null, "", "#session=phone-chat&invite=one-use-code");
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.endsWith("/sessions") ? [own] : path.endsWith("/members") ? [me.user] : path.endsWith("/items") || path.endsWith("/notifications") ? [] : path.endsWith("/messages") ? { state: "ready", messages: [{ id: "original", role: "user", text: "Same private chat" }], working: false } : {} })));
+  const first = render(<Multiplayer />); await flush();
+  expect(screen.getByText("Same private chat")).toBeTruthy();
+  expect(location.hash).toBe("#session=phone-chat");
+  first.unmount();
+  act(() => useMultiplayerUI.getState().select(null));
+  render(<Multiplayer />); await flush();
+  expect(screen.getByText("Same private chat")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close session" })); await flush();
+  expect(location.hash).toBe("");
 });

@@ -42,7 +42,7 @@ async function desktop(role) {
   const api = (path, method = 'GET', body) => evaluate(`fetch(${JSON.stringify('/api/multiplayer' + path)},{method:${JSON.stringify(method)},headers:{'Content-Type':'application/json'},body:${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))}}).then(async r=>({status:r.status,data:await r.json()}))`);
   const snap = async name => writeFile(join(artifacts, name + '.png'), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64'));
   const reload = async settings => { await evaluate(`localStorage.setItem('openui-desktop-ui-state',JSON.stringify(${JSON.stringify({ appearanceMode: 'light', sessionListOpen: false, diffAutoOpen: false, ...settings })}));location.reload()`); await until(role + ' renderer reload', async () => { try { return await evaluate(`document.readyState==='complete'&&!!window.electronAPI`); } catch { return false; } }); };
-  await until(role + ' desktop preload', () => evaluate(`document.readyState==='complete'&&!!window.electronAPI`));
+  await until(role + ' desktop preload and canvas', () => evaluate(`location.origin===${JSON.stringify(origin)}&&document.readyState==='complete'&&!!window.electronAPI&&!!document.querySelector('[data-id="${nodeId}"]')`));
   return Object.assign(state, { evaluate, api, cdp, snap, reload });
 }
 try {
@@ -58,7 +58,7 @@ try {
   await mahit.reload({ appearanceMode: 'dark' });
   await ash.reload({ viewMode: 'focus', focusedSessionIds: [nodeId], workspaceViews: { [nodeId]: 'chat' } });
   await until('Original local conversation did not open', () => ash.evaluate(`!!document.querySelector('button[aria-label="Share session"]')&&document.body.innerText.includes('Our original local answer.')`));
-  assert.deepEqual((await mahit.api('/sessions')).data, []);
+  assert.ok((await mahit.api('/sessions')).data.every(row => row.ownerId === accepted.data.user.id && row.area === 'private'));
   assert.equal(await ash.evaluate(`document.documentElement.dataset.theme`), 'light');
   assert.equal(await mahit.evaluate(`document.documentElement.dataset.theme`), 'dark');
   assert.equal((await ash.api('/me')).data.preferences.theme, 'light');
@@ -72,7 +72,7 @@ try {
   };
   await clickShare();
   await until('Native project picker did not open', async () => (await readFile(join(root, 'picker-calls'), 'utf8').catch(() => '')).split('\n').filter(Boolean).length === 1);
-  assert.deepEqual((await mahit.api('/sessions')).data, []); assert.deepEqual((await mahit.api('/notifications')).data, []);
+  assert.ok((await mahit.api('/sessions')).data.every(row => row.ownerId === accepted.data.user.id && row.area === 'private'));  assert.deepEqual((await mahit.api('/notifications')).data, []);
   const pending = (await ash.api('/sessions')).data.find(row => row.preparingShare); assert.ok(pending); const id = pending.id;
   assert.equal(pending.area, 'private'); await ash.snap('private-preparation');
   await writeFile(join(root, 'ash/picker-result'), 'cancel');

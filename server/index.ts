@@ -68,7 +68,10 @@ let nativeFileSync: NativeFileSync | undefined;
 let desktopConnections: DesktopConnections | undefined;
 let desktopSources: DesktopLocalSources | undefined;
 export function configureDesktopSources(manager: DesktopLocalSources) { desktopSources = manager; }
-export const desktopLocalSourceAccess = { terminal: (id: string) => { const session = sessions.get(id); return session && !session.pendingDelete && !session.isRestored && session.agentId.includes("codex") ? session.pty || undefined : undefined; }, drain: drainSessionChat };
+export const desktopLocalSourceAccess = { terminal: (id: string) => { const session = sessions.get(id); return session && !session.pendingDelete && !session.isRestored && /codex|claude/.test(session.agentId) ? session.pty || undefined : undefined; }, drain: drainSessionChat };
+export function desktopLocalSourceSessions() {
+  return [...sessions].filter(([, session]) => !session.pendingDelete && !session.isRestored && /claude|codex/.test(session.agentId)).map(([sessionId, session]) => ({ sessionId, name: session.customName || session.agentName, agent: session.agentId.includes("claude") ? "claude" as const : "codex" as const, status: session.status }));
+}
 export function configureNativeFileSync(manager: NativeFileSync) { nativeFileSync = manager; }
 export function configureDesktopConnections(manager: DesktopConnections) { desktopConnections = manager; }
 app.get("/api/desktop-connections", c => c.json(desktopConnections?.snapshot() || { enabled: false, active: null, connections: [] }));
@@ -114,7 +117,7 @@ app.post("/api/local-session-share", async c => {
     if (typeof localId !== "string" || !/^[A-Za-z0-9_-]{1,160}$/.test(localId) || origin !== desktopConnections?.active?.origin) return c.json({ error: "Use your selected OpenUI connection" }, 403);
     const authorization = c.req.header("authorization") || "";
     const account = agentSourceAccount(origin, authorization);
-    if (desktopConnections?.active?.local) {
+    if (desktopConnections?.active?.local && !desktopSources?.owns(localId)) {
       return fetch(`${origin}/api/multiplayer/local-sessions/${localId}/share`, { method: "POST", headers: { Origin: origin, Authorization: authorization, "Content-Type": "application/json" }, body: JSON.stringify(input), redirect: "error", signal: AbortSignal.timeout(60000) });
     }
     if (!desktopSources) return c.json({ error: "Open the desktop app to share a local chat" }, 503);
@@ -159,7 +162,7 @@ app.all("/api/multiplayer/*", async c => {
   const method = c.req.method;
   const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
   if (body && body.byteLength > (c.req.path.endsWith("/upload-image") ? 20 * 1024 * 1024 + 65536 : c.req.path.endsWith("/prompt") ? 65536 : 32768)) return c.json({ error: "Request too large" }, 413);
-  if (method === "POST" && /^\/api\/multiplayer\/local-sessions\//.test(c.req.path) && (!desktopConnections?.active || desktopConnections.active.local)) {
+  if (method === "POST" && /^\/api\/multiplayer\/local-sessions\//.test(c.req.path) && !desktopSources?.owns(c.req.path.split("/")[4]) && (!desktopConnections?.active || desktopConnections.active.local)) {
     const origin = desktopConnections?.active?.origin || await localMultiplayerOrigin();
     const status = await fetch(`${origin}/api/multiplayer/status`, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null) as { protectedLocalSharing?: boolean } | null;
     if (!status?.protectedLocalSharing) return c.json({ error: "Open the updated host desktop to prepare this chat before sharing it." }, 409);
@@ -167,7 +170,7 @@ app.all("/api/multiplayer/*", async c => {
   if (desktopConnections?.active) {
     try {
       const localShare = /^\/api\/multiplayer\/local-sessions\/([A-Za-z0-9_-]{1,160})\/share$/.exec(c.req.path);
-      if (method === "POST" && localShare && !desktopConnections.active.local && !c.req.header("authorization")) {
+      if (method === "POST" && localShare && (!desktopConnections.active.local || desktopSources?.owns(localShare[1])) && !c.req.header("authorization")) {
         if (!desktopSources) return c.json({ error: "Open the updated desktop to share a local chat" }, 503);
         const result = await desktopSources.share(localShare[1], JSON.parse(new TextDecoder().decode(body)));
         return c.json(result, result.needsLocalSetup ? 202 : 200);

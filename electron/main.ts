@@ -2,7 +2,7 @@ import { app, BrowserWindow, shell, dialog, ipcMain } from "electron";
 import { join } from "path";
 import { hostname } from "os";
 import { existsSync, readFileSync, lstatSync } from "fs";
-import { startServer, configureNativeFileSync, configureDesktopConnections, configureDesktopSources, desktopLocalSourceAccess, localMultiplayerOrigin } from "../server/index";
+import { startServer, configureNativeFileSync, configureDesktopConnections, configureDesktopSources, desktopLocalSourceAccess, desktopLocalSourceSessions, localMultiplayerOrigin } from "../server/index";
 import { DesktopLocalRunners } from "../server/services/desktopLocalRunners";
 import { DesktopLocalSources } from "../server/services/desktopLocalSources";
 import { LocalSessionChat } from "../server/services/localSessionChat";
@@ -243,7 +243,7 @@ app.whenReady().then(async () => {
   // Start the embedded server
   try {
     serverPort = await startServer();
-    localSources = new DesktopLocalSources({ connections: desktopConnections, directory: join(process.env.OPENUI_RUNNERS_DIR || join(app.getPath("home"), ".openui-runners"), "sources"), name: hostname().replace(/\.local$/, "").slice(0, 100), chat: new LocalSessionChat(serverPort), access: desktopLocalSourceAccess });
+    localSources = new DesktopLocalSources({ connections: desktopConnections, directory: join(process.env.OPENUI_RUNNERS_DIR || join(app.getPath("home"), ".openui-runners"), "sources"), name: hostname().replace(/\.local$/, "").slice(0, 100), chat: new LocalSessionChat(serverPort), access: desktopLocalSourceAccess, enumerate: desktopLocalSourceSessions });
     configureDesktopSources(localSources);
     console.log(`[electron] Server started on port ${serverPort}`);
   } catch (err) {
@@ -263,6 +263,19 @@ app.whenReady().then(async () => {
   const trustedRunnerWindow = (event: Electron.IpcMainInvokeEvent) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || new URL(event.senderFrame.url).origin !== trustedRendererOrigin) throw new Error("Untrusted OpenUI window");
   };
+  ipcMain.handle("desktop:connect-local", async (event, input) => {
+    trustedRunnerWindow(event);
+    if (!input || Object.keys(input).length !== 1 || !/^[a-f0-9-]{36}$/.test(input.accountId)) throw new Error("Use your current OpenUI sign-in");
+    if (desktopConnections!.active) return { connected: true };
+    const contents = event.sender, origin = await localMultiplayerOrigin(); trustedRunnerWindow(event);
+    const readCookie = async () => (await contents.session.cookies.get({ url: trustedRendererOrigin!, name: "openui_multiplayer" }))[0];
+    const cookie = await readCookie();
+    if (!cookie?.expirationDate) throw new Error("Sign into OpenUI first");
+    await desktopConnections!.adoptLocal({ origin, accountId: input.accountId, cookie: `openui_multiplayer=${cookie.value}`, expiresAt: cookie.expirationDate * 1000, quiet: true }, async () => {
+      trustedRunnerWindow(event); return (await readCookie())?.value === cookie.value;
+    });
+    return { connected: true };
+  });
   ipcMain.handle("runner:state", (event, input) => { trustedRunnerWindow(event); return localRunners!.snapshot(input); });
   ipcMain.handle("runner:project", (event, input) => { trustedRunnerWindow(event); return localRunners!.project(input); });
   ipcMain.handle("runner:run-here", async (event, input) => {

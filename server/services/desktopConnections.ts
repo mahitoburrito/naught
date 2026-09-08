@@ -53,16 +53,16 @@ export class DesktopConnections extends EventEmitter {
   snapshot() { return { enabled: true, active: this.state.active, item: this.pendingItem, connections: Object.values(this.state.connections).map(({ id, origin }) => ({ id, origin })) }; }
   /** Native main-process only. Adopt the embedded gateway's existing login
    * after checking its account. No HTTP route accepts cookies or calls this. */
-  async adoptLocal(input: { origin: string; item: string; accountId: string; cookie: string; expiresAt: number }, stillCurrent: () => Promise<boolean>) {
+  async adoptLocal(input: { origin: string; item?: string; accountId: string; cookie: string; expiresAt: number; quiet?: boolean }, stillCurrent: () => Promise<boolean>) {
     const request = desktopOpenRequest(input), url = new URL(request.origin), revision = this.selectionRevision;
-    if (this.active || url.protocol !== "http:" || url.hostname !== "localhost" || !/^mp-[a-f0-9-]{36}$/.test(input.item) || !/^[a-f0-9-]{36}$/.test(input.accountId) || !/^openui_multiplayer=[A-Za-z0-9_-]{43}$/.test(input.cookie) || !Number.isFinite(input.expiresAt) || input.expiresAt <= Date.now()) throw new Error("Use the current local OpenUI sign-in");
+    if (this.active || url.protocol !== "http:" || url.hostname !== "localhost" || input.item !== undefined && !/^mp-[a-f0-9-]{36}$/.test(input.item) || !/^[a-f0-9-]{36}$/.test(input.accountId) || !/^openui_multiplayer=[A-Za-z0-9_-]{43}$/.test(input.cookie) || !Number.isFinite(input.expiresAt) || input.expiresAt <= Date.now()) throw new Error("Use the current local OpenUI sign-in");
     const response = await fetch(`${request.origin}/api/multiplayer/me`, { headers: { Origin: request.origin, Cookie: input.cookie }, redirect: "error", signal: AbortSignal.timeout(10000) });
     const me: any = response.ok ? await response.json() : null;
     if (me?.user?.id !== input.accountId || !await stillCurrent() || this.active || revision !== this.selectionRevision) throw new Error("OpenUI sign-in changed. Open the chat again.");
     const id = this.id(request.origin);
     if (!this.state.connections[id] && Object.keys(this.state.connections).length >= 20) throw new Error("Remove an old OpenUI connection first");
     this.state.connections[id] = { id, origin: request.origin, cookie: input.cookie, expiresAt: Math.min(input.expiresAt, Date.now() + 30 * 86400000), local: true };
-    this.open(request);
+    this.open(request, !!input.quiet);
   }
   publishingAccount() {
     const connection = this.connection(), cookie = connection.cookie;
@@ -75,14 +75,14 @@ export class DesktopConnections extends EventEmitter {
       return data;
     } };
   }
-  open(input: unknown) {
+  open(input: unknown, quiet = false) {
     const request = desktopOpenRequest(input), id = this.id(request.origin);
     if (!this.state.connections[id]) {
       if (Object.keys(this.state.connections).length >= 20) throw new Error("Remove an old OpenUI connection first");
       this.state.connections[id] = { id, origin: request.origin };
     }
     this.selectionRevision++; this.pendingItem = request.item;
-    this.state.active = id; this.save(); this.emit("change", { ...this.snapshot(), item: request.item });
+    this.state.active = id; this.save(); this.emit("change", { ...this.snapshot(), item: request.item, ...(quiet ? { quiet: true } : {}) });
     return { ...this.snapshot(), item: request.item };
   }
   select(id: unknown) {

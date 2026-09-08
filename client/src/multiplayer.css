@@ -133,3 +133,13 @@
 
 .mp-session-pane { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; }
 .mp-session-pane .chat-message-markdown,.mp-session-pane .chat-user-bubble,.mp-session-pane .chat-composer textarea { font-size:var(--mp-chat-font-size,14px); }
+
+.mp-phone-link { display:flex; flex-direction:column; align-items:center; gap:14px; }
+.mp-phone-link img { width:264px; height:264px; max-width:100%; border-radius:12px; background:white; }
+.mp-phone-link input { width:100%; font-size:12px; }
+@media(max-width:500px) {
+  .mp-session-pane { top:0; right:0; bottom:0; width:100%; height:100dvh; border:0; border-radius:0; }
+  .mp-chat-header { padding-top:env(safe-area-inset-top); height:calc(52px + env(safe-area-inset-top)); }
+  .mp-chat-header>span { max-width:110px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mp-session-pane .chat-composer { padding-bottom:max(12px,env(safe-area-inset-bottom)); }
+}

@@ -138,6 +138,10 @@ export class SessionRunnerCoordinator {
     return work;
   }
   binding(id: string) { return this.data.sessions[id]?.binding; }
+  sourceConnected(id: string) {
+    const binding = this.binding(id), host = binding && this.hosts.get(binding.hostId);
+    return !!host && host.available?.() !== false;
+  }
   bindLocalSource(id: string, userId: string, hostId: string) {
     return this.serial(id, async () => {
       this.assertAccess(id, userId);

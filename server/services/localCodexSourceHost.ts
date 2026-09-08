@@ -64,13 +64,14 @@ export class LocalCodexSourceHost implements SessionRunnerHost {
   available() { return process.platform === "darwin"; }
   private source(binding: RunnerBinding) {
     const id = binding.sessionId || binding.runnerId, grant = this.resolveSource(id);
-    if (binding.hostId !== this.id || !SESSION.test(id) || binding.runnerId !== id || !grant || grant.userId !== this.userId || grant.agent !== "codex") throw new MultiplayerError("This local chat belongs to another source", 403);
+    if (binding.hostId !== this.id || !SESSION.test(id) || binding.runnerId !== id || !grant || grant.userId !== this.userId || !["codex", "claude"].includes(grant.agent)) throw new MultiplayerError("This local chat belongs to another source", 403);
     const localId = grant.sourceSessionId || grant.localSessionId;
     if (!localId || !/^[A-Za-z0-9_-]{1,160}$/.test(localId)) throw new MultiplayerError("The original local chat is missing", 409);
-    return { id, localId };
+    return { id, localId, agent: grant.agent };
   }
   private capture(binding: RunnerBinding, moveId: string) {
     const source = this.source(binding);
+    if (source.agent !== "codex") throw new MultiplayerError("Moving an original Claude chat is not supported yet", 409);
     if (!UUID.test(moveId)) throw new MultiplayerError("Invalid local session move");
     const key = `${source.id}/${moveId}`;
     let capture = this.captures.get(key);
