@@ -7,6 +7,7 @@ import { MultiplayerError, type MultiplayerPreferences } from "./multiplayerStor
 import { MultiplayerSandbox } from "./multiplayerSandbox";
 import { readCodexCheckpoint, type CodexCheckpoint } from "./codexCheckpoint";
 import { parseCodexConversation } from "./chatTranscript";
+import { goalFields } from "./chatGoal";
 import { IMAGE_MAX_BYTES, imageType, IMAGE_PROMPT_LABEL } from "./chatAttachments";
 import type { RunnerBinding, SessionRunnerHost } from "./sessionRunnerCoordinator";
 
@@ -320,7 +321,7 @@ export class CodexRunnerHost implements SessionRunnerHost {
       const attachments = paths.filter(path => /^\/workspace\/\.openui-images\/[a-f0-9-]{36}\.(png|jpg|gif|webp)$/.test(path)).map((path, index) => ({ id: path.split("/").at(-1)!, name: `Image ${index + 1}`, filePath: "", url: "" }));
       return attachments.length ? { ...message, text: message.text.slice(0, at), attachments } : message;
     });
-    return { available: true, state: "ready", messages, working: result.working };
+    return { available: true, state: "ready", messages, working: result.working, ...goalFields(result.goalSnapshot, parsed.goal) };
   }
   pause(binding: RunnerBinding, paused: boolean, generation: number) {
     return this.serial(binding, async id => {

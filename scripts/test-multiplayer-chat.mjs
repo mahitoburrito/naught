@@ -14,13 +14,14 @@ async function until(fn) { for (let i = 0; i < 100; i++) { if (fn()) return; awa
 test('shared native chat uses the same conversation; all recipients can prompt, other files and sessions stay closed', { timeout: 15000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'openui-same-chat-'));
   const conversation = [{ id: 'first', role: 'user', text: 'Fix login' }];
+  let goal = { objective: 'Finish the shared login fix', status: 'active', tokenBudget: 50000, tokensUsed: 12000, timeUsedSeconds: 125, hostSecret: 'DO_NOT_FORWARD' };
   const requests = [], sockets = [];
   const imageId = '11111111-1111-1111-1111-111111111111.png';
   const host = createServer(async (req, res) => {
     requests.push(req.url);
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/api/sessions') return res.end(JSON.stringify([{ sessionId: 'native', agentId: 'codex', agentName: 'Codex', customName: 'Fix login', status: 'idle' }, { sessionId: 'secret', agentId: 'codex', customName: 'Private notes' }]));
-    if (req.url === '/api/sessions/native/messages') return res.end(JSON.stringify({ state: 'ready', available: true, messages: conversation, startupPrompt: { text: 'Host-only approval' } }));
+    if (req.url === '/api/sessions/native/messages') return res.end(JSON.stringify({ state: 'ready', available: true, messages: conversation, goal, goalState: 'live', startupPrompt: { text: 'Host-only approval' } }));
     if (req.url === '/api/sessions/native/prompt') { let body = ''; for await (const chunk of req) body += chunk; const value = JSON.parse(body); await delay(20); conversation.push({ id: String(conversation.length), role: 'user', text: value.text }); return res.end('{"ok":true}'); }
     if (req.url === `/api/sessions/native/images/${imageId}`) { res.setHeader('Content-Type', 'image/png'); return res.end('scoped image'); }
     res.statusCode = 404; res.end('{}');
@@ -53,6 +54,14 @@ test('shared native chat uses the same conversation; all recipients can prompt, 
     assert.equal(list.length, 1); assert.equal(list[0].name, 'Fix login'); assert.equal(list[0].sourceSessionId, undefined);
     const history = (await api(mahit, `/sessions/${id}/messages`)).data;
     assert.deepEqual(history.messages, conversation); assert.equal(history.startupPrompt, undefined); assert.equal(history.canPrompt, true);
+    assert.equal(history.goal.objective, goal.objective); assert.equal(history.goal.tokensUsed, 12000); assert.equal(history.goalState, 'live');
+    assert.equal(history.goal.hostSecret, undefined);
+    const goalUrl = `${base}/api/multiplayer/sessions/${id}/messages`, goalHeaders = { Cookie: `openui_multiplayer=${mahit.token}` };
+    const firstGoal = await fetch(goalUrl, { headers: goalHeaders }), goalEtag = firstGoal.headers.get('etag');
+    assert.equal((await fetch(goalUrl, { headers: { ...goalHeaders, 'If-None-Match': goalEtag } })).status, 304);
+    goal = { ...goal, tokensUsed: 21000, status: 'paused' };
+    const changedGoal = await fetch(goalUrl, { headers: { ...goalHeaders, 'If-None-Match': goalEtag } });
+    assert.equal(changedGoal.status, 200); assert.equal((await changedGoal.json()).goal.status, 'paused');
     assert.equal((await api(guest, `/sessions/${id}/messages`)).status, 404);
     assert.equal((await api(mahit, '/sessions/secret/messages')).status, 404);
     assert.equal((await api(mahit, `/sessions/${id}/files`)).status, 404);

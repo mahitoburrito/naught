@@ -24,11 +24,23 @@ export interface ChatMessage {
   delivery?: "sending" | "accepted" | "uncertain" | "failed";
 }
 
+export interface ChatGoal {
+  objective: string;
+  status: "active" | "paused" | "blocked" | "usage_limited" | "budget_limited" | "complete";
+  tokenBudget: number | null;
+  tokensUsed: number;
+  timeUsedSeconds: number;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
 export interface ChatResponse {
   available: boolean;
   state: "connecting" | "ready" | "unsupported" | "unavailable";
   messages: ChatMessage[];
   working?: boolean;
+  goal?: ChatGoal | null;
+  goalState?: "live" | "unavailable";
   startupPrompt?: {
     id: string;
     title: string;

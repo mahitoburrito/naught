@@ -12,6 +12,7 @@ import { MultiplayerSandbox } from "./services/multiplayerSandbox";
 import { parseTerminalClientMessage, sendTerminalMessage, TerminalInputRateLimiter } from "./services/multiplayerTransport";
 import { terminalOutputToPlainText } from "./services/multiplayerReplay";
 import { MultiplayerTunnel, type MultiplayerTunnelOptions } from "./services/multiplayerTunnel";
+import { normalizeGoal } from "./services/chatGoal";
 import { LocalSessionChat, type LocalChatBridge } from "./services/localSessionChat";
 import { IMAGE_MAX_BYTES } from "./services/chatAttachments";
 import { SharedItems } from "./services/sharedItems";
@@ -627,6 +628,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     const result = runner ? await runner.host.messages(runner.binding) : grant.localSessionId ? await localChat.messages(grant.localSessionId) : await sandbox.messages(id, grant.agent);
     if (!c.get("authenticated")() || !store.canAccess(user, id)) throw new MultiplayerError("Session not found", 404);
     const body = JSON.stringify({ available: !!result.available, state: result.state, working: result.working, canPrompt: store.canPrompt(user, id),
+      goal: normalizeGoal(result.goal), goalState: result.goalState === "live" ? "live" : "unavailable",
       messages: (result.messages || []).map((message: any) => ({ ...message, attachments: message.attachments?.map((attachment: any) => sharedAttachment(id, attachment)), startup: message.startup ? { ...message.startup, cwd: "Shared session" } : undefined })) });
     // A snapshot is authoritative on every reconnect. Never acknowledge a cache
     // hit until authentication and this session's grant have been checked again.

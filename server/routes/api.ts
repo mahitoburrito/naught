@@ -2,6 +2,8 @@ import { bodyLimit } from "hono/body-limit";
 import { submitSessionChat } from "../services/chatSubmission";
 import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatImages } from "../services/chatAttachments";
 import { parseClaudeConversation, parseCodexConversation } from "../services/chatTranscript";
+import { readCodexGoal, goalFields } from "../services/chatGoal";
+import { createHash } from "node:crypto";
 import { findLiveCodexTranscript, type LocalCodexIdentity } from "../services/localCodexIdentity";
 import { localChatBlocked } from "../services/localChatFence";
 import { Hono } from "hono";
@@ -1901,7 +1903,9 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
 
     try {
       const transcriptStat = statSync(transcriptFile);
-      const etag = `"chat-v2-${transcriptStat.mtimeMs}-${transcriptStat.size}"`;
+      const goalSnapshot = readCodexGoal(dirname(CODEX_TRANSCRIPT_ROOT), session.codexSessionId!);
+      const goalVersion = createHash("sha256").update(JSON.stringify(goalSnapshot)).digest("hex").slice(0, 16);
+      const etag = `"chat-v3-${transcriptStat.mtimeMs}-${transcriptStat.size}-${goalVersion}"`;
       c.header("ETag", etag);
       c.header("Cache-Control", "private, no-cache");
       if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
@@ -1912,6 +1916,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
         codexSessionId: session.codexSessionId,
         messages: decorateChatImages(sessionId, parsed.messages),
         working: parsed.working,
+        ...goalFields(goalSnapshot, parsed.goal),
         updatedAt: transcriptStat.mtimeMs,
       });
     } catch (error: any) {

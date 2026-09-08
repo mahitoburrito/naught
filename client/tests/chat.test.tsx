@@ -132,6 +132,41 @@ describe("chat connection", () => {
 });
 
 const props = { directory: "/project", statusLabel: "Idle", statusColor: "green", agentId: "codex", agentName: "Codex", agentColor: "blue" };
+it("shows live goal changes in local and shared chats, keeps stale progress on disconnect, and clears a removed goal", async () => {
+  let goal: any = { objective: "Fix the shared chat", status: "active", tokensUsed: 12000, tokenBudget: 50000, timeUsedSeconds: 125 };
+  let goalState = "live";
+  vi.mocked(fetch).mockImplementation(async () => ({ ok: true, json: async () => ({ state: "ready", messages: [], working: true, goal, goalState }) }) as Response);
+  const view = render(<SessionChat {...props} sessionId="goal" showHeader={false} sharedAccount="mahit" />);
+  await flush(); act(() => { Socket.instances[0].open(); Socket.instances[0].receive({ type: "ready" }); });
+  expect(screen.getByLabelText("Goal progress").textContent).toContain("Working");
+  expect(screen.getByLabelText("Goal progress").textContent).toContain("12K / 50K tokens · 2m");
+  expect(screen.getByRole("progressbar", { name: "Token budget used" }).getAttribute("aria-valuenow")).toBe("12000");
+  for (const [status, label] of [["paused", "Paused"], ["blocked", "Blocked"], ["usage_limited", "Usage limit reached"], ["budget_limited", "Budget reached"], ["complete", "Done"]]) {
+    goal = { ...goal, status, tokensUsed: 18000 }; await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(screen.getByLabelText("Goal progress").textContent).toContain(label);
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("18000");
+  }
+  goal = { ...goal, status: "active", tokenBudget: null }; await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  goal = null; goalState = "unavailable"; await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.getByLabelText("Goal progress").textContent).toContain("Last saved progress");
+  expect(screen.getByText("Fix the shared chat")).toBeTruthy();
+  goalState = "live"; await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.queryByLabelText("Goal progress")).toBeNull();
+  goal = { objective: "Local goal", status: "active", tokensUsed: 1, tokenBudget: null, timeUsedSeconds: 1 };
+  view.rerender(<SessionChat {...props} sessionId="local-goal" showHeader={false} />);
+  await flush(); act(() => Socket.instances.at(-1)!.open());
+  expect(screen.getByText("Local goal")).toBeTruthy();
+});
+it("erases shared goal progress when access ends", async () => {
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [], goalState: "live", goal: { objective: "Private goal", status: "active", tokenBudget: null, tokensUsed: 1, timeUsedSeconds: 1 } }) } as Response);
+  render(<SessionChat {...props} sessionId="private-goal" sharedAccount="mahit" />); await flush();
+  expect(screen.getByText("Private goal")).toBeTruthy();
+  vi.mocked(fetch).mockResolvedValue({ ok: false, status: 403 } as Response);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.queryByLabelText("Goal progress")).toBeNull();
+  expect(screen.queryByText("Private goal")).toBeNull();
+});
 it("hides startup metadata while keeping messages and startup questions", async () => {
   vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", working: false, messages: [
     { id: "startup", role: "system", startup: { agentName: "Codex", permissionMode: "Full Access", cwd: "/private/startup-path", notices: [] } },

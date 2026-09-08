@@ -3,6 +3,7 @@ import { useChatAttachments } from "./chat/useChatAttachments";
 import { ToolActivity, groupMessages } from "./chat/ToolActivity";
 import { useChatTransport } from "./chat/useChatTransport";
 import { ToolCallCard } from "./chat/ToolCallCard";
+import { GoalProgress } from "./chat/GoalProgress";
 import type { ChatMessage, ChatResponse } from "./chat/chatModel";
 import { memo, type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { AgentIcon } from "./AgentIcon";
@@ -263,6 +264,7 @@ function SessionConversation({
       </div>
 
       <div className="chat-composer-region">
+      {transport.goal && !transport.accessEnded && <GoalProgress goal={transport.goal} fresh={connected && chatState === "ready" && transport.goalState === "live"} working={transcriptWorking === true} />}
       {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
       <form onSubmit={send} className="chat-composer-wrap"
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}

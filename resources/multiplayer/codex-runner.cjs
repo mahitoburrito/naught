@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const permissions = require('./codex-permissions.cjs');
+const { readGoal } = require('./codex-goal.cjs');
 const { SessionTools } = require('./session-tools.cjs');
 const SOCKET = '/tmp/openui-codex-runner.sock';
 const LOCK = '/tmp/openui-codex-runner.lock';
@@ -109,7 +110,7 @@ async function serve() {
       try { fs.readSync(fd, bytes, 0, length, offset); } finally { fs.closeSync(fd); }
       let raw = bytes.toString('utf8'); if (offset) raw = raw.slice(raw.indexOf('\n') + 1);
       raw = raw.slice(0, raw.lastIndexOf('\n') + 1);
-      return { raw, working: !!activeTurn, nativeId: config.nativeId };
+      return { raw, working: !!activeTurn, nativeId: config.nativeId, goalSnapshot: readGoal('/home/node/.codex', config.nativeId) };
     }
     if (input.action === 'idle') {
       if (activeTurn || submitting) throw new Error('Let the current turn finish before moving');

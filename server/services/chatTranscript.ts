@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeGoal, type ChatGoal } from "./chatGoal";
 
 function stableId(line: string) { return createHash("sha256").update(line).digest("hex").slice(0, 24); }
 
@@ -264,6 +265,8 @@ function extractCodexMessageText(content: unknown): string {
 function cleanCodexUserText(content: unknown): string {
   const text = extractCodexMessageText(content);
   if (!text) return "";
+  // Automatic goal continuation is control data, not a message the user typed.
+  if (/^<codex_internal_context\s+source=["']goal["']>/.test(text)) return "";
   if (
     text.startsWith("# AGENTS.md instructions") ||
     text.startsWith("<skills_instructions>") ||
@@ -284,7 +287,7 @@ function parseJsonValue(value: unknown): unknown {
   }
 }
 
-export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry[]; working: boolean } {
+export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry[]; working: boolean; goal: ChatGoal | null } {
   const entries: ClaudeChatEntry[] = [];
   const toolIndexes = new Map<string, number>();
   const seenMessageIds = new Set<string>();
@@ -297,6 +300,8 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
     timestamp: undefined as string | undefined,
   };
   let working = false;
+  let goal: ChatGoal | null = null;
+  let threadId: string | undefined;
 
   const addTextEntry = (
     role: "user" | "assistant",
@@ -328,6 +333,7 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
     const timestamp = typeof record?.timestamp === "string" ? record.timestamp : undefined;
 
     if (record?.type === "session_meta") {
+      if (typeof payload.id === "string") threadId = payload.id;
       if (!startup.version && typeof payload.cli_version === "string") startup.version = payload.cli_version;
       if (!startup.cwd && typeof payload.cwd === "string") startup.cwd = payload.cwd;
       if (!startup.timestamp && timestamp) startup.timestamp = timestamp;
@@ -338,6 +344,10 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
       if (typeof payload.approval_policy === "string") startup.permissionMode = payload.approval_policy;
     }
     if (record?.type === "event_msg") {
+      if (payload.type === "thread_goal_updated" && (!threadId || payload.threadId === threadId)) {
+        if (payload.goal === null) goal = null;
+        else goal = normalizeGoal(payload.goal, threadId) || goal;
+      }
       if (payload.type === "task_started") working = true;
       if (payload.type === "task_complete" || payload.type === "turn_aborted") {
         working = false;
@@ -391,10 +401,11 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
     startup.version || startup.model || startup.cwd || startup.permissionMode,
   );
   const conversation = entries.slice(hasStartup ? -119 : -120);
-  if (!hasStartup) return { messages: conversation, working };
+  if (!hasStartup) return { messages: conversation, working, goal };
 
   return {
     working,
+    goal,
     messages: [
       {
         id: "codex-session-startup",
@@ -414,4 +425,3 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
     ],
   };
 }
-

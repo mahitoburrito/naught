@@ -21,6 +21,8 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
   const [state, setState] = useState<ChatResponse["state"]>("connecting");
   const [connected, setConnected] = useState(false);
   const [working, setWorking] = useState<boolean | null>(null);
+  const [goal, setGoal] = useState<ChatResponse["goal"]>(null);
+  const [goalState, setGoalState] = useState<ChatResponse["goalState"]>("unavailable");
   const [startupPrompt, setStartupPrompt] = useState<ChatResponse["startupPrompt"]>(null);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -57,6 +59,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
           denied = true; setAccessEnded(true); clearTimeout(retryTimer); clearTimeout(ackTimer.current);
           awaitingRef.current = null; setSending(false); setError("");
           setMessages([]); messagesRef.current = []; setPending([]); setConnected(false); socketRef.current?.close();
+          setGoal(null); setGoalState("unavailable");
           throw new Error("Access ended");
         }
         if (!response.ok) throw new Error("Messages unavailable");
@@ -69,6 +72,10 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
           setMessages(data.messages);
           messagesRef.current = data.messages;
           setPending((items) => reconcilePending(items, data.messages));
+          // Keep the last snapshot through a read outage. An explicit no-goal
+          // response clears it, including a goal removed without new messages.
+          if (data.goalState !== "unavailable" || data.goal) setGoal(data.goal || null);
+          setGoalState(data.goalState || "unavailable");
         }
         setState(data.state);
         setWorking(typeof data.working === "boolean" ? data.working : null);
@@ -209,6 +216,6 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
     } catch { setError("Connection lost. Try again when connected."); }
   };
 
-  return { messages, pending, state, connected, working, startupPrompt, error, sending, accessEnded, send, answerStartup,
+  return { messages, pending, state, connected, working, goal, goalState, startupPrompt, error, sending, accessEnded, send, answerStartup,
     retry: () => refreshRef.current(), dismissPending: (id: string) => setPending((items) => items.filter((item) => item.id !== id)) };
 }

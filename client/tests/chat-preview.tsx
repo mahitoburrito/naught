@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { SessionChat } from "../src/components/SessionChat";
 import { useApplyColorScheme } from "../src/theme/useColorScheme";
 import { useStore } from "../src/stores/useStore";
-import type { ChatMessage } from "../src/components/chat/chatModel";
+import type { ChatGoal, ChatMessage } from "../src/components/chat/chatModel";
 import "../src/index.css";
 import "@vscode/codicons/dist/codicon.css";
 let messages: ChatMessage[] = [
@@ -22,10 +22,12 @@ let messages: ChatMessage[] = [
   { id: "assistant2", role: "assistant", text: "The chat now follows your appearance setting.\n\n```typescript\nconst theme = appearance === 'light' ? 'light' : 'dark';\n```\n\n| Area | Result |\n| --- | --- |\n| Chat and tools | Light |\n| Code blocks | Light |\n\nYou can open each tool to see its **input and output**." },
 ];
 const previewImages = new Map<string, any>();
+let previewGoal: ChatGoal | null = new URLSearchParams(location.search).has("goal") ? { objective: "Make OpenUI chats show goal progress", status: "active", tokenBudget: 50000, tokensUsed: 12000, timeUsedSeconds: 125 } : null;
+(window as any).setGoalPreview = (goal: ChatGoal | null) => { previewGoal = goal; };
 const originalFetch = window.fetch;
 window.fetch = async (input, init) => {
   const url = String(input);
-  if (url.includes("/messages")) return new Response(JSON.stringify({ state: "ready", messages, working: false }), { headers: { "Content-Type": "application/json" } });
+  if (url.includes("/messages")) return new Response(JSON.stringify({ state: "ready", messages, working: previewGoal?.status === "active", goal: previewGoal, goalState: "live" }), { headers: { "Content-Type": "application/json" } });
   if (url.includes("/upload-image")) {
     const file = (init?.body as FormData).get("image") as File;
     const id = crypto.randomUUID();

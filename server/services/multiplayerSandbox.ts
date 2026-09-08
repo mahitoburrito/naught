@@ -4,6 +4,7 @@ import { closeSync, fchmodSync, fstatSync, lstatSync, openSync, readSync, unlink
 import { checkLocalProject, LOCAL_PROJECT_CWD, type LocalProject } from "./localRunnerProjects";
 import { captureCodexCheckpoint, readCodexCheckpoint, readCodexRolloutArchive, CODEX_CHECKPOINT_MAX_BYTES, CODEX_CHECKPOINT_VERSION } from "./codexCheckpoint";
 import { parseClaudeConversation, parseCodexConversation } from "./chatTranscript";
+import { goalFields, type GoalSnapshot } from "./chatGoal";
 import { saveChatImage, readChatImage, resolveChatImages, withImagePaths, IMAGE_PROMPT_LABEL } from "./chatAttachments";
 import { execFile } from "child_process";
 import * as pty from "node-pty";
@@ -144,12 +145,14 @@ export class MultiplayerSandbox {
   }
   async messages(id: string, agent: string) {
     const root = agent === "claude" ? "/home/node/.claude/projects" : "/home/node/.codex/sessions";
-    const raw = await docker(["exec", "--user=1000:1000", sandboxNames(id).container, "node", "-e", `
-      const fs=require('fs'),path=require('path');let latest,seen=0;
+    const wire = await docker(["exec", "--user=1000:1000", sandboxNames(id).container, "node", "-e", `
+      const fs=require('fs'),path=require('path');let latest,seen=0,raw="",goalSnapshot;
       function walk(dir,depth=0){if(depth>6||seen>10000)return;for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(++seen>10000)break;const p=path.join(dir,e.name);if(e.isDirectory())walk(p,depth+1);else if(e.isFile()&&e.name.endsWith('.jsonl')){const st=fs.statSync(p);if(!latest||st.mtimeMs>latest.time)latest={path:p,time:st.mtimeMs,size:st.size};}}}
-      if(fs.existsSync(process.argv[1]))walk(process.argv[1]);if(latest){const fd=fs.openSync(latest.path,'r'),start=Math.max(0,latest.size-500000),b=Buffer.alloc(latest.size-start);fs.readSync(fd,b,0,b.length,start);fs.closeSync(fd);const text=b.toString();process.stdout.write(start?text.slice(text.indexOf('\\n')+1):text);}
+      if(fs.existsSync(process.argv[1]))walk(process.argv[1]);if(latest){const fd=fs.openSync(latest.path,'r'),start=Math.max(0,latest.size-500000),b=Buffer.alloc(latest.size-start);fs.readSync(fd,b,0,b.length,start);fs.closeSync(fd);const text=b.toString();raw=start?text.slice(text.indexOf('\\n')+1):text;try{goalSnapshot=require('/opt/openui/codex-goal.cjs').readGoal('/home/node/.codex',path.basename(latest.path).slice(-42,-6));}catch{}}process.stdout.write(JSON.stringify({raw,goalSnapshot}));
     `, root]);
-    const parsed = agent === "claude" ? { messages: parseClaudeConversation(raw), working: undefined } : parseCodexConversation(raw);
+    let raw = wire, goalSnapshot: GoalSnapshot | undefined;
+    try { const value = JSON.parse(wire); if (typeof value.raw === "string") { raw = value.raw; goalSnapshot = value.goalSnapshot; } } catch { /* Older transcript transport. */ }
+    const parsed = agent === "claude" ? { messages: parseClaudeConversation(raw), working: undefined, goal: null } : parseCodexConversation(raw);
     const messages = parsed.messages.map(message => {
       if (message.role !== "user" || !message.text?.includes(IMAGE_PROMPT_LABEL)) return message;
       const split = message.text.lastIndexOf(IMAGE_PROMPT_LABEL);
@@ -157,7 +160,7 @@ export class MultiplayerSandbox {
       return attachments.length ? { ...message, text: message.text.slice(0, split), attachments } : message;
     });
     const running = await this.agentRunning(id, agent);
-    return { available: !!raw || running, state: raw || running ? "ready" : "connecting", messages, working: parsed.working };
+    return { available: !!raw || running, state: raw || running ? "ready" : "connecting", messages, working: parsed.working, ...goalFields(goalSnapshot, parsed.goal) };
   }
   async prompt(id: string, agent: string, text: string, attachments: string[] = []) {
     if (!await this.agentRunning(id, agent)) throw new MultiplayerError("Open the agent on its host first", 409);
