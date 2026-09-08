@@ -44,6 +44,11 @@ in sync**, the desktop has a local copy whose saved edits travel both ways.
 An offline computer shows a waiting message and catches up on reconnect.
 Example: Mahit saves `plan.md` twice; both edits arrive without another Share.
 
+The continued native Codex can also start this connection: “send `plan.md` to
+Ash” uses `openui_share` from Mahit's chosen project. His file stays connected
+after the first send. Chat sharing uses `openui_send_session` and keeps its
+separate owner check. No second interface or repeated export is involved.
+
 ## The experience
 
 1. A session starts private in the existing OpenUI.

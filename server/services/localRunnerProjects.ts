@@ -26,6 +26,26 @@ export function checkLocalProject(project: LocalProject) {
   return project;
 }
 
+/** Agent paths refer only to the project chosen on this computer. Never map
+ * an arbitrary host path, or follow even an in-project shortcut. */
+export function selectedProjectItem(project: LocalProject, path: unknown, kind: unknown) {
+  checkLocalProject(project);
+  if (typeof path !== "string" || !path || path.length > 2048 || /[\\\x00-\x1f\x7f]/.test(path)) throw new MultiplayerError("Choose a file or folder inside this chat's project");
+  const relative = path === LOCAL_PROJECT_CWD ? "." : path.startsWith(LOCAL_PROJECT_CWD + "/") ? path.slice(LOCAL_PROJECT_CWD.length + 1) : path;
+  const parts = relative === "." ? [] : relative.split("/");
+  if (parts.some(part => !part || part === "." || part === "..")) throw new MultiplayerError("Choose a file or folder inside this chat's project");
+  let candidate = project.path;
+  try {
+    for (const part of parts) {
+      candidate = join(candidate, part);
+      if (lstatSync(candidate).isSymbolicLink()) throw new Error();
+    }
+  } catch { throw new MultiplayerError("Choose an existing project item, not a shortcut"); }
+  const selected = selectedItemPath(candidate, kind);
+  if (selected.path !== candidate) throw new MultiplayerError("Choose a file or folder inside this chat's project");
+  return selected;
+}
+
 /** Local desktop authority only. No HTTP or runner-wire method can choose a
  * path. One account's directory has one journal owner, like its runner host. */
 export class LocalRunnerProjects {

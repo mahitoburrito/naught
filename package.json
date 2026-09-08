@@ -65,7 +65,7 @@
     "test:multiplayer:runner-transport": "npm run build:electron && node --test scripts/test-runner-transport.mjs",
     "test:multiplayer:permissions": "node --test scripts/test-codex-permissions.mjs",
     "test:multiplayer:local-projects": "npm run build:electron && node --test scripts/test-local-runner-projects.mjs",
-    "test:multiplayer:run-here": "npm run build:electron && node --test --test-concurrency=1 scripts/test-desktop-local-runners.mjs scripts/test-local-codex-logins.mjs scripts/test-native-codex-login.mjs scripts/test-native-session-tools.mjs",
+    "test:multiplayer:run-here": "npm run build:electron && node --test --test-concurrency=1 scripts/test-desktop-local-runners.mjs scripts/test-local-codex-logins.mjs scripts/test-native-codex-login.mjs scripts/test-native-session-tools.mjs scripts/test-native-project-sharing.mjs",
     "test:multiplayer:run-here-desktop": "npm run build && node scripts/test-run-here-desktop.mjs",
     "test:multiplayer:sandbox": "npm run build:electron && node --test scripts/test-multiplayer-sandbox.mjs",
     "test:multiplayer:live": "npm run build:electron && node scripts/test-multiplayer-live.mjs",

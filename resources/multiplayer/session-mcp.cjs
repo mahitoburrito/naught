@@ -9,7 +9,7 @@ function call(name, args) {
   validate(name, args);
   return new Promise((resolve, reject) => {
     const socket = net.connect('/tmp/openui-codex-runner.sock'); let buffer = '';
-    socket.setTimeout(25000, () => socket.destroy(new Error('OpenUI tool connection timed out')));
+    socket.setTimeout(100000, () => socket.destroy(new Error('OpenUI tool connection timed out')));
     socket.on('connect', () => socket.end(JSON.stringify({ action: 'openui-tool', nativeId: config.nativeId, generation: config.generation, name, args })));
     socket.on('data', part => { buffer += part; if (Buffer.byteLength(buffer) > 16384) socket.destroy(new Error('OpenUI tool reply too large')); });
     socket.on('error', reject);

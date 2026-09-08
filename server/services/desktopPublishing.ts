@@ -12,6 +12,19 @@ export async function publishFromDesktop(sync: NativeFileSync, account: Publishi
   return input.userId ? account.request(`/items/${id}/send`, "POST", { userId: input.userId, message: input.message ?? "" }) : account.request(`/items/${id}`, "GET");
 }
 
+/** A continued agent uses fixed, deadline-bound routes. The desktop rechecks
+ * its selected account/project before every step; the gateway rechecks the
+ * agent switch immediately before each mutation. No cookie reaches the agent. */
+export function publishFromAgentDesktop(sync: NativeFileSync, account: PublishingAccount, input: { path: string; kind: "file" | "folder"; userId: string; message?: string }, deadline: number, check: () => void | Promise<void>) {
+  return publishFromDesktop(sync, { origin: account.origin, request: async (path, method, body) => {
+    await check();
+    if (Date.now() >= deadline) throw new Error("OpenUI sharing request expired");
+    const route = path === "/native-publish-intents" ? "/agent-native-publish-intents" : path === "/items/register" ? "/items/agent-register" : /^\/items\/item-[a-f0-9-]{36}\/send$/.test(path) ? path.replace(/\/send$/, "/agent-send") : null;
+    if (!route || method !== "POST") throw new Error("Invalid agent publishing action");
+    return account.request(route, method, { ...body as object, agentDeadline: deadline });
+  } }, input);
+}
+
 /** A local agent uses its own revocable key, never the desktop's saved login. */
 export function agentPublishingAccount(origin: string, authorization: string): PublishingAccount {
   origin = syncOrigin(origin);

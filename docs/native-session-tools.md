@@ -1,15 +1,35 @@
 # OpenUI tools inside a continued chat
 
-The receiving Codex gets a fixed local MCP server with two tools:
-`openui_context` and `openui_send_session`. The first reports the original public
+The receiving Codex gets a fixed local MCP server with three tools:
+`openui_context`, `openui_send_session` and `openui_share`. The first reports the original public
 OpenUI session ID, native thread ID and container project path. The second sends
 that exact chat to a named member and uses the existing inbox notification.
-Neither tool accepts another session ID or exposes other chats, account keys,
+No tool accepts another session ID or exposes other chats, account keys,
 the host filesystem, or personal settings.
 
 Example: after moving an owned chat to your own desktop, say “send this to
 Mahit.” With agent sharing enabled, the chat is shared once and future replies
 keep syncing.
+
+For a named file or folder, `openui_share` publishes only that item from the
+runner's pinned local project. Example: Mahit says “send `plan.md` to Ash.”
+Ash gets the existing item preview and inbox notice. **Keep in sync** creates
+his local copy once. Later saved edits travel both ways, including offline
+catchup. A repeated send reuses that publication. A folder includes later
+regular files; a single file does not include its siblings.
+
+The native desktop maps relative paths and `/workspace/project` paths to its
+own chosen project. It refuses other absolute paths, traversal, symlink
+components, hard-linked files and existing private-path exclusions. Every
+publishing step checks the same account and active runner again. The gateway
+checks the live sharing switch and deadline at registration and sending. A
+timeout never silently retries; if preparation outlasts it, later registration
+or sending is refused. Already registered private items and received copies
+can remain. These checks do not detect secrets hidden in ordinary file text.
+
+Mahit can publish his own project file while Ash still owns their chat. That
+does not grant Mahit permission to invite people to Ash's chat or to publish
+files from Ash's desktop.
 
 The gateway supplies the authenticated prompt sender separately from the text.
 The device protocol checks this field; a caller cannot set it in the HTTP body.
@@ -19,17 +39,17 @@ then requires that sender to match its current account, checks the exact active
 runner binding/generation, and honors the account's Agent tools switch. The
 gateway checks the switch again at the final mutation and enforces ownership.
 
-The fixed server exposes only these two tool names. Their per-tool MCP
+The fixed server exposes only these three tool names. Their per-tool MCP
 approval setting is `approve`, because OpenUI performs the owner, sender and
 current Agent tools checks itself. This setting does not apply to any other MCP
 server or native command; the send tool is correctly marked as a write.
 Codex's [MCP configuration](https://learn.chatgpt.com/docs/extend/mcp) documents
-this per-tool control. The native initializer checks both tools loaded before
+this per-tool control. The native initializer checks all three tools loaded before
 reporting ready.
 
 The container has no OpenUI login key. Its fixed MCP process uses the existing
 private Unix socket; native agent shell commands are denied that socket and
-the saved runner config. Only two named calls cross it. The native tool queues
+the saved runner config. Only these named calls cross it. The native tool queues
 a bounded request; the desktop claims it once and returns the result. A lost
 reply is reported as unconfirmed, with a direction to check Share before retrying.
 It never silently repeats an invitation.
@@ -41,10 +61,10 @@ it does not expose a dynamic-tool replacement field on resume. The
 describe restoring saved threads and required MCP startup. No new chat or
 summary substitutes for the original history.
 
-Current scope: sharing must be requested by the signed-in owner on the active
+Current scope: sharing must be requested by the signed-in person on the active
 desktop. An owner prompting a runner on someone else's desktop cannot borrow
-that desktop's identity; their existing UI Share still works. File publishing,
-arbitrary account tools and a gateway-issued permission for that remote-owner
+that desktop's identity; their existing UI Share still works. Arbitrary
+account tools and a gateway-issued permission for that remote-owner
 case remain additional work. Claude and legacy host PTYs use separate paths.
 
 Probe context: the first search returned other applications. The more specific

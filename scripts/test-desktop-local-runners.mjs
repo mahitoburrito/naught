@@ -11,6 +11,7 @@ import { DesktopLocalRunners } from '../dist/electron/server/services/desktopLoc
 import { NativeCodexLogin } from '../dist/electron/server/services/nativeCodexLogin.js';
 import { MultiplayerSandbox } from '../dist/electron/server/services/multiplayerSandbox.js';
 import { NativeFileSync } from '../dist/electron/server/services/nativeFileSync.js';
+import { publishFromAgentDesktop } from '../dist/electron/server/services/desktopPublishing.js';
 import { startMultiplayer } from '../dist/electron/server/multiplayer.js';
 import { SeedRPC, offline } from './fixtures/native-sign-in.mjs';
 import { sessionToolModel } from './fixtures/native-session-tools.mjs';
@@ -126,6 +127,63 @@ test('account changes during the native folder picker cancel setup; private chat
 });
 
 const binary = process.env.OPENUI_TEST_SYNCTHING_BINARY;
+test('a continued native agent shares only its chosen item and keeps saved edits syncing both ways', { timeout: 300000, skip: !binary && 'Set OPENUI_TEST_SYNCTHING_BINARY to a verified engine' }, async t => {
+  const nativeSync = { binary: async () => binary, transport: { loopbackOnly: true, peerAddresses: {} } };
+  const f = await fixture(t, true, nativeSync); let publisher, receiver, seed;
+  try {
+    const manager = account => new NativeFileSync({ ...nativeSync, directory: join(f.root, account.user.username + '-sync'), incomingDirectory: join(f.root, account.user.username + '-kept'), notify() {}, openLocal: async () => {}, openBrowser: async url => {
+      const id = new URLSearchParams(new URL(url).hash.slice(1)).get('connect'); assert.equal((await f.api(account, `/device-pairing/${id}/approve`, 'POST')).status, 200);
+    } });
+    publisher = manager(f.mahit); receiver = manager(f.ash);
+    await f.sandbox.create(f.sessionId, prefs); await installFakeLogin(f.sessionId, 'source-file-fixture'); await offline(f.sessionId, 'Keep the original chat while sharing project files.');
+    seed = new SeedRPC(f.sessionId); await seed.initialize();
+    const started = await seed.request('thread/start', { cwd: '/workspace', modelProvider: provider.id, config: { [`model_providers.${provider.id}`]: provider.settings }, sandbox: 'workspace-write', approvalPolicy: 'never' });
+    const turn = await seed.request('turn/start', { threadId: started.thread.id, input: [{ type: 'text', text: 'Our original conversation.' }] });
+    await until(() => seed.events.some(e => e.method === 'turn/completed' && e.params.turn.id === turn.turn.id), 'Seed file chat'); await seed.close(); seed = undefined;
+    const action = (path, kind = 'file') => ({ name: 'openui_share', args: { with: 'ash', path, kind } });
+    const actions = { OFF: action('plan.md'), GUEST: action('plan.md'), OUTSIDE: action('/etc/passwd'), FILE: action('plan.md'), FOLDER: action('/workspace/project/docs', 'folder'), REPEAT: action('plan.md') };
+    const mahit = await f.desktop(f.mahit, { publishItem: (account, input, deadline, check) => publishFromAgentDesktop(publisher, account, input, deadline, check), afterCreateWorkspace: async id => { f.ids.add(id); await sessionToolModel(id, actions); } });
+    await writeFile(join(mahit.project, 'private.md'), 'A sibling stays private'); await mkdir(join(mahit.project, 'docs')); await writeFile(join(mahit.project, 'docs', 'one.md'), 'First doc'); await writeFile(join(mahit.project, 'docs', '.env'), 'Excluded fake secret');
+    await complete(mahit); const binding = f.gateway.runners.binding(f.sessionId);
+    const prompt = async (user, marker) => {
+      assert.equal((await f.api(user, `/sessions/${f.sessionId}/prompt`, 'POST', { text: `CASE_${marker} Send the selected file to Ash and keep it syncing.` })).status, 200);
+      await until(async () => { const m = (await f.api(f.mahit, `/sessions/${f.sessionId}/messages`)).data; return !m.working && m.messages?.some(x => x.text === `Finished ${marker}`); }, `File MCP turn ${marker}`, 120000);
+      const requests = (await run(binding.runnerId, ['cat', '/tmp/tool-model-requests.jsonl'])).split('\n').map(JSON.parse);
+      return JSON.stringify(requests.flatMap(r => r.input).filter(i => i.type === 'function_call_output' && i.call_id === `share_${marker}`).at(-1));
+    };
+    assert.match(await prompt(f.mahit, 'OFF'), /off in Agent tools/);
+    assert.equal((await f.api(f.mahit, '/automation', 'POST', { scopes: ['share'] })).status, 201);
+    assert.match(await prompt(f.ash, 'GUEST'), /another person's sharing rights/);
+    assert.match(await prompt(f.mahit, 'OUTSIDE'), /inside this chat/);
+    assert.equal(Object.keys(f.gateway.store.state.items || {}).length, 0);
+    const shared = await prompt(f.mahit, 'FILE'); assert.match(shared, /notificationId/); assert.match(shared, /ongoing/);
+    const itemId = shared.match(/item-[a-f0-9-]{36}/)?.[0]; assert.ok(itemId);
+    assert.equal(f.gateway.store.state.items[itemId].userId, f.mahit.user.id, 'receiving a chat does not stop Mahit from sharing his own chosen file');
+    assert.ok((await f.api(f.ash, '/notifications')).data.some(n => n.sessionId === itemId));
+    const received = await receiver.keep({ origin: f.origin, id: itemId });
+    const content = path => readFile(path, 'utf8').catch(() => null);
+    await until(async () => await content(received) === "Only mahit's project", 'Shared file did not arrive', 40000);
+    const { dirname } = await import('node:path'); assert.equal(await content(join(dirname(received), 'private.md')), null, 'a single file never shares its sibling');
+    await writeFile(join(mahit.project, 'plan.md'), 'Mahit saved later');
+    await until(async () => await content(received) === 'Mahit saved later', 'Later publisher edit did not arrive', 30000);
+    await writeFile(received, 'Ash edited his local copy');
+    await until(async () => await content(join(mahit.project, 'plan.md')) === 'Ash edited his local copy', 'Recipient edit did not return', 30000);
+    const repeated = await prompt(f.mahit, 'REPEAT'); assert.ok(repeated.includes(itemId)); assert.equal(Object.keys(f.gateway.store.state.items).length, 1, 'a repeated send reuses the ongoing file binding');
+    const folderResult = await prompt(f.mahit, 'FOLDER'); assert.match(folderResult, /notificationId/);
+    const folderId = folderResult.match(/item-[a-f0-9-]{36}/)?.[0], folder = await receiver.keep({ origin: f.origin, id: folderId });
+    await until(async () => await content(join(folder, 'one.md')) === 'First doc', 'Folder did not arrive', 40000);
+    assert.equal(await content(join(folder, '.env')), null);
+    await writeFile(join(mahit.project, 'docs', 'later.md'), 'Added after sharing');
+    await until(async () => await content(join(folder, 'later.md')) === 'Added after sharing', 'Later folder addition did not sync', 30000);
+    await receiver.stop(); await writeFile(join(mahit.project, 'plan.md'), 'Saved while Ash was offline');
+    receiver = manager(f.ash); await receiver.restore();
+    await until(async () => await content(received) === 'Saved while Ash was offline', 'Offline file did not catch up', 40000);
+    const requests = await run(binding.runnerId, ['cat', '/tmp/tool-model-requests.jsonl']);
+    assert.ok(requests.includes(started.thread.id) && requests.includes(f.sessionId));
+    assert.ok(!requests.includes(mahit.project) && !requests.includes(f.mahit.token) && !requests.includes(f.ash.token), 'the model sees no host path or OpenUI login');
+    if (process.env.OPENUI_NATIVE_FILE_TOOLS_EVIDENCE) await writeFile(process.env.OPENUI_NATIVE_FILE_TOOLS_EVIDENCE, JSON.stringify({ passed: true, sessionId: f.sessionId, nativeId: started.thread.id, itemId, folderId, checks: ['real resumed Codex MCP publishes selected file', 'Mahit owns his file while Ash owns the chat', 'agent switch and prompt actor enforced', 'host paths rejected', 'one file excludes siblings', 'inbox notification', 'later edits both ways', 'repeat reuses binding', 'folder additions sync automatically', 'secret path excluded', 'offline catchup', 'host paths and login tokens absent from model'], physicalDevices: 1, provider: 'scripted loopback model; fake login; no paid requests' }, null, 2));
+  } finally { await seed?.close(); await publisher?.stop(); await receiver?.stop(); }
+});
 test('native resumed chat tools keep the public identity and refuse guest or disabled sharing', { timeout: 180000 }, async t => {
   const f = await fixture(t, true); let seed;
   try {

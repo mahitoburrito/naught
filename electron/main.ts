@@ -4,6 +4,7 @@ import { hostname } from "os";
 import { existsSync, readFileSync, lstatSync } from "fs";
 import { startServer, configureNativeFileSync, configureDesktopConnections, localMultiplayerOrigin } from "../server/index";
 import { DesktopLocalRunners } from "../server/services/desktopLocalRunners";
+import { publishFromAgentDesktop } from "../server/services/desktopPublishing";
 import { NativeFileSync, parseKeepLink, type KeepRequest } from "../server/services/nativeFileSync";
 import { DesktopConnections, parseDesktopOpenLink, type DesktopOpenRequest } from "../server/services/desktopConnections";
 import { getActiveSessionCount } from "../server/services/sessionManager";
@@ -203,6 +204,10 @@ app.whenReady().then(async () => {
     directory: process.env.OPENUI_RUNNERS_DIR || join(app.getPath("home"), ".openui-runners"),
     name: hostname().replace(/\.local$/, "").slice(0, 100),
     syncedItems: () => fileSync?.items() || [],
+    publishItem: (account, input, deadline, check) => {
+      if (!fileSync) throw new Error("File sync is starting. Try again shortly.");
+      return publishFromAgentDesktop(fileSync, account, input, deadline, check);
+    },
     chooseFolder: async chat => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
       const result = await dialog.showOpenDialog(mainWindow, { title: `Run ${chat.name} here`, buttonLabel: "Use this folder", defaultPath: chat.suggestedPath, properties: ["openDirectory"], message: "People in this chat can ask its agent to read and edit this folder. Choose only the project you want to use." });

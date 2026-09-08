@@ -252,7 +252,11 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!local) throw new MultiplayerError("Local sync is not enabled on this host", 503);
     return c.json({ id, origin: local.origin });
   });
-  app.post("/api/multiplayer/native-publish-intents", async c => {
+  function agentShare(user: MultiplayerUser, deadline?: unknown, required = false) {
+    if (!Object.values(store.state.automation || {}).some(record => record.userId === user.id && record.expiresAt > Date.now() && record.scopes.includes("share"))) throw new MultiplayerError("Sharing is off in Agent tools", 403);
+    if ((required || deadline !== undefined) && (typeof deadline !== "number" || !Number.isSafeInteger(deadline) || deadline <= Date.now() || deadline > Date.now() + 120000)) throw new MultiplayerError("This sharing request expired. Check Shared before trying again.", 409);
+  }
+  for (const route of ["/api/multiplayer/native-publish-intents", "/api/multiplayer/agent-native-publish-intents"]) app.post(route, async c => {
     const input = await c.req.json(), user = c.get("user");
     if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
     if (!options.nativeSync) throw new MultiplayerError("File sync is not enabled on this host", 503);
@@ -262,15 +266,25 @@ export async function startMultiplayer(options: { port?: number; directory?: str
       if (!recipient || recipient.disabled || recipient.id === user.id) throw new MultiplayerError("Choose another workspace member");
     }
     textField(input.message ?? "", "sharing note", 8000, false);
+    if (c.req.path.endsWith("/agent-native-publish-intents")) agentShare(user, input.agentDeadline, true);
     return c.json({ userId: user.id });
   });
-  app.post("/api/multiplayer/items/register", async c => {
-    const input = await c.req.json(), user = c.get("user");
+  for (const route of ["/api/multiplayer/items/register", "/api/multiplayer/items/agent-register"]) app.post(route, async c => {
+    const body = await c.req.json(), user = c.get("user");
     if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
     if (!options.nativeSync) throw new MultiplayerError("File sync is not enabled on this host", 503);
-    if (!input || Object.keys(input).some(key => !["publicationId", "name", "kind", "deviceId"].includes(key))) throw new MultiplayerError("Register only a name, kind and connected computer");
+    const agent = c.req.path.endsWith("/agent-register");
+    if (agent) agentShare(user, body?.agentDeadline, true);
+    const { agentDeadline, ...input } = body || {};
+    if (!body || (!agent && agentDeadline !== undefined) || Object.keys(input).some(key => !["publicationId", "name", "kind", "deviceId"].includes(key))) throw new MultiplayerError("Register only a name, kind and connected computer");
     if (!devices.ownsTransport(user, input.deviceId)) throw new MultiplayerError("Connect your own computer before sharing files", 403);
     return c.json(items.metadata(user, items.register(user, input)), 201);
+  });
+  app.post("/api/multiplayer/items/:id/agent-send", async c => {
+    const input = await c.req.json(), user = c.get("user");
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
+    agentShare(user, input.agentDeadline, true);
+    return c.json(items.share(user, c.req.param("id"), input.userId, input.message ?? ""));
   });
   app.get("/api/multiplayer/device-pairing/:id", c => c.json(devices.preview(c.get("user"), c.req.param("id"))));
   app.post("/api/multiplayer/device-pairing/:id/approve", c => c.json(devices.approve(c.get("user"), c.req.param("id"))));
@@ -384,6 +398,7 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.post("/api/multiplayer/sessions/:id/agent-send", async c => {
     const input = await c.req.json(), user = c.get("user");
     if (!c.get("authenticated")() || !Object.values(store.state.automation || {}).some(record => record.userId === user.id && record.expiresAt > Date.now() && record.scopes.includes("share"))) throw new MultiplayerError("Sending sessions is off in Agent tools", 403);
+    agentShare(user, input.agentDeadline);
     return c.json(shareSession(user, c.req.param("id"), textField(input.userId, "recipient", 100), "prompt", input.message ?? ""));
   });
   app.post("/api/multiplayer/local-sessions/:localId/share", async c => {

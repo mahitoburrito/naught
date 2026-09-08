@@ -34,7 +34,7 @@ export interface CodexRunnerHostOptions {
    * incoming project. The returned path is inside this isolated container. */
   prepareWorkspace: (runnerId: string, checkpoint: CodexCheckpoint) => Promise<{ cwd: string }>;
   toolsAvailable?: () => boolean;
-  sessionTool?: (input: { sessionId: string; runnerId: string; generation: number; actorId: string; name: string; args: unknown }) => Promise<unknown>;
+  sessionTool?: (input: { sessionId: string; runnerId: string; generation: number; actorId: string; name: string; args: unknown; expiresAt?: number }) => Promise<unknown>;
 }
 
 /** Real local Docker adapter. Its private journal is owned by one desktop
@@ -288,9 +288,9 @@ export class CodexRunnerHost implements SessionRunnerHost {
         const calls = await this.service(record, "tool-claim");
         if (!Array.isArray(calls) || calls.length > 8 || Buffer.byteLength(JSON.stringify(calls)) > 32768) throw new Error("Invalid OpenUI tool requests");
         for (const call of calls) {
-          if (!call || !UUID.test(call.id) || !UUID.test(call.actorId) || call.name !== "openui_send_session") throw new Error("Invalid OpenUI tool request");
+          if (!call || !UUID.test(call.id) || !UUID.test(call.actorId) || !["openui_send_session", "openui_share"].includes(call.name)) throw new Error("Invalid OpenUI tool request");
           let reply;
-          try { reply = { ok: true, data: await this.options.sessionTool!({ sessionId: record.sessionId, runnerId: id, generation: record.generation, actorId: call.actorId, name: call.name, args: call.args }) }; }
+          try { reply = { ok: true, data: await this.options.sessionTool!({ sessionId: record.sessionId, runnerId: id, generation: record.generation, actorId: call.actorId, name: call.name, args: call.args, expiresAt: call.expiresAt }) }; }
           catch (error) { reply = { ok: false, error: error instanceof MultiplayerError ? error.message : "OpenUI could not confirm sharing. Check the Share panel before retrying." }; }
           // A claimed action is never repeated after an ambiguous connection.
           await this.service(record, "tool-finish", { id: call.id, reply });

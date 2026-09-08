@@ -30,6 +30,15 @@ test('an unconfirmed share is not replayed after losing the desktop reply', asyn
   assert.equal(tools.claim().length, 1); assert.equal(tools.claim().length, 0);
   await rejected; assert.equal(tools.pending.size, 0);
 });
+test('file tools use a checked sender and a fixed deadline, with no host capability arguments', async () => {
+  const tools = new SessionTools(config()), actor = randomUUID();
+  await assert.rejects(tools.call('openui_share', { path: 'plan.md', kind: 'file', with: 'mahit' }), /fresh prompt/);
+  tools.prompt(actor, false);
+  for (const extra of [{ sessionId: randomUUID() }, { accountId: actor }, { origin: 'https://example.com' }, { recursive: true }]) await assert.rejects(tools.call('openui_share', { path: 'plan.md', kind: 'file', with: 'mahit', ...extra }), /exact teammate/);
+  const before = Date.now(), result = tools.call('openui_share', { path: 'plan.md', kind: 'file', with: 'mahit' });
+  const [call] = tools.claim(); assert.equal(call.actorId, actor); assert.ok(call.expiresAt >= before + 90000 && call.expiresAt <= Date.now() + 90000);
+  tools.finish(call.id, { ok: true, data: { sync: 'ongoing' } }); assert.equal((await result).sync, 'ongoing');
+});
 test('instruction mount retry keeps the exact thread and permissions, after confirmed absence only', async () => {
   const error = new Error("Failed to initialize session: failed to load AGENTS.md instructions: bwrap: Can't remount readonly on /newroot/workspace/project/.agents");
   const params = { threadId: randomUUID(), permissions: 'openui_shared' }, calls = [];
