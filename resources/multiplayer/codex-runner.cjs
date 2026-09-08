@@ -34,7 +34,7 @@ async function serve() {
   const pending = new Map(), completed = new Set(); let sequence = 0, buffer = '', dead = false, activeTurn = null, version = 0, initialized = false, lastError = '', submitting = 0;
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(process.env.OPENUI_PROXY_IP || '')) throw new Error('Runner proxy is missing');
   const proxy = `http://${process.env.OPENUI_PROXY_IP}:8080`;
-  const toolArgs = config.sessionId ? ['-c', 'mcp_servers.openui_session={command="node",args=["/opt/openui/session-mcp.cjs"],required=true,tool_timeout_sec=110,enabled_tools=["openui_context","openui_send_session","openui_share"],tools={openui_context={approval_mode="approve"},openui_send_session={approval_mode="approve"},openui_share={approval_mode="approve"}}}'] : [];
+  const toolArgs = config.sessionId ? ['-c', 'mcp_servers.openui_session={command="node",args=["/opt/openui/session-mcp.cjs"],required=true,tool_timeout_sec=110,enabled_tools=["openui_context","openui_send_session","openui_share","openui_keep_local","openui_local_items"],tools={openui_context={approval_mode="approve"},openui_send_session={approval_mode="approve"},openui_share={approval_mode="approve"},openui_keep_local={approval_mode="approve"},openui_local_items={approval_mode="approve"}}}'] : [];
   const child = spawn('codex', ['app-server', ...permissions.args(), ...toolArgs, '--listen', 'stdio://'], { cwd, env: { ...process.env, HOME: '/home/node', CODEX_HOME: '/home/node/.codex', HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, NO_PROXY: 'localhost,127.0.0.1' }, stdio: ['pipe', 'pipe', 'ignore'] });
   const fail = message => { dead = true; lastError ||= message; for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error(message)); } pending.clear(); };
   child.on('error', () => fail('Codex could not start'));
@@ -76,7 +76,7 @@ async function serve() {
       if (!account.account) throw new Error('Sign into Codex on the receiving computer first');
     }
     const provider = config.provider ? { modelProvider: config.provider.id, config: { [`model_providers.${config.provider.id}`]: config.provider.settings } } : { modelProvider: 'openai' };
-    const mcp = config.sessionId ? { 'mcp_servers.openui_session': { command: 'node', args: ['/opt/openui/session-mcp.cjs'], required: true, tool_timeout_sec: 110, enabled_tools: ['openui_context', 'openui_send_session', 'openui_share'], tools: { openui_context: { approval_mode: 'approve' }, openui_send_session: { approval_mode: 'approve' }, openui_share: { approval_mode: 'approve' } } } } : {};
+    const mcp = config.sessionId ? { 'mcp_servers.openui_session': { command: 'node', args: ['/opt/openui/session-mcp.cjs'], required: true, tool_timeout_sec: 110, enabled_tools: ['openui_context', 'openui_send_session', 'openui_share', 'openui_keep_local', 'openui_local_items'], tools: { openui_context: { approval_mode: 'approve' }, openui_send_session: { approval_mode: 'approve' }, openui_share: { approval_mode: 'approve' }, openui_keep_local: { approval_mode: 'approve' }, openui_local_items: { approval_mode: 'approve' } } } } : {};
     const resumed = await permissions.resume(rpc, { ...provider, config: { ...provider.config, ...permissions.config(), ...mcp }, ...(config.model ? { model: config.model } : {}), threadId: config.nativeId, path: config.path, cwd, runtimeWorkspaceRoots: [cwd], permissions: permissions.PROFILE, approvalPolicy: 'never', excludeTurns: true });
     if (resumed.thread.id !== config.nativeId || resumed.cwd !== cwd || resumed.modelProvider !== (config.provider?.id || 'openai')) throw new Error('Codex resumed a different native session or provider');
     if (resumed.activePermissionProfile?.id !== permissions.PROFILE || resumed.approvalPolicy !== 'never') throw new Error('Codex did not enforce the shared-session permission profile');
@@ -85,7 +85,7 @@ async function serve() {
     if (config.sessionId) {
       const inventory = await rpc('mcpServerStatus/list', { threadId: config.nativeId, limit: 100 });
       const server = inventory.data.find(item => item.name === 'openui_session');
-      if (!server?.tools?.openui_context || !server.tools.openui_send_session || !server.tools.openui_share) throw new Error('OpenUI session tools did not load: ' + JSON.stringify(inventory.data.map(item => ({ name: item.name, tools: Object.keys(item.tools || {}), state: item.runtimeStatus }))));
+      if (!server?.tools?.openui_context || !server.tools.openui_send_session || !server.tools.openui_share || !server.tools.openui_keep_local || !server.tools.openui_local_items) throw new Error('OpenUI session tools did not load: ' + JSON.stringify(inventory.data.map(item => ({ name: item.name, tools: Object.keys(item.tools || {}), state: item.runtimeStatus }))));
     }
     initialized = true;
   })().catch(error => { lastError = error.message; child.kill('SIGTERM'); throw error; });

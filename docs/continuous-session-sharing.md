@@ -48,6 +48,10 @@ The continued native Codex can also start this connection: “send `plan.md` to
 Ash” uses `openui_share` from Mahit's chosen project. His file stays connected
 after the first send. Chat sharing uses `openui_send_session` and keeps its
 separate owner check. No second interface or repeated export is involved.
+The recipient can say “keep Ash's `plan.md` here.” `openui_keep_local` makes a
+fresh copy inside the current chosen project, where the same agent can edit it;
+`openui_local_items` reports its usable project path. No extra Keep click is
+needed when the account's Read and Manage agent actions are enabled.
 
 ## The experience
 

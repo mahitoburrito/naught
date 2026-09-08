@@ -252,6 +252,16 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (!local) throw new MultiplayerError("Local sync is not enabled on this host", 503);
     return c.json({ id, origin: local.origin });
   });
+  app.post("/api/multiplayer/agent-native-copy-intents", async c => {
+    const input = await c.req.json(), user = c.get("user");
+    if (!c.get("authenticated")()) throw new MultiplayerError("Please sign in", 401);
+    if (!Object.values(store.state.automation || {}).some(record => record.userId === user.id && record.expiresAt > Date.now() && record.scopes.includes("manage"))) throw new MultiplayerError("Keeping local files is off in Agent tools", 403);
+    const deadline = input?.agentDeadline;
+    if (!Number.isSafeInteger(deadline) || deadline <= Date.now() || deadline > Date.now() + 120000) throw new MultiplayerError("This local-copy request expired. Check your local items before retrying.", 409);
+    const item = items.get(user, input.id);
+    if (!items.localSync?.(input.id)) throw new MultiplayerError("Local sync is not enabled on this host", 503);
+    return c.json({ id: input.id, name: item.name, kind: item.kind });
+  });
   function agentShare(user: MultiplayerUser, deadline?: unknown, required = false) {
     if (!Object.values(store.state.automation || {}).some(record => record.userId === user.id && record.expiresAt > Date.now() && record.scopes.includes("share"))) throw new MultiplayerError("Sharing is off in Agent tools", 403);
     if ((required || deadline !== undefined) && (typeof deadline !== "number" || !Number.isSafeInteger(deadline) || deadline <= Date.now() || deadline > Date.now() + 120000)) throw new MultiplayerError("This sharing request expired. Check Shared before trying again.", 409);

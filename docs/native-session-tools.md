@@ -1,7 +1,8 @@
 # OpenUI tools inside a continued chat
 
-The receiving Codex gets a fixed local MCP server with three tools:
-`openui_context`, `openui_send_session` and `openui_share`. The first reports the original public
+The receiving Codex gets a fixed local MCP server with five tools:
+`openui_context`, `openui_send_session`, `openui_share`, `openui_keep_local` and
+`openui_local_items`. The first reports the original public
 OpenUI session ID, native thread ID and container project path. The second sends
 that exact chat to a named member and uses the existing inbox notification.
 No tool accepts another session ID or exposes other chats, account keys,
@@ -17,6 +18,12 @@ Ash gets the existing item preview and inbox notice. **Keep in sync** creates
 his local copy once. Later saved edits travel both ways, including offline
 catchup. A repeated send reuses that publication. A folder includes later
 regular files; a single file does not include its siblings.
+
+The receiving agent can do the Keep step too: “keep Ash's `plan.md` here.”
+`openui_keep_local` creates a fresh folder inside its already chosen project,
+then `openui_local_items` provides a project path the same native agent can use.
+No extra project choice, chat move or file window is needed. Read and Manage
+remain separate Agent tools permissions. See [agent local copies](agent-local-copies.md).
 
 The native desktop maps relative paths and `/workspace/project` paths to its
 own chosen project. It refuses other absolute paths, traversal, symlink
@@ -39,12 +46,12 @@ then requires that sender to match its current account, checks the exact active
 runner binding/generation, and honors the account's Agent tools switch. The
 gateway checks the switch again at the final mutation and enforces ownership.
 
-The fixed server exposes only these three tool names. Their per-tool MCP
+The fixed server exposes only these five tool names. Their per-tool MCP
 approval setting is `approve`, because OpenUI performs the owner, sender and
 current Agent tools checks itself. This setting does not apply to any other MCP
 server or native command; the send tool is correctly marked as a write.
 Codex's [MCP configuration](https://learn.chatgpt.com/docs/extend/mcp) documents
-this per-tool control. The native initializer checks all three tools loaded before
+this per-tool control. The native initializer checks all five tools loaded before
 reporting ready.
 
 The container has no OpenUI login key. Its fixed MCP process uses the existing

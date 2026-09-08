@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "fs";
-import { basename, dirname, join } from "path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "fs";
+import { basename, dirname, join, relative, sep, isAbsolute } from "path";
 import { SyncthingRuntime, type SyncthingOptions } from "./syncthingRuntime";
 import { SharedFileBridge, type BridgeStatus } from "./sharedFileBridge";
 import type { SyncFolder } from "./multiplayerDevices";
@@ -76,13 +76,22 @@ export class SharedSyncClient {
     }
     throw new Error("Connection link expired. Try again.");
   }
-  async keep(id: string, localPath?: string) {
+  async keep(id: string, localPath?: string, destination?: { directory: string; check: () => Promise<void> }) {
     if (!/^item-[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid shared item");
+    if (destination) { if (localPath) throw new Error("Choose one copy destination"); await destination.check(); }
     await this.request(`/device-sync/items/${id}`, "POST");
     const plan = await this.request("/device-sync/plan");
     const folder: SyncFolder | undefined = plan.folders.find((folder: SyncFolder) => folder.id === id);
     if (!folder) throw new Error("This item is no longer shared");
-    if (this.state.bindings[id]) return this.localPath(this.state.bindings[id]);
+    if (destination) await destination.check();
+    if (this.state.bindings[id]) {
+      const existing = this.localPath(this.state.bindings[id]);
+      if (destination) {
+        const path = relative(destination.directory, existing);
+        if (path === ".." || path.startsWith(".." + sep) || isAbsolute(path)) throw new Error("This item is already kept outside this chat's project. Use Run here to choose that copy; its current sync stays connected.");
+      }
+      return existing;
+    }
     if (!folder.name || basename(folder.name) !== folder.name || folder.name.includes("\\") || /[\x00-\x1f]/.test(folder.name)) throw new Error("Invalid shared name");
     let localRoot: string, onlyFile: string | undefined;
     if (localPath) {
@@ -93,12 +102,13 @@ export class SharedSyncClient {
         localRoot = dirname(canonical); onlyFile = folder.name;
       } else { if (!lstatSync(canonical).isDirectory()) throw new Error("Choose a local folder"); localRoot = canonical; }
     } else {
-      mkdirSync(this.options.incomingDirectory, { recursive: true, mode: 0o700 });
+      const incoming = destination?.directory || this.options.incomingDirectory;
+      if (!destination) mkdirSync(incoming, { recursive: true, mode: 0o700 });
       // Never reuse a pre-existing folder: that could silently adopt unrelated
       // files, even if somebody guessed the incoming item's name.
       const safe = folder.name.replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 80);
-      localRoot = join(realpathSync(this.options.incomingDirectory), `${safe}-${id.slice(5, 13)}`);
-      mkdirSync(localRoot, { mode: 0o700 });
+      if (destination) localRoot = mkdtempSync(join(realpathSync(incoming), `${safe}-`));
+      else { localRoot = join(realpathSync(incoming), `${safe}-${id.slice(5, 13)}`); mkdirSync(localRoot, { mode: 0o700 }); }
       if (folder.kind === "file") onlyFile = folder.name;
     }
     const binding: Binding = { id, name: folder.name, kind: folder.kind, localRoot, onlyFile };

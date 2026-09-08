@@ -7,6 +7,18 @@ import { randomUUID } from 'node:crypto';
 import { selectedProjectItem } from '../dist/electron/server/services/localRunnerProjects.js';
 import { publishFromAgentDesktop } from '../dist/electron/server/services/desktopPublishing.js';
 import { startMultiplayer } from '../dist/electron/server/multiplayer.js';
+import { nativeToolPage } from '../dist/electron/server/services/nativeToolPage.js';
+
+test('large local item lists stay within the tool reply limit without losing or repeating entries', () => {
+  const items = Array.from({ length: 100 }, () => ({ id: `item-${randomUUID()}`, path: '/workspace/project/' + 'a'.repeat(1100) })), seen = []; let cursor;
+  do {
+    const page = nativeToolPage(items, cursor); assert.ok(Buffer.byteLength(JSON.stringify(page)) < 6500); assert.ok(page.items.length <= 10);
+    seen.push(...page.items.map(item => item.id)); cursor = page.nextCursor;
+  } while (cursor);
+  assert.equal(seen.length, items.length); assert.equal(new Set(seen).size, items.length); assert.deepEqual([...seen].sort(), items.map(item => item.id).sort());
+  assert.deepEqual(nativeToolPage([]), { items: [], nextCursor: null });
+  assert.throws(() => nativeToolPage(items, `item-${randomUUID()}`), /Start the list again/);
+});
 
 test('an agent can publish only a regular item inside its pinned chosen project', async t => {
   const root = await mkdtemp(join(tmpdir(), 'openui-project-paths-')); t.after(() => rm(root, { recursive: true, force: true }));
@@ -67,4 +79,12 @@ test('file sharing mutations enforce live agent permission, deadline, and the fi
   assert.equal(gateway.store.state.items[id].sharedWith[ash.user.id], 'prompt');
   gateway.store.issueAutomation(ash.user, ['share']);
   assert.equal((await call(ash, `/items/${id}/agent-send`, { ...body, userId: mahit.user.id })).status, 403, 'viewing the file does not transfer ownership');
+  const copy = { id, agentDeadline: Date.now() + 90000 };
+  assert.equal((await call(ash, '/agent-native-copy-intents', copy)).status, 403, 'sharing permission cannot make local copies');
+  gateway.store.issueAutomation(ash.user, ['read', 'manage']);
+  assert.equal((await call(ash, '/agent-native-copy-intents', copy)).status, 200);
+  assert.equal((await call(ash, '/agent-native-copy-intents', { ...copy, agentDeadline: Date.now() - 1 })).status, 409);
+  assert.equal((await call(ash, '/agent-native-copy-intents', { ...copy, id: `item-${randomUUID()}` })).status, 404);
+  gateway.store.revokeAutomation(ash.user.id);
+  assert.equal((await call(ash, '/agent-native-copy-intents', copy)).status, 403, 'a delayed local copy rechecks its live switch');
 });

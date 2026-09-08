@@ -39,6 +39,15 @@ test('file tools use a checked sender and a fixed deadline, with no host capabil
   const [call] = tools.claim(); assert.equal(call.actorId, actor); assert.ok(call.expiresAt >= before + 90000 && call.expiresAt <= Date.now() + 90000);
   tools.finish(call.id, { ok: true, data: { sync: 'ongoing' } }); assert.equal((await result).sync, 'ongoing');
 });
+test('keeping a copy accepts one item identity and cannot choose a host folder or account', async () => {
+  const tools = new SessionTools(config()), id = `item-${randomUUID()}`;
+  await assert.rejects(tools.call('openui_local_items', {}), /fresh prompt/);
+  tools.prompt(randomUUID(), false);
+  for (const args of [{}, { id, name: 'plan.md' }, { id, path: '/chosen' }, { id, origin: 'https://example.com' }, { name: '../plan.md' }, { name: 'plan.md', accountId: randomUUID() }]) await assert.rejects(tools.call('openui_keep_local', args), /exact shared item/);
+  const result = tools.call('openui_keep_local', { name: 'plan.md', from: 'mahit' }), [call] = tools.claim();
+  tools.finish(call.id, { ok: true, data: { path: '/workspace/project/plan-copy/plan.md' } });
+  assert.equal((await result).path, '/workspace/project/plan-copy/plan.md');
+});
 test('instruction mount retry keeps the exact thread and permissions, after confirmed absence only', async () => {
   const error = new Error("Failed to initialize session: failed to load AGENTS.md instructions: bwrap: Can't remount readonly on /newroot/workspace/project/.agents");
   const params = { threadId: randomUUID(), permissions: 'openui_shared' }, calls = [];

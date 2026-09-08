@@ -208,6 +208,10 @@ app.whenReady().then(async () => {
       if (!fileSync) throw new Error("File sync is starting. Try again shortly.");
       return publishFromAgentDesktop(fileSync, account, input, deadline, check);
     },
+    keepItem: (input, check) => {
+      if (!fileSync) throw new Error("File sync is starting. Try again shortly.");
+      return fileSync.keepInProject(input, check);
+    },
     chooseFolder: async chat => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
       const result = await dialog.showOpenDialog(mainWindow, { title: `Run ${chat.name} here`, buttonLabel: "Use this folder", defaultPath: chat.suggestedPath, properties: ["openDirectory"], message: "People in this chat can ask its agent to read and edit this folder. Choose only the project you want to use." });

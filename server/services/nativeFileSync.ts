@@ -5,6 +5,7 @@ import { join } from "path";
 import { ensureSyncthing } from "./syncthingInstall";
 import { SharedSyncClient, syncOrigin, type Publication } from "./sharedSyncClient";
 import { selectedItemPath } from "./sharedItems";
+import { checkLocalProject, type LocalProject } from "./localRunnerProjects";
 import type { MultiplayerDevices } from "./multiplayerDevices";
 import type { MultiplayerStore } from "./multiplayerStore";
 import type { SyncthingOptions } from "./syncthingRuntime";
@@ -120,12 +121,20 @@ export class NativeFileSync {
       } catch { /* An unavailable/expired connection does not prevent startup. */ }
     }
   }
-  keep(input: unknown): Promise<string> {
-    const request = parseKeepRequest(input), itemKey = `${request.origin}/${request.id}`;
+  keep(input: unknown): Promise<string> { return this.keepWith(input); }
+  /** Trusted native entry point only: neither web links nor renderer messages
+   * can choose a filesystem destination or supply this permission callback. */
+  keepInProject(input: KeepRequest & { userId: string; project: LocalProject }, check: () => Promise<void>) {
+    checkLocalProject(input.project);
+    return this.keepWith(input, { userId: input.userId, project: input.project, check });
+  }
+  private keepWith(input: unknown, target?: { userId: string; project: LocalProject; check: () => Promise<void> }): Promise<string> {
+    const request = parseKeepRequest(input), itemKey = `${request.origin}/${request.id}${target ? "/" + target.userId + "/" + target.project.path : ""}`;
     const existing = this.pending.get(itemKey); if (existing) return existing;
     const previous = this.queues.get(request.origin) || Promise.resolve();
     const operation = previous.catch(() => {}).then(async () => {
       if (this.stopped) throw new Error("OpenUI is closing");
+      if (target) { await target.check(); checkLocalProject(target.project); }
       this.announce({ state: "preparing", text: "Preparing file sync…" });
       const { key, client } = await this.client(request.origin);
       if (!client.connectionValid || client.authenticationEnded) {
@@ -133,7 +142,12 @@ export class NativeFileSync {
         this.announce({ state: "connecting", text: "Connect this computer in the browser once." });
         await client.pair(request.origin, hostname().split(".")[0] || "My computer", this.options.openBrowser, this.controller.signal);
       }
-      const path = await client.keep(request.id); client.start();
+      const destination = target ? { directory: target.project.path, check: async () => {
+        await target.check(); checkLocalProject(target.project);
+        if (this.stopped) throw new Error("OpenUI is closing");
+        if (client.connectionAccount?.userId !== target.userId) throw new Error("Connect file sync with this chat's own desktop account");
+      } } : undefined;
+      const path = await client.keep(request.id, undefined, destination); client.start();
       const item = client.keptItems().find(item => item.id === request.id)!;
       this.announce({ state: "syncing", text: `Keeping ${item.name} in sync…`, name: item.name, key });
       // A file may not have arrived yet. Don't open an empty path or claim that
@@ -145,7 +159,7 @@ export class NativeFileSync {
         if (!existsSync(path)) { const timer = setTimeout(openWhenReady, 1500); timer.unref(); this.opening.set(itemKey, timer); return; }
         this.opening.delete(itemKey);
         this.announce({ state: "ready", text: `${item.name} is kept on this computer. Saved edits sync both ways.`, name: item.name, path, key });
-        try { await this.options.openLocal(path); } catch { this.announce({ state: "error", text: "Your local copy is saved, but its window could not open.", path, key }); }
+        if (!target) try { await this.options.openLocal(path); } catch { this.announce({ state: "error", text: "Your local copy is saved, but its window could not open.", path, key }); }
       };
       clearTimeout(this.opening.get(itemKey)); await openWhenReady();
       return path;

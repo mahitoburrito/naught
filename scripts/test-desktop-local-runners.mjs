@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -14,7 +14,7 @@ import { NativeFileSync } from '../dist/electron/server/services/nativeFileSync.
 import { publishFromAgentDesktop } from '../dist/electron/server/services/desktopPublishing.js';
 import { startMultiplayer } from '../dist/electron/server/multiplayer.js';
 import { SeedRPC, offline } from './fixtures/native-sign-in.mjs';
-import { sessionToolModel } from './fixtures/native-session-tools.mjs';
+import { sessionToolModel, sessionToolOutput, sessionToolChecks } from './fixtures/native-session-tools.mjs';
 
 const exec = promisify(execFile), password = 'only disposable local runner accounts';
 const docker = async args => (await exec('docker', args, { timeout: 20000, maxBuffer: 2 * 1024 * 1024 })).stdout.trim();
@@ -127,6 +127,66 @@ test('account changes during the native folder picker cancel setup; private chat
 });
 
 const binary = process.env.OPENUI_TEST_SYNCTHING_BINARY;
+test('a continued native agent keeps a shared item inside its own project and edits that synced copy', { timeout: 300000, skip: !binary && 'Set OPENUI_TEST_SYNCTHING_BINARY to a verified engine' }, async t => {
+  const nativeSync = { binary: async () => binary, transport: { loopbackOnly: true, peerAddresses: {} } };
+  const f = await fixture(t, true, nativeSync); let manager, seed;
+  try {
+    const source = join(f.root, 'Ash files'); await mkdir(source); await writeFile(join(source, 'plan.md'), 'Ash shared this plan.'); await writeFile(join(source, 'private.md'), 'Private sibling');
+    const shared = await f.api(f.ash, '/items/publish', 'POST', { path: join(source, 'plan.md'), kind: 'file', userId: f.mahit.user.id }); assert.equal(shared.status, 200); const itemId = shared.data.id;
+    await writeFile(join(source, 'outside.md'), 'A copy kept outside the project');
+    const outsideShare = await f.api(f.ash, '/items/publish', 'POST', { path: join(source, 'outside.md'), kind: 'file', userId: f.mahit.user.id }); assert.equal(outsideShare.status, 200);
+    let opened = 0;
+    const options = { ...nativeSync, directory: join(f.root, 'native-keep'), incomingDirectory: join(f.root, 'default-kept'), notify() {}, openLocal: async () => { opened++; }, openBrowser: async url => {
+      const id = new URLSearchParams(new URL(url).hash.slice(1)).get('connect'); assert.equal((await f.api(f.mahit, `/device-pairing/${id}/approve`, 'POST')).status, 200);
+    } };
+    manager = new NativeFileSync(options);
+    await f.sandbox.create(f.sessionId, prefs); await installFakeLogin(f.sessionId, 'source-keep-fixture'); await offline(f.sessionId, 'Keep working in this exact chat.');
+    seed = new SeedRPC(f.sessionId); await seed.initialize();
+    const started = await seed.request('thread/start', { cwd: '/workspace', modelProvider: provider.id, config: { [`model_providers.${provider.id}`]: provider.settings }, sandbox: 'workspace-write', approvalPolicy: 'never' });
+    const turn = await seed.request('turn/start', { threadId: started.thread.id, input: [{ type: 'text', text: 'Keep our original chat.' }] });
+    await until(() => seed.events.some(e => e.method === 'turn/completed' && e.params.turn.id === turn.turn.id), 'Seed keep chat'); await seed.close(); seed = undefined;
+    const keep = args => ({ name: 'openui_keep_local', args });
+    const actions = { OFF: keep({ id: itemId }), GUEST: keep({ id: itemId }), KEEP: keep({ name: 'plan.md', from: 'ash' }), REPEAT: keep({ id: itemId }), LIST: { name: 'openui_local_items', args: {} }, LISTEND: { name: 'openui_local_items', args: { cursor: itemId } }, LISTAFTER: { name: 'openui_local_items', args: {} }, OUTSIDE: keep({ id: outsideShare.data.id }), AMBIG: keep({ name: 'plan.md' }), REVOKED: keep({ id: itemId }),
+      EDIT: { namespace: null, name: 'exec_command', args: { cmd: `node -e "const fs=require('fs');const d=fs.readdirSync('.').find(n=>n.startsWith('plan.md-'));if(!d)throw Error('No received copy');fs.appendFileSync(d+'/plan.md',' Edited by Mahit in the same native chat.');"`, workdir: '/workspace/project', yield_time_ms: 1000 } } };
+    let mahit;
+    mahit = await f.desktop(f.mahit, { keepItem: (input, check) => manager.keepInProject(input, check), syncedItems: () => [...manager.items(), { id: 'not-this-account', userId: f.ash.user.id, origin: f.origin, name: 'Private other account', kind: 'file', path: mahit?.project + '/private.md' }, { id: 'outside-project', userId: f.mahit.user.id, origin: f.origin, name: 'Outside project', kind: 'file', path: join(f.root, 'outside.md') }], afterCreateWorkspace: async id => { f.ids.add(id); await sessionToolModel(id, actions); } });
+    await complete(mahit); const binding = f.gateway.runners.binding(f.sessionId);
+    const prompt = async (account, marker) => {
+      assert.equal((await f.api(account, `/sessions/${f.sessionId}/prompt`, 'POST', { text: `CASE_${marker} Keep Ash's plan.md here and work on its synced copy.` })).status, 200);
+      await until(async () => { const m = (await f.api(f.mahit, `/sessions/${f.sessionId}/messages`)).data; return !m.working && m.messages?.some(x => x.text === `Finished ${marker}`); }, `Native keep turn ${marker}`, 120000);
+      return JSON.stringify(await sessionToolOutput(binding.runnerId, marker));
+    };
+    assert.match(await prompt(f.mahit, 'OFF'), /off in Agent tools/); assert.equal(manager.items().length, 0);
+    assert.equal((await f.api(f.mahit, '/automation', 'POST', { scopes: ['read', 'manage'] })).status, 201);
+    assert.match(await prompt(f.ash, 'GUEST'), /another person's local files/); assert.equal(manager.items().length, 0);
+    const kept = await prompt(f.mahit, 'KEEP'); assert.ok(kept.includes('/workspace/project/plan.md-')); assert.match(kept, /ongoing/);
+    const copy = manager.items().find(item => item.id === itemId)?.path; assert.ok(copy?.startsWith(await realpath(mahit.project) + '/'));
+    const content = path => readFile(path, 'utf8').catch(() => null);
+    await until(async () => await content(copy) === 'Ash shared this plan.', 'Kept file did not arrive in chosen project', 40000);
+    assert.equal(await content(join(mahit.project, 'plan.md')), "Only mahit's project", 'the existing project file is not overwritten');
+    const { dirname } = await import('node:path'); assert.equal(await content(join(dirname(copy), 'private.md')), null);
+    const listed = await prompt(f.mahit, 'LIST'); assert.ok(listed.includes(itemId)); assert.ok(!listed.includes('not-this-account') && !listed.includes('outside-project'));
+    const end = await prompt(f.mahit, 'LISTEND'); assert.match(end, /nextCursor/); assert.ok(!end.includes(itemId), 'the final cursor returns no repeated entries');
+    const repeated = await prompt(f.mahit, 'REPEAT'); assert.ok(repeated.includes('/workspace/project/plan.md-')); assert.equal(manager.items().find(item => item.id === itemId).path, copy);
+    await prompt(f.mahit, 'EDIT');
+    await until(async () => (await content(join(source, 'plan.md')))?.includes('Edited by Mahit in the same native chat.'), 'Real native command did not edit the synced copy', 30000);
+    assert.equal(opened, 0, 'agent keeps do not open a new file pane');
+    const externalCopy = await manager.keep({ origin: f.origin, id: outsideShare.data.id });
+    await until(async () => await content(externalCopy) === 'A copy kept outside the project', 'Outside copy did not arrive', 40000);
+    assert.match(await prompt(f.mahit, 'OUTSIDE'), /already kept outside/);
+    assert.equal(manager.items().find(item => item.id === outsideShare.data.id).path, externalCopy);
+    const afterOutside = await prompt(f.mahit, 'LISTAFTER'); assert.ok(afterOutside.includes(itemId) && !afterOutside.includes(outsideShare.data.id));
+    const duplicate = join(f.root, 'Another plan'); await mkdir(duplicate); await writeFile(join(duplicate, 'plan.md'), 'Another same-name item');
+    assert.equal((await f.api(f.ash, '/items/publish', 'POST', { path: join(duplicate, 'plan.md'), kind: 'file', userId: f.mahit.user.id })).status, 200);
+    assert.match(await prompt(f.mahit, 'AMBIG'), /More than one shared item/);
+    await manager.stop(); await writeFile(join(source, 'plan.md'), 'Ash saved while Mahit was offline'); manager = new NativeFileSync(options); await manager.restore();
+    await until(async () => await content(copy) === 'Ash saved while Mahit was offline', 'Chosen-project copy did not restore or catch up', 40000);
+    assert.equal((await f.api(f.ash, `/items/${itemId}/shares/${f.mahit.user.id}`, 'DELETE')).status, 200);
+    assert.match(await prompt(f.mahit, 'REVOKED'), /no longer shared/);
+    assert.deepEqual(await sessionToolChecks(binding.runnerId, [started.thread.id, f.sessionId], [await realpath(mahit.project), f.ash.token, f.mahit.token]), { required: true, private: true });
+    if (process.env.OPENUI_NATIVE_KEEP_EVIDENCE) await writeFile(process.env.OPENUI_NATIVE_KEEP_EVIDENCE, JSON.stringify({ passed: true, sessionId: f.sessionId, nativeId: started.thread.id, itemId, checks: ['same native chat keeps item by name and owner', 'fresh copy inside pinned project', 'existing project file and private sibling preserved', 'real native command edits the copy and returns changes', 'repeat keeps same path', 'local list excludes other accounts and folders', 'existing outside copy is preserved and not silently rebound', 'agent copy does not open another file pane', 'agent scopes and prompt identity enforced', 'ambiguous name refused', 'copy survives helper restart and catches up', 'revoked item refused', 'host paths and login keys absent from model'], physicalDevices: 1, provider: 'scripted loopback model; disposable login; no paid requests' }, null, 2));
+  } finally { await seed?.close(); await manager?.stop(); }
+});
 test('a continued native agent shares only its chosen item and keeps saved edits syncing both ways', { timeout: 300000, skip: !binary && 'Set OPENUI_TEST_SYNCTHING_BINARY to a verified engine' }, async t => {
   const nativeSync = { binary: async () => binary, transport: { loopbackOnly: true, peerAddresses: {} } };
   const f = await fixture(t, true, nativeSync); let publisher, receiver, seed;

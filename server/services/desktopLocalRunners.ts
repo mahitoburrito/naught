@@ -1,12 +1,13 @@
 import { randomUUID } from "crypto";
 import { EventEmitter } from "events";
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "fs";
-import { basename, dirname, join } from "path";
+import { basename, dirname, join, relative, isAbsolute, sep } from "path";
 import { DesktopConnections } from "./desktopConnections";
 import { DesktopRunnerConnection } from "./desktopRunnerConnection";
 import { CodexRunnerHost, type CodexRunnerProvider } from "./codexRunnerHost";
-import { LocalRunnerProjects, LOCAL_PROJECT_CWD, selectedProjectItem } from "./localRunnerProjects";
+import { LocalRunnerProjects, LOCAL_PROJECT_CWD, selectedProjectItem, type LocalProject } from "./localRunnerProjects";
 import { type PublishingAccount } from "./desktopPublishing";
+import { nativeToolPage } from "./nativeToolPage";
 import { LocalCodexLogins } from "./localCodexLogins";
 import { NativeCodexLogin, type NativeLoginState } from "./nativeCodexLogin";
 import { MultiplayerSandbox } from "./multiplayerSandbox";
@@ -43,6 +44,7 @@ export class DesktopLocalRunners extends EventEmitter {
     chooseFolder: (chat: { id: string; name: string; suggestedPath?: string }) => Promise<string | undefined>;
     syncedItems?: () => SyncedProjectItem[];
     publishItem?: (account: PublishingAccount, input: { path: string; kind: "file" | "folder"; userId: string; message?: string }, deadline: number, check: () => Promise<void>) => Promise<any>;
+    keepItem?: (input: { origin: string; id: string; userId: string; project: LocalProject }, check: () => Promise<void>) => Promise<string>;
     openBrowser: (url: string) => Promise<void>;
     sandbox?: MultiplayerSandbox;
     provider?: CodexRunnerProvider;
@@ -68,7 +70,7 @@ export class DesktopLocalRunners extends EventEmitter {
       this.runtimes.set(identity.id, runtime);
       return new CodexRunnerHost({ ...identity, sandbox: this.sandbox, provider: options.provider,
         toolsAvailable: () => this.link.currentHost()?.hostId === identity.id,
-        sessionTool: input => this.shareFromRunner(runtime, input),
+        sessionTool: input => ["openui_keep_local", "openui_local_items"].includes(input.name) ? this.localItemsFromRunner(runtime, input) : this.shareFromRunner(runtime, input),
         createWorkspace: async (binding, _checkpoint, preferences) => {
           await this.sandbox.createForLocalProject(binding.runnerId, preferences, projects.plan(binding));
           await options.afterCreateWorkspace?.(binding.runnerId);
@@ -90,6 +92,69 @@ export class DesktopLocalRunners extends EventEmitter {
     return { sessionId: input.sessionId, accountId: input.accountId };
   }
   private key(origin: string, input: Input) { return `${origin}\n${input.accountId}\n${input.sessionId}`; }
+  private async localItemsFromRunner(runtime: Runtime, input: { sessionId: string; runnerId: string; generation: number; actorId: string; name: string; args: unknown; expiresAt?: number }) {
+    const keep = input.name === "openui_keep_local", args = input.args as { id?: string; name?: string; from?: string; cursor?: string };
+    if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(key => !(keep ? ["id", "name", "from"] : ["cursor"]).includes(key)) || !keep && args.cursor !== undefined && (typeof args.cursor !== "string" || !/^item-[a-f0-9-]{36}$/.test(args.cursor))) throw new MultiplayerError("Choose an exact shared item");
+    if (keep && ((args.id === undefined) === (args.name === undefined) || args.id !== undefined && (!/^item-[a-f0-9-]{36}$/.test(args.id) || args.from !== undefined) || args.name !== undefined && (typeof args.name !== "string" || !args.name.trim() || args.name.length > 255 || /[\\/\x00-\x1f\x7f]/.test(args.name)) || args.from !== undefined && (typeof args.from !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(args.from)))) throw new MultiplayerError("Choose one shared item ID or exact name, with its owner if needed");
+    const deadline = input.expiresAt, revision = this.revision, scope = keep ? "manage" : "read";
+    if (!Number.isSafeInteger(deadline) || deadline! <= Date.now() || deadline! > Date.now() + 120000) throw new MultiplayerError("This local-copy request expired. Check local items before retrying.", 409);
+    const current = () => {
+      const host = this.link.currentHost();
+      if (Date.now() >= deadline!) throw new MultiplayerError("This local-copy request expired. Check local items before retrying.", 409);
+      if (this.closed || revision !== this.revision || !host || host.hostId !== runtime.hostId || host.userId !== runtime.userId || host.origin !== runtime.origin) throw new MultiplayerError("Reconnect this chat's own OpenUI account", 403);
+      if (input.actorId !== runtime.userId) throw new MultiplayerError("This prompt cannot use another person's local files. Ask from this computer's own account.", 403);
+      if (runtime.projects.sessionForRunner(input.runnerId) !== input.sessionId) throw new MultiplayerError("This tool belongs to another chat", 403);
+    };
+    current(); const account = this.options.connections.publishingAccount();
+    const binding = async () => {
+      current(); const status = await account.request(`/sessions/${input.sessionId}/move`, "GET"); current();
+      if (status.state !== "active" || status.hostId !== runtime.hostId || status.runnerId !== input.runnerId || status.generation !== input.generation) throw new MultiplayerError("This chat has moved. Use its current runner.", 409);
+    };
+    await binding();
+    const scopes = await account.request("/automation", "GET"); current();
+    if (!Array.isArray(scopes) || !scopes.some(item => item.expiresAt > Date.now() && item.scopes?.includes(scope))) throw new MultiplayerError(`${keep ? "Keeping local files" : "Reading local items"} is off in Agent tools`, 403);
+    const project = runtime.projects.validate(input.runnerId);
+    const projectPath = (path: string) => {
+      const child = relative(project.path, path);
+      return child === ".." || child.startsWith(".." + sep) || isAbsolute(child) ? null : LOCAL_PROJECT_CWD + (child ? "/" + child.split(sep).join("/") : "");
+    };
+    const local = () => (this.options.syncedItems?.() || []).filter(item => item.origin === runtime.origin && item.userId === runtime.userId);
+    if (!keep) return { ...nativeToolPage(local().filter(item => projectPath(item.path)).map(item => ({ id: item.id, name: item.name, kind: item.kind, path: projectPath(item.path), syncState: item.syncState, exists: existsSync(item.path) })), args.cursor), instructions: "Use nextCursor for another page until it is null. These paths belong to this chat's chosen project. Sync connection is not a promise that every file has arrived." };
+    let id = args.id;
+    if (!id) {
+      let ownerId: string | undefined;
+      if (args.from) {
+        const members = await account.request("/members", "GET"); current();
+        const owner = members.filter((member: any) => member.id === args.from || member.username?.toLowerCase() === args.from!.toLowerCase());
+        if (owner.length !== 1) throw new MultiplayerError("Use an exact OpenUI username for the file owner");
+        ownerId = owner[0].id;
+      }
+      const items = await account.request("/items", "GET"); current();
+      const matches = items.filter((item: any) => item.name === args.name && (!ownerId || item.ownerId === ownerId));
+      if (matches.length !== 1) throw new MultiplayerError(matches.length ? "More than one shared item has that name. Name its owner or use its item ID." : "That item has not been shared with this account", 404);
+      id = matches[0].id;
+    }
+    const existing = local().find(item => item.id === id);
+    if (existing && !projectPath(existing.path)) throw new MultiplayerError("This item is already kept outside this chat's project. Use Run here to choose that copy; its current sync stays connected.", 409);
+    if (!this.options.keepItem) throw new MultiplayerError("Open this chat in the desktop app to keep local files", 503);
+    let selected: { name: string; kind: string } | undefined;
+    const check = async () => {
+      await binding();
+      try { selected = await account.request("/agent-native-copy-intents", "POST", { id, agentDeadline: deadline }); }
+      catch (error) {
+        const status = (error as { status?: number }).status;
+        if (status === 404) throw new MultiplayerError("This item is no longer shared with this account", 404);
+        if (status === 403) throw new MultiplayerError("Keeping local files is off in Agent tools", 403);
+        throw error;
+      }
+      current();
+      runtime.projects.validate(input.runnerId);
+    };
+    const path = await this.options.keepItem({ origin: runtime.origin, id: id!, userId: runtime.userId, project }, check);
+    current(); const nativePath = projectPath(path);
+    if (!nativePath) throw new MultiplayerError("The copy is outside this chat's chosen project", 409);
+    return { id, name: selected?.name, kind: selected?.kind, path: nativePath, exists: existsSync(path), sync: "ongoing", instructions: "This copy is inside the chosen project. Saved edits sync both ways. Files may still be arriving; check the needed file before using it. Repeating Keep reuses this copy." };
+  }
   private async shareFromRunner(runtime: Runtime, input: { sessionId: string; runnerId: string; generation: number; actorId: string; name: string; args: unknown; expiresAt?: number }) {
     const file = input.name === "openui_share", args = input.args as { with?: string; message?: string; path?: string; kind?: "file" | "folder" };
     if ((!file && input.name !== "openui_send_session") || !args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(key => !(file ? ["with", "message", "path", "kind"] : ["with", "message"]).includes(key)) || typeof args.with !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(args.with) || args.message !== undefined && (typeof args.message !== "string" || args.message.length > 1000 || /[\x00-\x08\x0b-\x1f\x7f]/.test(args.message))) throw new MultiplayerError("Choose an exact teammate for this chat");
