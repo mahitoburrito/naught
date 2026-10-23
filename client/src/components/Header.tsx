@@ -1,11 +1,11 @@
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useStore } from "../stores/useStore";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
+import { newAgentShortcutLabel, openNewAgentDialog } from "../utils/agentLauncher";
 
 export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
   const multiplayer = useMultiplayerUI();
   const {
-    setAddAgentModalOpen,
     sessions,
     launchCwd,
     addFocusedSession,
@@ -76,6 +76,7 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
   return (
     <header className="titlebar-drag pointer-events-none absolute inset-x-0 top-0 z-[60] flex h-12 items-center px-3">
       <div className={`flex min-w-0 items-center gap-2 ${isFullscreen ? "ml-1" : "ml-[82px]"}`}>
+        <span className="pane-wordmark">Pane</span>
         <button
           type="button"
           onClick={openModelTracking}
@@ -163,7 +164,8 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
           icon="add"
           label="New agent"
           interaction="rotate-quarter"
-          onClick={() => setAddAgentModalOpen(true)}
+          onClick={openNewAgentDialog}
+          title={`New agent (${newAgentShortcutLabel()})`}
           primary
         />
       </div>

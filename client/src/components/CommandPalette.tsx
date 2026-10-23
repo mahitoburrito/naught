@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useReactFlow } from "@xyflow/react";
 import { useStore } from "../stores/useStore";
 import { Codicon } from "./Codicon";
+import { CHAT_AGENTS, agentShortcutLabel, launchAgentChat, newAgentShortcutLabel, openNewAgentDialog } from "../utils/agentLauncher";
 import {
   buildTitleClusterCanvasLayout,
   fetchTitleClusterPlan,
@@ -272,11 +273,20 @@ export function CommandPalette() {
       {
         id: "new-agent",
         title: "New agent",
-        hint: "Start a Codex or Claude session",
+        hint: `${newAgentShortcutLabel()} · Choose an agent and folder`,
         icon: "add",
         surface: true,
-        run: () => setAddAgentModalOpen(true),
+        run: openNewAgentDialog,
       },
+      ...CHAT_AGENTS.map((agent): Command => ({
+        id: `new-${agent.id}-chat`,
+        title: `New ${agent.name} chat`,
+        hint: `${agentShortcutLabel(agent.shortcut)} · Start in the current folder`,
+        icon: "comment-discussion",
+        surface: true,
+        keywords: `spawn launch agent ${agent.id === "codex" ? "chatgpt openai" : "anthropic claude"}`,
+        run: async () => { await launchAgentChat(agent.id); },
+      })),
       {
         id: "go-to-session",
         title: "Go to session",

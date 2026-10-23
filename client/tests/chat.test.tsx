@@ -297,3 +297,19 @@ it("keeps the conversation when an unchanged transcript returns 304", async () =
   expect(result.current.messages[0].text).toBe("Saved answer");
   expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.headers).toEqual({ "If-None-Match": '"version-1"' });
 });
+
+it.each([['claude', 'Claude Code'], ['codex', 'Codex']])('uses the same composer and keyboard behavior for %s', async (agentId, agentName) => {
+  render(<SessionChat sessionId={`parity-${agentId}`} directory="/project" statusLabel="Ready" statusColor="green" agentId={agentId} agentName={agentName} agentColor="blue" autoFocus />);
+  await flush();
+  act(() => Socket.instances.at(-1)!.open());
+  const input = screen.getByRole('textbox', { name: `Message ${agentName}` });
+  expect(document.activeElement).toBe(input);
+  expect(screen.getByRole('heading', { name: 'What are we working on?' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Attach images' })).toBeTruthy();
+  fireEvent.change(input, { target: { value: 'Hello from Pane' } });
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+  fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+  expect(Socket.instances.at(-1)!.sent.filter(value => JSON.parse(value).type === 'chat-input')).toHaveLength(0);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(Socket.instances.at(-1)!.sent.filter(value => JSON.parse(value).type === 'chat-input')).toHaveLength(1);
+});

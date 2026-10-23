@@ -724,7 +724,7 @@ function GeneralTab({
             className="w-full px-3 py-2 rounded-md bg-canvas border border-border text-white text-sm placeholder-zinc-600 focus:outline-none focus:border-zinc-500 transition-colors resize-y min-h-[120px] font-mono leading-relaxed"
           />
           <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-600">
-            <span>Saved locally in OpenUI settings.</span>
+            <span>Saved locally in Pane settings.</span>
             <span>{agentRules.length}/12000</span>
           </div>
         </div>
@@ -1011,7 +1011,7 @@ function IntegrationsTab({
           {!window.electronAPI?.isElectron && (
             <div className="px-3 py-2 rounded-md bg-zinc-800/50 border border-border">
               <p className="text-xs text-zinc-500">
-                PRBE debugging requires the OpenUI Desktop app. The browser version does not support this feature.
+                PRBE debugging requires the Pane Desktop app. The browser version does not support this feature.
               </p>
             </div>
           )}

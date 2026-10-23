@@ -3,7 +3,8 @@
 @tailwind utilities;
 
 :root {
-  font-family: "Helvetica Neue", Helvetica, Arial, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-ui);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -544,7 +545,7 @@ select:focus-visible {
 :root { scrollbar-color: var(--line-strong) transparent; }
 
 /* Conversation: quiet reading column, compact activity, and a floating composer. */
-.chat-conversation { min-width:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); container-type: inline-size; }
+.chat-conversation { min-width:0; font-family: var(--font-ui); font-weight: 400; color: var(--ink); container-type: inline-size; }
 .chat-scroll { overscroll-behavior: contain; scrollbar-gutter: stable; overflow-anchor: none; }
 .chat-message-list > * { margin-top: 28px; }
 .chat-message-list > :first-child { margin-top: 0; }
@@ -673,3 +674,25 @@ select:focus-visible {
 .focus-pane-content > [hidden] { display:none; }
 .focus-pane-split { grid-template-rows:minmax(0,1fr) minmax(0,.7fr); }
 .focus-pane-split .focus-pane-terminal { border-top:1px solid var(--line-strong); }
+
+
+/* Pane uses the Mac system face. Only titles use the heavy display weight. */
+.pane-wordmark { font-family: var(--font-ui); font-size: 19px; font-weight: 800; letter-spacing: -.055em; color: var(--ink); margin-right: 8px; }
+.pane-heading, .pane-display, .pane-chat-heading { font-family: var(--font-ui); font-weight: 800; letter-spacing: -.035em; color: var(--ink); }
+.pane-welcome { width: min(520px, calc(100vw - 64px)); padding: 32px; }
+.pane-eyebrow { display: block; margin-bottom: 18px; color: var(--ink-muted); font-size: 11px; font-weight: 700; letter-spacing: .18em; }
+.pane-display { margin: 0; font-size: clamp(26px, 3.2vw, 38px); line-height: 1.13; }
+.pane-welcome-copy { margin: 15px 0 28px; font-size: 14px; line-height: 1.6; font-weight: 400; color: var(--ink-soft); }
+.pane-agent-choices { display: flex; justify-content: center; gap: 12px; }
+.pane-agent-choice { display: flex; flex: 1; min-width: 0; align-items: center; gap: 10px; padding: 16px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); color: var(--ink); text-align: left; transition: background .15s, border-color .15s; }
+.pane-agent-choice:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--ink-muted); }
+.pane-agent-choice:disabled { cursor: wait; opacity: .6; }
+.pane-agent-choice > span { font-size: 13px; font-weight: 650; }
+.pane-agent-choice kbd { margin-left: auto; white-space: nowrap; }
+.pane-welcome kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 500; color: var(--ink-muted); }
+.pane-launch-options { display: inline-flex; align-items: center; gap: 12px; margin-top: 20px; color: var(--ink-muted); font-size: 12px; }
+.pane-launch-options:hover { color: var(--ink); }
+.pane-chat-heading { margin: 20px 0 0; font-size: 28px; line-height: 1.15; }
+.pane-launch-status { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 16px; max-width: min(600px, calc(100vw - 40px)); padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: var(--glass-shadow); color: var(--ink); font-size: 13px; }
+.pane-launch-status button { flex-shrink: 0; color: var(--link); }
+@media (max-width: 560px) { .pane-agent-choices { flex-direction: column; } .pane-welcome { padding: 16px; } }

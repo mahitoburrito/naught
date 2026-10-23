@@ -33,9 +33,11 @@ import { PRBEPanel } from "./components/PRBEPanel";
 import { PRBEInteractionDialog } from "./components/PRBEInteractionDialog";
 import { usePRBEIPC } from "./hooks/usePRBEIPC";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+import { useAgentShortcuts } from "./hooks/useAgentShortcuts";
+import { AgentLaunchStatus, QuickAgentButtons } from "./components/QuickAgentButtons";
+import { newAgentShortcutLabel, openNewAgentDialog } from "./utils/agentLauncher";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications";
 import { destroyCachedTerminal } from "./components/Terminal";
-import { Codicon } from "./components/Codicon";
 
 const nodeTypes = {
   multiplayer: MultiplayerNode,
@@ -198,6 +200,7 @@ function AppContent() {
 
   // Initialize keyboard shortcuts
   useKeyboardShortcuts();
+  useAgentShortcuts();
 
   // Record session status changes for the quiet header activity bell.
   useDesktopNotifications();
@@ -624,19 +627,16 @@ function AppContent() {
             {/* Empty state */}
             {isEmpty && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="text-center pointer-events-auto">
-                  <div className="w-16 h-16 rounded-2xl bg-surface border border-border flex items-center justify-center mx-auto mb-4">
-                    <Codicon name="add" size={28} className="text-zinc-600" />
-                  </div>
-                  <h2 className="text-lg font-medium text-zinc-300 mb-2">No agents yet</h2>
-                  <p className="text-sm text-zinc-500 mb-4 max-w-xs">
-                    Spawn your first AI agent to get started
-                  </p>
+                <div className="pane-welcome text-center pointer-events-auto">
+                  <span className="pane-eyebrow">PANE</span>
+                  <h2 className="pane-display">A clear view of your work.</h2>
+                  <p className="pane-welcome-copy">Choose an agent. One familiar place to chat.</p>
+                  <QuickAgentButtons />
                   <button
-                    onClick={() => setAddAgentModalOpen(true)}
-                    className="px-4 py-2 rounded-lg bg-white text-canvas font-medium text-sm hover:bg-zinc-100 transition-colors"
+                    onClick={openNewAgentDialog}
+                    className="pane-launch-options"
                   >
-                    Create Agent
+                    Choose a folder or more options <kbd>{newAgentShortcutLabel()}</kbd>
                   </button>
                 </div>
               </div>
@@ -676,6 +676,7 @@ function AppContent() {
       />
 
       <DeleteSessionsDialog />
+      <AgentLaunchStatus />
       <UndoDeleteToast />
       <AgentActivityCenter />
       <CommandPalette />

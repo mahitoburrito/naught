@@ -23,10 +23,10 @@ export function DesktopConnectionPicker() {
     event.preventDefault(); const values = new FormData(event.currentTarget);
     void change("/open", "POST", { origin: values.get("origin") });
   };
-  return <details className="mp-access-details"><summary>{active ? `OpenUI at ${new URL(active.origin).host}` : "This computer"}</summary>
+  return <details className="mp-access-details"><summary>{active ? `Pane at ${new URL(active.origin).host}` : "This computer"}</summary>
     {error && <p role="alert">{error}</p>}
-    <label>Connection<select aria-label="OpenUI connection" disabled={busy} value={state.active || ""} onChange={event => void change("/select", "POST", { id: event.target.value || null })}><option value="">This computer</option>{state.connections.map(value => <option key={value.id} value={value.id}>{new URL(value.origin).host}</option>)}</select></label>
-    <form onSubmit={open}><label>Connect another OpenUI<input name="origin" type="url" required placeholder="https://your-openui-address" /></label><button disabled={busy}>Connect</button></form>
+    <label>Connection<select aria-label="Pane connection" disabled={busy} value={state.active || ""} onChange={event => void change("/select", "POST", { id: event.target.value || null })}><option value="">This computer</option>{state.connections.map(value => <option key={value.id} value={value.id}>{new URL(value.origin).host}</option>)}</select></label>
+    <form onSubmit={open}><label>Connect another Pane<input name="origin" type="url" required placeholder="https://your-openui-address" /></label><button disabled={busy}>Connect</button></form>
     {active && <><button disabled={busy} onClick={() => void change(`/${active.id}`, "DELETE")}>Forget this sign-in</button><p className="mp-caption">File sync keeps running. Use People → My computers to stop it.</p></>}
     <p className="mp-caption">Your desktop keeps its own look. Only work your login can access appears.</p>
   </details>;

@@ -522,6 +522,8 @@ export function NewSessionModal({
               ticketTitle: selectedTicket?.title || selectedGithubIssue?.title,
               gitBranch: gitBranch || branchName || undefined,
             });
+            useStore.getState().setWorkspaceView(existingNodeId, "chat");
+            useStore.getState().openSessionInFocus(existingNodeId);
           } else {
             updateSession(existingNodeId, { status: "error" });
           }
@@ -625,6 +627,8 @@ export function NewSessionModal({
                 launchCheckpoint,
                 status: "idle",
               });
+              useStore.getState().setWorkspaceView(nodeId, "chat");
+              useStore.getState().openSessionInFocus(nodeId);
             } else {
               updateSession(nodeId, { status: "error" });
             }
@@ -667,7 +671,7 @@ export function NewSessionModal({
               <div className="rounded-xl bg-surface border border-border shadow-2xl overflow-hidden max-h-[85vh] flex flex-col">
                 {/* Header */}
                 <div className="px-5 py-4 border-b border-border flex items-center justify-between flex-shrink-0">
-                  <h2 className="text-base font-semibold text-white">
+                  <h2 className="pane-heading text-base text-white">
                     {isReplacing ? "New Session" : "New Agent"}
                   </h2>
                   <button

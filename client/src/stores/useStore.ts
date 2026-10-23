@@ -186,6 +186,8 @@ interface AppState {
   newSessionForNodeId: string | null;
   setNewSessionForNodeId: (nodeId: string | null) => void;
   newSessionInitialPrompt: string;
+  launchingAgents: string[];
+  agentLaunchError: string | null;
   setNewSessionInitialPrompt: (prompt: string) => void;
   todosPanelOpen: boolean;
   setTodosPanelOpen: (open: boolean) => void;
@@ -463,6 +465,8 @@ export const useStore = create<AppState>((set) => ({
   newSessionForNodeId: null,
   setNewSessionForNodeId: (nodeId) => set({ newSessionForNodeId: nodeId }),
   newSessionInitialPrompt: "",
+  launchingAgents: [],
+  agentLaunchError: null,
   setNewSessionInitialPrompt: (prompt) => set({ newSessionInitialPrompt: prompt }),
   todosPanelOpen: false,
   setTodosPanelOpen: (open) => set({ todosPanelOpen: open }),

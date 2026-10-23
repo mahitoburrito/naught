@@ -6,7 +6,10 @@ asar="$bin_dir/../app.asar"
 
 case "$(uname -s 2>/dev/null || true)" in
   Darwin)
-    electron="$bin_dir/../../MacOS/OpenUI"
+    electron="$bin_dir/../../MacOS/Pane"
+    if [ ! -x "$electron" ]; then
+      electron="$bin_dir/../../MacOS/OpenUI"
+    fi
     if [ ! -x "$electron" ]; then
       electron="$bin_dir/../../MacOS/OpenUI Multiplayer"
     fi

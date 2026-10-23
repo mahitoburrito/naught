@@ -97,8 +97,15 @@
   },
   "build": {
     "appId": "com.openui.desktop",
-    "productName": "OpenUI",
-    "protocols": [{ "name": "OpenUI", "schemes": ["openui"] }],
+    "productName": "Pane",
+    "protocols": [
+      {
+        "name": "Pane",
+        "schemes": [
+          "openui"
+        ]
+      }
+    ],
     "artifactName": "${productName}-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"

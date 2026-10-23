@@ -21,6 +21,7 @@ interface SessionChatProps {
   agentName: string;
   agentColor: string;
   showHeader?: boolean;
+  autoFocus?: boolean;
   sharedAccount?: string;
   onShare?: () => void;
 }
@@ -59,6 +60,7 @@ function SessionConversation({
   agentName,
   agentColor,
   showHeader = true,
+  autoFocus = false,
   sharedAccount,
   onShare,
 }: SessionChatProps) {
@@ -179,6 +181,10 @@ function SessionConversation({
     if (transport.send(text, images.attachments)) { images.clear(); setDraft(""); jumpToLatest(); textareaRef.current?.focus(); }
   };
 
+  useEffect(() => {
+    if (autoFocus) textareaRef.current?.focus();
+  }, [autoFocus]);
+
   const answerStartupPrompt = transport.answerStartup;
   const connectionLabel = transport.accessEnded ? "Access ended"
     : sessionUnavailable ? "Session offline · history is still available"
@@ -208,7 +214,7 @@ function SessionConversation({
                 />
               </span>
               <span className="min-w-0">
-                <strong className="block truncate text-[14px] font-semibold tracking-[-0.01em] text-zinc-100">
+                <strong className="pane-heading block truncate text-[14px] tracking-[-0.01em] text-zinc-100">
                   {agentName}
                 </strong>
                 <span
@@ -281,8 +287,8 @@ function SessionConversation({
             {image.error && <small role="alert">{image.error}</small>}
           </div>)}</div>}
           <textarea ref={textareaRef} aria-label={`Message ${agentName}`} value={draft} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); images.add(files); } }} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-              event.preventDefault(); event.currentTarget.form?.requestSubmit();
+            if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault(); event.stopPropagation(); event.currentTarget.form?.requestSubmit();
             }
           }} rows={1} placeholder={`Message ${agentName}…`} />
           <div className="chat-composer-footer">
@@ -458,7 +464,8 @@ function EmptyConversation({
         <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-[10px] border border-white/[0.07] bg-white/[0.035]">
           <AgentIcon agentId={agentId} iconId={agentId} className="h-[22px] w-[22px]" style={{ color: agentColor }} />
         </span>
-        <p className="mt-4 text-[12px] text-zinc-500">{copy}</p>
+        <h2 className="pane-chat-heading">What are we working on?</h2>
+        <p className="mt-3 text-[13px] text-zinc-500">{copy}</p>
       </div>
     </div>
   );

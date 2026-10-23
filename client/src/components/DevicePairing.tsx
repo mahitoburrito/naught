@@ -24,7 +24,7 @@ export function DevicePairing({ requestId, onClose }: { requestId: string; onClo
   return <div className="mp-overlay"><section role="dialog" aria-modal="true" aria-label="Connect your computer" className="mp-dialog">
     <h2>{request?.approved ? "Connection approved" : "Connect your computer"}</h2>
     {error && <p role="alert">{error}</p>}
-    {request ? request.approved ? <><p>You can return to OpenUI on {request.name}.</p><p className="mp-caption">Example: keep a shared folder there once. Later saved edits sync both ways.</p><button className="mp-primary" onClick={onClose}>Done</button></> : <>
+    {request ? request.approved ? <><p>You can return to Pane on {request.name}.</p><p className="mp-caption">Example: keep a shared folder there once. Later saved edits sync both ways.</p><button className="mp-primary" onClick={onClose}>Done</button></> : <>
       <p><strong>{request.name}</strong> wants to connect to your account.</p>
       <p>Only items you choose to keep there will sync. Saved edits travel both ways.</p>
       <p className="mp-caption">Connect only if you opened this link from that computer. Computer ID: {request.deviceId.slice(0, 7)}.</p>

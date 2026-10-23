@@ -186,6 +186,7 @@ export function FocusMode() {
         agentName={info.agentName}
         agentColor={color}
         showHeader={false}
+        autoFocus={activePane === entry.nodeId && paneView !== "terminal"}
       />
     );
 
@@ -214,7 +215,7 @@ export function FocusMode() {
               style={{ color }}
             />
           </span>
-          <strong className="min-w-0 flex-1 truncate text-[10.5px] font-medium text-zinc-400">{title}</strong>
+          <strong className="pane-heading min-w-0 flex-1 truncate text-[11px] text-zinc-300">{title}</strong>
           <span className="h-2 w-2 rounded-full" style={{ backgroundColor: status.color }} />
           <span className="text-[9px]" style={{ color: status.color }}>{status.label}</span>
           <div className="focus-pane-tabs" aria-label={`${title} view`}>

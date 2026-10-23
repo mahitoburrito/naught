@@ -632,7 +632,7 @@ export function BrowserView() {
               Google sign-in opened in your browser
             </strong>
             <p className="mt-1 max-w-sm text-[11px] leading-5 text-zinc-600">
-              Google blocks sign-in inside embedded app browsers. Finish there, then return to OpenUI.
+              Google blocks sign-in inside embedded app browsers. Finish there, then return to Pane.
             </p>
             <button
               type="button"

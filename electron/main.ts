@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, Menu, shell, dialog, ipcMain, type MenuItemConstructorOptions } from "electron";
 import { join } from "path";
 import { hostname } from "os";
 import { existsSync, readFileSync, lstatSync } from "fs";
@@ -14,6 +14,33 @@ import { autoUpdater } from "electron-updater";
 import { initPRBE, cleanupPRBE } from "./prbe";
 import { destroyBrowserView, registerBrowserViewIpc } from "./browserView";
 import { startMacAutoUpdater, installPendingUpdateOnQuit } from "./macUpdater";
+
+// A new display name must not move existing chats, cookies, or saved logins.
+const existingUserData = app.getPath("userData");
+const existingSessionData = app.getPath("sessionData");
+app.setName("Pane");
+app.setPath("userData", existingUserData);
+app.setPath("sessionData", existingSessionData);
+
+function installPaneMenu() {
+  const startChat = (agent: "choose" | "claude" | "codex") => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.show();
+    mainWindow.webContents.focus();
+    mainWindow.webContents.send("pane:new-agent", agent);
+  };
+  const template: MenuItemConstructorOptions[] = [
+    ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
+    { label: "File", submenu: [
+      { label: "New Agent…", accelerator: "CmdOrCtrl+N", click: () => startChat("choose") },
+      { label: "New Claude Code Chat", accelerator: "CmdOrCtrl+Shift+1", click: () => startChat("claude") },
+      { label: "New Codex Chat", accelerator: "CmdOrCtrl+Shift+2", click: () => startChat("codex") },
+      { type: "separator" }, { role: process.platform === "darwin" ? "close" : "quit" },
+    ] },
+    { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 
 // Load built-in default config (bundled API keys for production)
 function loadDefaultConfig() {
@@ -99,7 +126,7 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    title: "OpenUI Desktop",
+    title: "Pane",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 16 },
     // One native behind-window material gives the canvas a real macOS blur.
@@ -113,6 +140,13 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
     },
+  });
+
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    const primary = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+    const agentKey = !input.shift && input.key.toLowerCase() === "n"
+      || input.shift && ["Digit1", "Digit2"].includes(input.code);
+    if (input.type === "keyDown" && input.isAutoRepeat && primary && !input.alt && agentKey) event.preventDefault();
   });
 
   const openLink = (url: string) => {
@@ -132,7 +166,7 @@ function createWindow() {
     }
   };
 
-  // Keep links inside OpenUI's browser dock. New-window links and normal
+  // Keep links inside Pane's browser dock. New-window links and normal
   // same-tab links take different Electron paths, so guard both of them.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     openLink(url);
@@ -179,7 +213,7 @@ function createWindow() {
     if (activeCount > 0) {
       const choice = dialog.showMessageBoxSync(mainWindow!, {
         type: "warning",
-        title: "Quit OpenUI?",
+        title: "Quit Pane?",
         message: `You have ${activeCount} active session${activeCount === 1 ? "" : "s"} running.`,
         detail: "Quitting will stop all sessions and shut down the server.",
         buttons: ["Quit", "Cancel"],
@@ -260,17 +294,18 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
+  installPaneMenu();
   const trustedRunnerWindow = (event: Electron.IpcMainInvokeEvent) => {
-    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || new URL(event.senderFrame.url).origin !== trustedRendererOrigin) throw new Error("Untrusted OpenUI window");
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || new URL(event.senderFrame.url).origin !== trustedRendererOrigin) throw new Error("Untrusted Pane window");
   };
   ipcMain.handle("desktop:connect-local", async (event, input) => {
     trustedRunnerWindow(event);
-    if (!input || Object.keys(input).length !== 1 || !/^[a-f0-9-]{36}$/.test(input.accountId)) throw new Error("Use your current OpenUI sign-in");
+    if (!input || Object.keys(input).length !== 1 || !/^[a-f0-9-]{36}$/.test(input.accountId)) throw new Error("Use your current Pane sign-in");
     if (desktopConnections!.active) return { connected: true };
     const contents = event.sender, origin = await localMultiplayerOrigin(); trustedRunnerWindow(event);
     const readCookie = async () => (await contents.session.cookies.get({ url: trustedRendererOrigin!, name: "openui_multiplayer" }))[0];
     const cookie = await readCookie();
-    if (!cookie?.expirationDate) throw new Error("Sign into OpenUI first");
+    if (!cookie?.expirationDate) throw new Error("Sign into Pane first");
     await desktopConnections!.adoptLocal({ origin, accountId: input.accountId, cookie: `openui_multiplayer=${cookie.value}`, expiresAt: cookie.expirationDate * 1000, quiet: true }, async () => {
       trustedRunnerWindow(event); return (await readCookie())?.value === cookie.value;
     });
@@ -288,7 +323,7 @@ app.whenReady().then(async () => {
       trustedRunnerWindow(event);
       const readCookie = async () => (await contents.session.cookies.get({ url: trustedRendererOrigin!, name: "openui_multiplayer" }))[0];
       const cookie = await readCookie();
-      if (!cookie?.expirationDate) throw new Error("Sign into this local OpenUI chat first");
+      if (!cookie?.expirationDate) throw new Error("Sign into this local Pane chat first");
       await desktopConnections!.adoptLocal({ origin, item: input.sessionId, accountId: input.accountId, cookie: `openui_multiplayer=${cookie.value}`, expiresAt: cookie.expirationDate * 1000 }, async () => {
         trustedRunnerWindow(event); return (await readCookie())?.value === cookie.value;
       });
@@ -298,11 +333,11 @@ app.whenReady().then(async () => {
   ipcMain.handle("runner:cancel", (event, input) => { trustedRunnerWindow(event); return localRunners!.cancel(input); });
   ipcMain.handle("runner:open-sign-in", (event, input) => { trustedRunnerWindow(event); return localRunners!.openSignIn(input); });
   ipcMain.handle("file-sync:state", event => {
-    if (event.sender !== mainWindow?.webContents) throw new Error("Untrusted OpenUI window");
+    if (event.sender !== mainWindow?.webContents) throw new Error("Untrusted Pane window");
     return fileSync?.notice || null;
   });
   ipcMain.handle("file-sync:keep", (event, input) => {
-    if (event.sender !== mainWindow?.webContents) throw new Error("Untrusted OpenUI window");
+    if (event.sender !== mainWindow?.webContents) throw new Error("Untrusted Pane window");
     void fileSync!.keep(input).catch(() => {}); return { accepted: true };
   });
   void fileSync.restore();
@@ -329,7 +364,7 @@ app.whenReady().then(async () => {
       const response = dialog.showMessageBoxSync(mainWindow!, {
         type: "info",
         title: "Update Ready",
-        message: `OpenUI v${info.version} has been downloaded.`,
+        message: `Pane v${info.version} has been downloaded.`,
         detail: "Restart now to apply the update?",
         buttons: ["Restart", "Later"],
         defaultId: 0,
