@@ -1,3 +1,4 @@
+import { fitVisibleTerminal } from "../utils/terminalViewport";
 import { useColorScheme } from "../theme/useColorScheme";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
@@ -411,7 +412,7 @@ export function Terminal({
       entry.term.options.lineHeight = 1.42;
       entry.wrapperDiv.style.backgroundColor = glass ? "rgba(9, 11, 11, 0.36)" : terminalTheme.background;
       entry.term.refresh(0, Math.max(0, entry.term.rows - 1));
-      const fitTimer = setTimeout(() => entry.fitAddon.fit(), 0);
+      const fitTimer = setTimeout(() => fitVisibleTerminal(entry.wrapperDiv, entry.fitAddon), 0);
       return () => clearTimeout(fitTimer);
     }
   }, [
@@ -444,8 +445,8 @@ export function Terminal({
 
       container.appendChild(existing.wrapperDiv);
 
-      const f1 = setTimeout(() => existing.fitAddon.fit(), 50);
-      const f2 = setTimeout(() => existing.fitAddon.fit(), 300);
+      const f1 = setTimeout(() => fitVisibleTerminal(existing.wrapperDiv, existing.fitAddon), 50);
+      const f2 = setTimeout(() => fitVisibleTerminal(existing.wrapperDiv, existing.fitAddon), 300);
 
       if (!existing.ws || existing.ws.readyState >= WebSocket.CLOSING) {
         const sendInput = createSendInput(sessionId);
@@ -459,7 +460,7 @@ export function Terminal({
       const ro = new ResizeObserver(() => {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-          existing.fitAddon.fit();
+          if (!fitVisibleTerminal(existing.wrapperDiv, existing.fitAddon)) return;
           if (existing.ws?.readyState === WebSocket.OPEN) {
             existing.ws.send(
               JSON.stringify({
@@ -608,14 +609,14 @@ export function Terminal({
       100,
     );
 
-    const fit1 = setTimeout(() => fitAddon.fit(), 250);
-    const fit2 = setTimeout(() => fitAddon.fit(), 500);
+    const fit1 = setTimeout(() => fitVisibleTerminal(wrapperDiv, fitAddon), 250);
+    const fit2 = setTimeout(() => fitVisibleTerminal(wrapperDiv, fitAddon), 500);
 
     let resizeTimer: ReturnType<typeof setTimeout>;
     const ro = new ResizeObserver(() => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        fitAddon.fit();
+        if (!fitVisibleTerminal(wrapperDiv, fitAddon)) return;
         const e = cache.get(sessionId);
         if (e?.ws?.readyState === WebSocket.OPEN) {
           e.ws.send(
