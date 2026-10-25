@@ -1,3 +1,4 @@
+import { resizeAgentScreen } from "./services/agentChatControl";
 import { submitSessionChat, drainSessionChat } from "./services/chatSubmission";
 import { localChatBlocked } from "./services/localChatFence";
 import { restoreLocalSourceFences } from "./services/localCodexSourceHost";
@@ -398,6 +399,7 @@ export async function startServer(): Promise<number> {
             case "resize":
               if (session.pty) {
                 session.pty.resize(msg.cols, msg.rows);
+                resizeAgentScreen(session, msg.cols, msg.rows);
               }
               break;
           }

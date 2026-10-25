@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { classifyAgentScreen, readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from '../dist/electron/server/services/agentChatControl.js';
+const ready = '>_ OpenAI Codex\r\nGPT-6-Astra · ~\r\n› Ask Codex to do anything\r\n? for shortcuts';
+const make = () => ({ pty: {}, agentId: 'codex', status: 'idle', createdAt: new Date().toISOString(), outputBuffer: [ready] });
+test('native screen handles cursor replacement, not stale scrollback warnings', async () => {
+  const session = make();
+  assert.equal((await readAgentControl(session)).canSend, true);
+  recordAgentOutput(session, '\x1b[2J\x1b[HSign in with ChatGPT\r\nPress enter to confirm');
+  assert.equal((await readAgentControl(session)).phase, 'attention');
+  recordAgentOutput(session, '\x1b[2J\x1b[H' + ready);
+  assert.equal((await readAgentControl(session)).canSend, true);
+  resetAgentScreen(session);
+});
+test('idle watchdog cannot bypass approvals, menus, or expired login', () => {
+  for (const gate of ['Do you trust this folder?', 'Loading development channels', 'Login expired · Please run /login', 'Would you like to run this command?', 'Select model\nEnter to select', 'Update available\nenter continue · esc skip']) {
+    const control = classifyAgentScreen(make(), ready + '\n' + gate);
+    assert.equal(control.canSend, false, gate);
+    assert.equal(control.phase, 'attention', gate);
+  }
+});
+test('offline and slow starts have recovery actions and preserve history', () => {
+  assert.equal(classifyAgentScreen({ ...make(), pty: null }, '').canResume, true);
+  assert.equal(classifyAgentScreen(make(), '').phase, 'starting');
+  assert.equal(classifyAgentScreen({ ...make(), createdAt: new Date(0).toISOString() }, '').phase, 'attention');
+  assert.equal(classifyAgentScreen({ ...make(), codexSessionId: 'id' }, 'shell %').canSend, false);
+});
+test('resume uses the exact conversation id, rejects injected shell text', () => {
+  const id = '019a2000-0000-7000-8000-000000000000';
+  assert.equal(resumeAgentCommand({ ...make(), command: 'codex', codexSessionId: id }), `codex resume ${id}`);
+  assert.equal(resumeAgentCommand({ ...make(), agentId: 'claude', command: 'claude', claudeSessionId: id }), `claude --resume ${id}`);
+  assert.throws(() => resumeAgentCommand({ ...make(), codexSessionId: '$(touch /tmp/unsafe)' }));
+});

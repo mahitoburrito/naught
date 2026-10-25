@@ -9,6 +9,8 @@ import { loadBuffer, loadState, saveState } from "./persistence";
 import { generateSessionTitle } from "./titleGenerator";
 import { assertLocalChatWritable, localChatBlocked } from "./localChatFence";
 
+import { recordAgentOutput, resetAgentScreen } from "./agentChatControl";
+
 const execAsync = promisify(execCb);
 
 const QUIET = !!process.env.OPENUI_QUIET;
@@ -694,6 +696,7 @@ export async function createSession(params: {
 
   // PTY output handler
   ptyProcess.onData((data: string) => {
+    recordAgentOutput(session, data);
     session.outputBuffer.push(data);
     if (session.outputBuffer.length > MAX_BUFFER_SIZE) {
       session.outputBuffer.shift();
@@ -758,6 +761,7 @@ export function deleteSession(sessionId: string) {
   if (session.pty) session.pty.kill();
   if (session.stateTrackerPty) session.stateTrackerPty.kill();
 
+  resetAgentScreen(session);
   sessions.delete(sessionId);
   log(`[session] Killed ${sessionId}`);
   return true;

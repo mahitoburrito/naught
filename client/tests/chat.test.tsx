@@ -272,7 +272,7 @@ describe("image drafts", () => {
     vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("upload-image") ? { ok: false, json: async () => ({ error: "Upload failed. Try again." }) } as Response : ready() as Response);
     render(<SessionChat sessionId="failed-image" directory="/repo" statusLabel="Ready" statusColor="green" agentId="codex" agentName="Codex" agentColor="blue" />);
     act(() => Socket.instances[0].open()); await flush();
-    fireEvent.change(screen.getByLabelText("Choose images"), { target: { files: [new File(["x"], "one.png", { type: "image/png" })] } });
+    fireEvent.change(screen.getByLabelText("Choose files"), { target: { files: [new File(["x"], "one.png", { type: "image/png" })] } });
     await flush();
     expect(screen.getByRole("alert").textContent).toContain("Upload failed");
     expect((screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement).disabled).toBe(true);
@@ -305,11 +305,64 @@ it.each([['claude', 'Claude Code'], ['codex', 'Codex']])('uses the same composer
   const input = screen.getByRole('textbox', { name: `Message ${agentName}` });
   expect(document.activeElement).toBe(input);
   expect(screen.getByRole('heading', { name: 'What are we working on?' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Attach images' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Attach files' })).toBeTruthy();
   fireEvent.change(input, { target: { value: 'Hello from Pane' } });
   fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
   fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
   expect(Socket.instances.at(-1)!.sent.filter(value => JSON.parse(value).type === 'chat-input')).toHaveLength(0);
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(Socket.instances.at(-1)!.sent.filter(value => JSON.parse(value).type === 'chat-input')).toHaveLength(1);
+});
+
+it("blocks a ready transcript while the agent shows a login screen", async () => {
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [], control: { phase: "attention", title: "Sign in to continue", detail: "Open the agent to finish signing in.", canSend: false, canResume: false, canStop: false } }) } as Response);
+  render(<SessionChat sessionId="login" directory="/repo" statusLabel="Ready" statusColor="green" agentId="claude" agentName="Claude" agentColor="blue" />);
+  act(() => Socket.instances[0].open()); await flush();
+  fireEvent.change(screen.getByRole("textbox", { name: "Message Claude" }), { target: { value: "Saved draft" } });
+  expect(screen.getByText("Sign in to continue", { selector: "strong" })).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(Socket.instances[0].sent).toHaveLength(0);
+});
+it("choosing a command preserves an existing draft and does not send anything", async () => {
+  render(<SessionChat sessionId="commands" directory="/repo" statusLabel="Ready" statusColor="green" agentId="codex" agentName="Codex" agentColor="blue" />);
+  act(() => Socket.instances[0].open()); await flush();
+  const input = screen.getByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(input, { target: { value: "My unfinished idea" } });
+  fireEvent.click(screen.getByRole("button", { name: "Commands" }));
+  fireEvent.click(screen.getByRole("button", { name: /Model & effort/ }));
+  expect((input as HTMLTextAreaElement).value).toBe("My unfinished idea");
+  expect(Socket.instances[0].sent).toHaveLength(0);
+  fireEvent.change(input, { target: { value: "/mo" } });
+  fireEvent.click(screen.getByRole("button", { name: /Model & effort/ }));
+  expect((input as HTMLTextAreaElement).value).toBe("/model");
+});
+
+it("reloads the full chat after startup interrupts an ETag snapshot", async () => {
+  let phase = "ready";
+  vi.mocked(fetch).mockImplementation(async (_url, options) => {
+    const conditional = (options?.headers as Record<string, string>)?.["If-None-Match"];
+    if (phase === "connecting") return { ok: true, json: async () => ({ state: phase, messages: [], control: { phase: "attention", canSend: false } }) } as Response;
+    if (conditional) return { status: 304, ok: false } as Response;
+    return { ok: true, headers: new Headers({ ETag: '"same-chat"' }), json: async () => ({ state: "ready", messages: [], control: { phase: "ready", canSend: true } }) } as Response;
+  });
+  const { result } = renderHook(() => useChatTransport("resume-cache"));
+  await flush();
+  expect(result.current.state).toBe("ready");
+  phase = "connecting";
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(result.current.state).toBe("connecting");
+  phase = "ready";
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(result.current.state).toBe("ready");
+  expect(result.current.control?.canSend).toBe(true);
+});
+
+it("does not leave native menu commands waiting for a transcript message", async () => {
+  const { result } = renderHook(() => useChatTransport("menu-command"));
+  await flush(); act(() => Socket.instances[0].open());
+  act(() => { expect(result.current.send("/model")).toBe(true); });
+  const requestId = JSON.parse(Socket.instances[0].sent[0]).requestId;
+  act(() => Socket.instances[0].receive({ type: "chat-input-accepted", requestId }));
+  expect(result.current.sending).toBe(false);
+  expect(result.current.pending).toHaveLength(0);
 });

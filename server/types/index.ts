@@ -49,6 +49,7 @@ export interface Session {
   status: AgentStatus;
   lastOutputTime: number;
   lastInputTime: number;
+  chatStartedAt?: number;
   recentOutputSize: number;
   customName?: string;
   customColor?: string;

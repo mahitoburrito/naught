@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { reconcilePending, type ChatAttachment, type ChatMessage, type ChatResponse, type PendingMessage } from "./chatModel";
+import { reconcilePending, isNativeMenuCommand, type ChatAttachment, type ChatMessage, type ChatResponse, type PendingMessage } from "./chatModel";
 
 export function useChatTransport(sessionId: string, sharedAccount?: string) {
   const prefix = sharedAccount ? "/api/multiplayer/sessions" : "/api/sessions";
@@ -9,7 +9,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
   const [pending, setPending] = useState<PendingMessage[]>(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(pendingKey) || "[]");
-      return Array.isArray(saved) ? saved.filter((item) => item && typeof item.id === "string" && typeof item.text === "string" && Array.isArray(item.existingUserIds)).map((item) => ({ ...item, delivery: item.delivery === "sending" ? "uncertain" : item.delivery })) : [];
+      return Array.isArray(saved) ? saved.filter((item) => item && !(item.delivery === "accepted" && isNativeMenuCommand(item.text || "")) && typeof item.id === "string" && typeof item.text === "string" && Array.isArray(item.existingUserIds)).map((item) => ({ ...item, delivery: item.delivery === "sending" ? "uncertain" : item.delivery })) : [];
     } catch { return []; }
   });
   useEffect(() => {
@@ -24,6 +24,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
   const [goal, setGoal] = useState<ChatResponse["goal"]>(null);
   const [goalState, setGoalState] = useState<ChatResponse["goalState"]>("unavailable");
   const [startupPrompt, setStartupPrompt] = useState<ChatResponse["startupPrompt"]>(null);
+  const [control, setControl] = useState<ChatResponse["control"]>();
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [accessEnded, setAccessEnded] = useState(false);
@@ -54,7 +55,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
       try {
         const response = await fetch(`${prefix}/${encodeURIComponent(sessionId)}/messages`, { cache: "no-store", signal: controller.signal, headers: etag ? { "If-None-Match": etag } : {} });
         if (disposed || denied) return;
-        if (response.status === 304) { if (!disposed) setState("ready"); return; }
+        if (response.status === 304) return;
         if (sharedAccount && [401, 403, 404].includes(response.status)) {
           denied = true; setAccessEnded(true); clearTimeout(retryTimer); clearTimeout(ackTimer.current);
           awaitingRef.current = null; setSending(false); setError("");
@@ -77,10 +78,13 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
           if (data.goalState !== "unavailable" || data.goal) setGoal(data.goal || null);
           setGoalState(data.goalState || "unavailable");
         }
+        if (data.state !== "ready") etag = "";
         setState(data.state);
+        setControl(sharedAccount ? undefined : data.control);
         setWorking(typeof data.working === "boolean" ? data.working : null);
         setStartupPrompt(sharedAccount ? null : data.startupPrompt || null);
       } catch {
+        etag = "";
         if (!disposed) setState("unavailable");
       } finally {
         clearTimeout(timeout);
@@ -195,7 +199,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
     awaitingRef.current = id;
     setSending(true);
     setError("");
-    setPending((items) => [...items, { id, role: "user", text, attachments, optimistic: true, delivery: "sending", timestamp: new Date().toISOString(), existingUserIds: messagesRef.current.filter((item) => item.role === "user").map((item) => item.id) }]);
+    if (!isNativeMenuCommand(text)) setPending((items) => [...items, { id, role: "user", text, attachments, optimistic: true, delivery: "sending", timestamp: new Date().toISOString(), existingUserIds: messagesRef.current.filter((item) => item.role === "user").map((item) => item.id) }]);
     ackTimer.current = setTimeout(() => {
       if (awaitingRef.current !== id) return;
       awaitingRef.current = null;
@@ -216,6 +220,6 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
     } catch { setError("Connection lost. Try again when connected."); }
   };
 
-  return { messages, pending, state, connected, working, goal, goalState, startupPrompt, error, sending, accessEnded, send, answerStartup,
+  return { messages, pending, state, control, connected, working, goal, goalState, startupPrompt, error, sending, accessEnded, send, answerStartup,
     retry: () => refreshRef.current(), dismissPending: (id: string) => setPending((items) => items.filter((item) => item.id !== id)) };
 }

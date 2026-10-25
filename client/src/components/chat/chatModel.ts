@@ -1,4 +1,4 @@
-export interface ChatAttachment { id: string; name: string; url: string; filePath: string }
+export interface ChatAttachment { id: string; name: string; url: string; filePath: string; kind?: "image" | "file" }
 
 export interface ChatMessage {
   id: string;
@@ -35,6 +35,7 @@ export interface ChatGoal {
 }
 
 export interface ChatResponse {
+  control?: { phase: "starting" | "ready" | "working" | "attention" | "offline"; title: string; detail: string; canSend: boolean; canStop: boolean; canResume: boolean };
   available: boolean;
   state: "connecting" | "ready" | "unsupported" | "unavailable";
   messages: ChatMessage[];
@@ -82,3 +83,6 @@ export function friendlyToolName(name = "Tool"): string {
   if (label) return label;
   return name.replace(/^mcp__/, "").replace(/__/g, " · ").replace(/[_-]+/g, " ");
 }
+
+// Native menus are controls; they may never appear in a model transcript.
+export const isNativeMenuCommand = (text: string) => /^\/(?:model|effort|permissions|plan|status|usage|context|mcp|skills|agents?|tasks|resume|fork|rewind|diff|compact|login|help)(?:\s|$)/i.test(text);

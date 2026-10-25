@@ -1,7 +1,7 @@
 {
   "name": "@mahitoburrito/openui-desktop",
   "version": "2.0.1",
-  "description": "AI Agent Command Center \u2014 Desktop App",
+  "description": "AI Agent Command Center — Desktop App",
   "main": "dist/electron/electron/main.js",
   "author": "mahitoburrito <mahitraj@gmail.com>",
   "license": "MIT",
@@ -81,6 +81,7 @@
   "dependencies": {
     "@hono/node-server": "^1.13.8",
     "@prbe.ai/electron-sdk": "^0.1.19",
+    "@xterm/headless": "5.5.0",
     "electron-updater": "^6.8.3",
     "hono": "^4.7.5",
     "node-pty": "^1.0.0",

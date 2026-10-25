@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatAttachment } from "./chatModel";
 
-export interface DraftImage { id: string; name: string; url: string; status: "uploading" | "ready" | "failed"; attachment?: ChatAttachment; error?: string }
+export interface DraftImage { id: string; name: string; url: string; status: "uploading" | "ready" | "failed"; kind?: "image" | "file"; attachment?: ChatAttachment; error?: string }
 const TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 export function useChatAttachments(sessionId: string, sharedAccount?: string) {
   const prefix = sharedAccount ? "/api/multiplayer/sessions" : "/api/sessions";
@@ -35,18 +35,19 @@ export function useChatAttachments(sessionId: string, sharedAccount?: string) {
   const add = (files: File[]) => {
     setError("");
     for (const file of files) {
-      if (!TYPES.has(file.type)) { setError("Choose PNG, JPG, GIF, or WebP images."); continue; }
-      if (!file.size || file.size > 20 * 1024 * 1024) { setError("Each image must be under 20 MB."); continue; }
-      if (imagesRef.current.length >= 8) { setError("You can attach up to 8 images."); break; }
+      const isImage = TYPES.has(file.type);
+      if (sharedAccount && !isImage) { setError("Choose PNG, JPG, GIF, or WebP images."); continue; }
+      if (!file.size || file.size > 20 * 1024 * 1024) { setError("Each file must be under 20 MB."); continue; }
+      if (imagesRef.current.length >= 8) { setError("You can attach up to 8 files."); break; }
       const id = crypto.randomUUID();
       const url = URL.createObjectURL(file);
       objectUrls.current.add(url);
       const controller = new AbortController();
       requests.current.set(id, controller);
-      update((items) => [...items, { id, name: file.name || "Image", url, status: "uploading" }]);
-      const form = new FormData(); form.append("image", file);
+      update((items) => [...items, { id, name: file.name || "Image", url, kind: isImage ? "image" : "file", status: "uploading" }]);
+      const form = new FormData(); form.append(isImage ? "image" : "file", file);
       const timer = setTimeout(() => controller.abort(), 30_000);
-      void fetch(`${prefix}/${encodeURIComponent(sessionId)}/upload-image`, { method: "POST", body: form, signal: controller.signal }).then(async (response) => {
+      void fetch(`${prefix}/${encodeURIComponent(sessionId)}/${isImage ? "upload-image" : "upload-file"}`, { method: "POST", body: form, signal: controller.signal }).then(async (response) => {
         const data = await response.json();
         if (!response.ok || !data.attachment?.id || !data.attachment?.url) throw new Error(data.error || "Could not attach this image. Remove it and try again.");
         if (mounted.current) update((items) => items.map((item) => item.id === id ? { ...item, status: "ready", url: data.attachment.url, attachment: data.attachment } : item));
@@ -65,7 +66,7 @@ export function useChatAttachments(sessionId: string, sharedAccount?: string) {
   return { images, add, remove, error,
     blocked: images.some((item) => item.status !== "ready"),
     attachments: images.flatMap((item) => item.attachment ? [item.attachment] : []),
-    restore: (attachments: ChatAttachment[]) => update(() => attachments.map((attachment) => ({ id: attachment.id, name: attachment.name, url: attachment.url, status: "ready", attachment }))),
+    restore: (attachments: ChatAttachment[]) => update(() => attachments.map((attachment) => ({ id: attachment.id, name: attachment.name, url: attachment.url, kind: attachment.kind, status: "ready", attachment }))),
     clear: () => { update(() => []); setError(""); },
   };
 }

@@ -1,6 +1,7 @@
+import { readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
 import { bodyLimit } from "hono/body-limit";
-import { submitSessionChat } from "../services/chatSubmission";
-import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatImages } from "../services/chatAttachments";
+import { submitSessionChat, drainSessionChat } from "../services/chatSubmission";
+import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatAttachments, saveChatFile, readChatFile } from "../services/chatAttachments";
 import { parseClaudeConversation, parseCodexConversation } from "../services/chatTranscript";
 import { readCodexGoal, goalFields } from "../services/chatGoal";
 import { createHash } from "node:crypto";
@@ -33,7 +34,6 @@ import {
   sessions,
   createSession,
   deleteSession,
-  isAgentInputPromptReady,
   injectPluginDir,
   scanReposInDirectory,
   getServerPort,
@@ -1845,11 +1845,13 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
   }
 
   const agentId = session.agentId.toLowerCase();
+  const control = await readAgentControl(session);
+  const controlVersion = createHash("sha256").update(JSON.stringify(control)).digest("hex").slice(0, 12);
   const waitingForFirstTranscript = () => {
     const startupPrompt = detectStartupPrompt(session);
-    const promptReady = isAgentInputPromptReady(session) || Boolean(startupPrompt);
+    const promptReady = control.canSend || Boolean(startupPrompt);
     if (!session.pty || session.isRestored || !promptReady) {
-      return c.json({ available: false, state: "connecting", messages: [] });
+      return c.json({ available: false, state: "connecting", messages: [], control });
     }
 
     const permissionMode = /--yolo|dangerously-skip-permissions/i.test(session.command)
@@ -1858,6 +1860,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
     return c.json({
       available: true,
       state: "ready",
+      control,
       messages: [{
         id: `startup-${sessionId}`,
         role: "system",
@@ -1879,7 +1882,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
     if (process.platform === "darwin" && session.pty && !session.isRestored) {
       const terminal = session.pty, identity = await identifyLiveCodex(session);
       if (sessions.get(sessionId) !== session || session.pty !== terminal || session.pendingDelete) return c.json({ error: "Session changed" }, 409);
-      if (!identity) return session.codexSessionId ? c.json({ available: false, state: "connecting", messages: [] }) : waitingForFirstTranscript();
+      if (!identity) return session.codexSessionId ? c.json({ available: false, state: "connecting", messages: [], control }) : waitingForFirstTranscript();
       transcriptFile = identity.path;
       if (session.codexSessionId !== identity.nativeId) {
         session.codexSessionId = identity.nativeId;
@@ -1905,7 +1908,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
       const transcriptStat = statSync(transcriptFile);
       const goalSnapshot = readCodexGoal(dirname(CODEX_TRANSCRIPT_ROOT), session.codexSessionId!);
       const goalVersion = createHash("sha256").update(JSON.stringify(goalSnapshot)).digest("hex").slice(0, 16);
-      const etag = `"chat-v3-${transcriptStat.mtimeMs}-${transcriptStat.size}-${goalVersion}"`;
+      const etag = `"chat-v3-${transcriptStat.mtimeMs}-${transcriptStat.size}-${goalVersion}-${controlVersion}"`;
       c.header("ETag", etag);
       c.header("Cache-Control", "private, no-cache");
       if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
@@ -1913,15 +1916,16 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
       return c.json({
         available: true,
         state: "ready",
+        control,
         codexSessionId: session.codexSessionId,
-        messages: decorateChatImages(sessionId, parsed.messages),
+        messages: decorateChatAttachments(sessionId, parsed.messages),
         working: parsed.working,
         ...goalFields(goalSnapshot, parsed.goal),
         updatedAt: transcriptStat.mtimeMs,
       });
     } catch (error: any) {
       logError(`[PRBE_ERROR_sessionMessages] [api] failed to read Codex messages (session=${sessionId}): ${error.message}`);
-      return c.json({ available: false, state: "unavailable", messages: [] });
+      return c.json({ available: false, state: "unavailable", messages: [], control });
     }
   }
 
@@ -1947,7 +1951,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
 
   try {
     const transcriptStat = statSync(transcriptFile);
-    const etag = `"chat-v2-${transcriptStat.mtimeMs}-${transcriptStat.size}"`;
+    const etag = `"chat-v3-${transcriptStat.mtimeMs}-${transcriptStat.size}-${controlVersion}"`;
     c.header("ETag", etag);
     c.header("Cache-Control", "private, no-cache");
     if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
@@ -1955,13 +1959,14 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
     return c.json({
       available: true,
       state: "ready",
+      control,
       claudeSessionId: session.claudeSessionId,
-      messages: decorateChatImages(sessionId, messages),
+      messages: decorateChatAttachments(sessionId, messages),
       updatedAt: transcriptStat.mtimeMs,
     });
   } catch (error: any) {
     logError(`[PRBE_ERROR_sessionMessages] [api] failed to read Claude messages (session=${sessionId}): ${error.message}`);
-    return c.json({ available: false, state: "unavailable", messages: [] });
+    return c.json({ available: false, state: "unavailable", messages: [], control });
   }
 });
 
@@ -2157,6 +2162,19 @@ apiRoutes.post("/sessions", async (c) => {
   });
 });
 
+apiRoutes.post("/sessions/:sessionId/stop", async (c) => {
+  const id = c.req.param("sessionId");
+  if (localChatBlocked(id)) return c.json({ error: "This chat is moving." }, 409);
+  const session = sessions.get(id);
+  if (!session?.pty || session.isRestored || session.pendingDelete) return c.json({ error: "Session offline" }, 409);
+  if (!/codex|claude/i.test(session.agentId)) return c.json({ error: "Unsupported agent" }, 400);
+  await drainSessionChat(id);
+  if (localChatBlocked(id) || session.pendingDelete) return c.json({ error: "Session changed." }, 409);
+  if (!session.pty) return c.json({ error: "Session offline" }, 409);
+  session.pty.write("\x1b");
+  return c.json({ success: true });
+});
+
 apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
   const sessionId = c.req.param("sessionId");
   if (localChatBlocked(sessionId)) return c.json({ error: "This chat is moving. Continue when it reconnects." }, 409);
@@ -2164,6 +2182,9 @@ apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
   if (!session) return c.json({ error: "Session not found" }, 404);
   if (session.pty) return c.json({ error: "Session already running" }, 400);
 
+  let resumeCommand: string;
+  try { resumeCommand = resumeAgentCommand(session); }
+  catch (error) { return c.json({ error: (error as Error).message }, 400); }
   const shell = process.platform === "win32" ? "powershell.exe" : process.env.SHELL || "/bin/zsh";
   const cwd = existsSync(session.cwd) ? session.cwd : homedir();
 
@@ -2187,6 +2208,10 @@ apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
     return c.json({ error: `Failed to spawn terminal: ${e.message}` }, 500);
   }
 
+  resetAgentScreen(session);
+  session.outputBuffer = [];
+  session.chatStartedAt = Date.now();
+  for (const client of session.clients) if (client.readyState === 1) client.send(JSON.stringify({ type: "output", data: "\x1b[2J\x1b[H" }));
   session.pty = ptyProcess;
   session.isRestored = false;
   session.status = "running";
@@ -2217,6 +2242,7 @@ apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
   });
 
   ptyProcess.onData((data: string) => {
+    recordAgentOutput(session, data);
     session.outputBuffer.push(data);
     if (session.outputBuffer.length > 1000) {
       session.outputBuffer.shift();
@@ -2246,7 +2272,7 @@ apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
     }
   });
 
-  const finalCommand = injectPluginDir(session.command, session.agentId);
+  const finalCommand = injectPluginDir(resumeCommand, session.agentId);
   setTimeout(() => {
     if (session.pty !== ptyProcess || localChatBlocked(sessionId)) return;
     ptyProcess.write(`${finalCommand}\r`);
@@ -2467,6 +2493,28 @@ apiRoutes.get("/sessions/:sessionId/images/:imageId", (c) => {
     c.header("Content-Type", type);
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Cache-Control", "private, max-age=3600");
+    return c.body(new Uint8Array(bytes));
+  } catch { return c.notFound(); }
+});
+
+// Staging for the chat composer never types into the terminal.
+apiRoutes.post("/sessions/:sessionId/upload-file", bodyLimit({ maxSize: IMAGE_MAX_BYTES + 64 * 1024, onError: c => c.json({ error: "Choose a file under 20 MB." }, 413) }), async c => {
+  const id = c.req.param("sessionId");
+  if (!sessions.has(id)) return c.notFound();
+  if (localChatBlocked(id)) return c.json({ error: "This chat is moving." }, 409);
+  try {
+    const body = await c.req.parseBody();
+    if (!(body.file instanceof File)) return c.json({ error: "No file provided" }, 400);
+    return c.json({ attachment: await saveChatFile(id, body.file) });
+  } catch (error) { return c.json({ error: (error as Error).message }, 400); }
+});
+apiRoutes.get("/sessions/:sessionId/files/:fileId", c => {
+  if (!sessions.has(c.req.param("sessionId"))) return c.notFound();
+  try {
+    const bytes = readChatFile(c.req.param("sessionId"), c.req.param("fileId"));
+    c.header("Content-Type", "application/octet-stream");
+    c.header("Content-Disposition", "attachment");
+    c.header("X-Content-Type-Options", "nosniff");
     return c.body(new Uint8Array(bytes));
   } catch { return c.notFound(); }
 });

@@ -696,3 +696,35 @@ select:focus-visible {
 .pane-launch-status { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 90; display: flex; align-items: center; gap: 16px; max-width: min(600px, calc(100vw - 40px)); padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: var(--glass-shadow); color: var(--ink); font-size: 13px; }
 .pane-launch-status button { flex-shrink: 0; color: var(--link); }
 @media (max-width: 560px) { .pane-agent-choices { flex-direction: column; } .pane-welcome { padding: 16px; } }
+
+/* Local agent controls and explicitly selected context. */
+.pane-chat-controls { width: min(760px, calc(100% - 32px)); margin: 0 auto 8px; font-size: 12px; color: var(--ink-soft); }
+.pane-chat-toolbar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.pane-chat-controls button, .pane-context-dialog button { border: 1px solid #8883; border-radius: 7px; padding: 6px 9px; color: inherit; background: #8881; cursor: pointer; }
+.pane-chat-controls button:hover, .pane-context-dialog button:hover { background: #8883; color: var(--ink); }
+.pane-chat-controls button:focus-visible, .pane-context-dialog button:focus-visible { outline: 2px solid #70aaff; outline-offset: 2px; }
+.pane-chat-controls button:disabled, .pane-context-dialog button:disabled { opacity: .4; cursor: default; }
+.pane-chat-toolbar .pane-stop { margin-left: auto; color: #eea696; }
+.pane-agent-state { display: flex; gap: 12px; align-items: center; justify-content: space-between; border: 1px solid #b98b4545; border-radius: 9px; padding: 10px; margin-bottom: 8px; }
+.pane-agent-state strong, .pane-agent-state small { display: block; }
+.pane-agent-state strong { font-weight: 650; color: var(--ink); }
+.pane-agent-state small { margin-top: 3px; }
+.pane-command-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; max-height: 220px; overflow: auto; padding: 9px 0 0; }
+.pane-command-list button { display: flex; gap: 5px; justify-content: space-between; text-align: left; }
+.pane-command-list small { grid-column: 1 / -1; padding: 4px; }
+.pane-file-chip { display: inline-flex; align-items: center; padding: 10px; overflow-wrap: anywhere; font-size: 11px; }
+.pane-context-dialog { position: fixed; inset: 0; width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; margin: auto; padding: 22px; border: 1px solid #8885; border-radius: 14px; color: var(--ink); background: var(--focus-charcoal, #202024); box-shadow: 0 20px 80px #0007; font: 13px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; }
+.pane-context-dialog::backdrop { background: #0008; }
+.pane-context-dialog header, .pane-context-dialog footer, .pane-context-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pane-context-dialog header strong { font-size: 19px; font-weight: 800; }
+.pane-context-dialog p, .pane-context-dialog small, .pane-context-dialog footer span, .pane-context-actions span { color: var(--ink-soft); }
+.pane-context-dialog input:not([hidden]), .pane-context-dialog textarea { display: block; width: 100%; margin: 12px 0; padding: 9px; border: 1px solid #8885; border-radius: 7px; background: #8881; color: inherit; }
+.pane-context-dialog textarea { min-height: 100px; resize: vertical; }
+.pane-context-list { display: grid; gap: 6px; max-height: 180px; overflow: auto; margin: 12px 0; }
+.pane-context-list button { text-align: left; }
+.pane-context-list small, .pane-context-preview small { display: block; }
+.pane-context-list button[aria-pressed="true"] { border-color: #70aaff; }
+.pane-context-preview { margin: 16px 0; padding: 12px; border: 1px solid #8884; border-radius: 8px; }
+.pane-context-preview pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.pane-context-dialog footer { margin-top: 16px; }
+.pane-model-label { padding: 3px 2px 7px; color: var(--ink-muted); font-size: 11px; }

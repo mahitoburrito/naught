@@ -73,6 +73,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
   accountId.current = me?.user.id || null;
   useEffect(() => () => { accountId.current = null; ++refreshVersion.current; }, []);
   const [error, setError] = useState("");
+  const [connectionError, setConnectionError] = useState("");
   const [notice, setNotice] = useState("");
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(timer); }, [notice]);
   const [busy, setBusy] = useState(false);
@@ -139,7 +140,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
         const response = await fetch("/api/multiplayer/open", { method: "POST" });
         if (response.ok) { const result = await response.json(); const hash = new URLSearchParams(new URL(result.url).hash.slice(1)); setLink({ setup: hash.get("setup"), invite: null }); }
       }
-    }), api("/me").then(setMe).catch(() => {})]).catch(e => setError(e.message)).finally(() => setLoading(false));
+    }), api("/me").then(setMe).catch(() => {})]).catch(e => setConnectionError(`Sharing is unavailable. ${e.message === "fetch failed" ? "Could not reach the sharing server." : e.message}`)).finally(() => setLoading(false));
   }, [embedded]);
   useEffect(() => { if (embedded && ui.open && me && !ui.shareTarget) { if (!incomingLink.get("session")) setPanel("team"); useMultiplayerUI.setState({ open: false }); } }, [embedded, ui.open, me]);
   useEffect(() => { if (ui.inboxOpen && me) { setPanel("inbox"); useMultiplayerUI.setState({ inboxOpen: false }); } }, [ui.inboxOpen, me]);
@@ -216,7 +217,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
   return <div className={`mp ${embedded ? "mp-embedded" : ""} ${me?.preferences.theme === "light" ? "mp-light" : ""}`}>
     {me && pairingId && <DevicePairing key={`${me.user.id}:${pairingId}`} requestId={pairingId} onClose={() => setPairingId(null)} />}
     {!embedded && <header className="mp-header"><a href="/multiplayer" className="mp-logo">openui <span>multiplayer</span></a><span className="mp-private">Private by default</span>{me && <div className="mp-actions"><span>{me.user.name}</span><button onClick={() => setPanel("settings")}>My settings</button><button onClick={() => void action(async () => { await api("/logout", "POST"); setMe(null); setSessions([]); setSelectedId(null); closePanel(); })}>Sign out</button></div>}</header>}
-    {error && <div role="alert" className="mp-alert">{error}<button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
+    {(error || connectionError && (!embedded || ui.open || panel || selected)) && <div role="alert" className="mp-alert">{error || connectionError}<button onClick={() => { setError(""); setConnectionError(""); }} aria-label="Dismiss error">×</button></div>}
     {notice && <div role="status" className="mp-notice">{notice}</div>}
     {me && incoming && <div className="mp-handoff-toast" role="status"><div><strong>{incoming.senderName} {incoming.kind === "created" ? "opened a session for you" : incoming.kind === "item" ? "shared an item with you" : "sent you a session"}</strong><span>{incoming.sessionName}</span></div><button onClick={() => void action(() => openNotification(incoming))}>Open</button><button aria-label="Dismiss session alert" onClick={() => setIncoming(null)}>×</button></div>}
     {loading ? (!embedded && <div className="mp-empty">Opening workspace…</div>) : !me ? ((!embedded || ui.open) && <main className="mp-login">

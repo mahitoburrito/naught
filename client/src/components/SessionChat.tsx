@@ -1,10 +1,12 @@
+import { ChatControls, openNativeAgent } from "./chat/ChatControls";
+import { ChatContextPicker } from "./chat/ChatContextPicker";
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useChatAttachments } from "./chat/useChatAttachments";
 import { ToolActivity, groupMessages } from "./chat/ToolActivity";
 import { useChatTransport } from "./chat/useChatTransport";
 import { ToolCallCard } from "./chat/ToolCallCard";
 import { GoalProgress } from "./chat/GoalProgress";
-import type { ChatMessage, ChatResponse } from "./chat/chatModel";
+import { isNativeMenuCommand, type ChatMessage, type ChatResponse } from "./chat/chatModel";
 import { memo, type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { AgentIcon } from "./AgentIcon";
 import { Codicon } from "./Codicon";
@@ -67,6 +69,7 @@ function SessionConversation({
   const transport = useChatTransport(sessionId, sharedAccount);
   const images = useChatAttachments(sessionId, sharedAccount);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [contextOpen, setContextOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ name: string; url: string } | null>(null);
   const { messages, pending: optimisticMessages, state: chatState, connected, working: transcriptWorking, startupPrompt, error: sendError } = transport;
@@ -129,7 +132,8 @@ function SessionConversation({
   const sessionUnavailable = ["offline", "disconnected", "error"].some((state) =>
     statusLabel.toLowerCase().includes(state),
   );
-  const canSend = connected && chatState === "ready" && !sessionUnavailable && !startupPrompt && !transport.sending && !images.blocked;
+  const commandWithFiles = isNativeMenuCommand(draft.trim()) && images.images.length > 0;
+  const canSend = !commandWithFiles && connected && chatState === "ready" && !(transport.control ? !transport.control.canSend : sessionUnavailable || Boolean(startupPrompt)) && !transport.sending && !images.blocked;
   const hasRunningTool = visibleMessages.some(
     (message) => message.role === "tool" && message.toolStatus === "running",
   );
@@ -176,9 +180,9 @@ function SessionConversation({
 
   const send = (event: FormEvent) => {
     event.preventDefault();
-    const text = draft.trim() || (images.attachments.length ? "Please look at the attached images." : "");
+    const text = draft.trim() || (images.attachments.length ? "Please use the attached files as context." : "");
     if (!text || text.length > 12_000 || !canSend) return;
-    if (transport.send(text, images.attachments)) { images.clear(); setDraft(""); jumpToLatest(); textareaRef.current?.focus(); }
+    if (transport.send(text, images.attachments)) { if (!sharedAccount && text.startsWith("/")) openNativeAgent(sessionId); images.clear(); setDraft(""); jumpToLatest(); textareaRef.current?.focus(); }
   };
 
   useEffect(() => {
@@ -186,7 +190,7 @@ function SessionConversation({
   }, [autoFocus]);
 
   const answerStartupPrompt = transport.answerStartup;
-  const connectionLabel = transport.accessEnded ? "Access ended"
+  const connectionLabel = transport.control && connected && !["unavailable", "unsupported"].includes(chatState) ? "" : transport.accessEnded ? "Access ended"
     : sessionUnavailable ? "Session offline · history is still available"
     : !connected ? "Reconnecting… Your draft is saved."
     : chatState === "unsupported" ? "Chat is not supported for this agent. Use Terminal."
@@ -225,7 +229,7 @@ function SessionConversation({
                     className="h-1.5 w-1.5 rounded-full"
                     style={{ backgroundColor: connected ? statusColor : "oklch(57% 0.01 255)" }}
                   />
-                  {connected ? statusLabel : "Connecting"}
+                  {transport.control?.title || (connected ? statusLabel : "Connecting")}
                 </span>
               </span>
             </header>
@@ -233,7 +237,7 @@ function SessionConversation({
 
           {visibleMessages.length > 0 || isAgentThinking || startupPrompt ? (
             <div className="chat-message-list" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions">
-              {startupPrompt && (
+              {startupPrompt && !transport.control && (
                 <StartupPromptCard
                   prompt={startupPrompt}
                   onConfirm={() => answerStartupPrompt("\r")}
@@ -263,7 +267,7 @@ function SessionConversation({
               )}
             </div>
           ) : (
-            <EmptyConversation agentName={agentName} agentId={agentId} agentColor={agentColor} state={chatState} />
+            <EmptyConversation agentName={agentName} agentId={agentId} agentColor={agentColor} state={chatState} control={transport.control} />
           )}
 
         </article>
@@ -272,16 +276,17 @@ function SessionConversation({
       <div className="chat-composer-region">
       {transport.goal && !transport.accessEnded && <GoalProgress goal={transport.goal} fresh={connected && chatState === "ready" && transport.goalState === "live"} working={transcriptWorking === true} />}
       {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
+      {!sharedAccount && <ChatControls sessionId={sessionId} agentId={agentId} control={transport.control} messages={messages} draft={draft} thinking={isAgentThinking} onCommand={command => { setDraft(command); textareaRef.current?.focus(); }} onContext={() => setContextOpen(true)} onRefresh={transport.retry} />}
       <form onSubmit={send} className="chat-composer-wrap"
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
         onDrop={(event) => { event.preventDefault(); setDragging(false); images.add(Array.from(event.dataTransfer.files)); }}>
-        <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden aria-label="Choose images" onChange={(event) => { images.add(Array.from(event.target.files || [])); event.target.value = ""; }} />
+        <input ref={fileInput} type="file" accept={sharedAccount ? "image/png,image/jpeg,image/gif,image/webp" : undefined} multiple hidden aria-label={sharedAccount ? "Choose images" : "Choose files"} onChange={(event) => { images.add(Array.from(event.target.files || [])); event.target.value = ""; }} />
         {connectionLabel && <div className="chat-connection" role="status" title={sharedAccount ? "New replies appear here automatically. This status covers the chat, not files on another computer." : undefined}>{connectionLabel}{chatState === "unavailable" && !transport.accessEnded && <button type="button" onClick={transport.retry}>Retry now</button>}</div>}
         <div className={`chat-composer ${dragging ? "chat-composer-dragging" : ""}`}>
-          {dragging && <div className="chat-drop-hint">Drop images here</div>}
-          {images.images.length > 0 && <div className="chat-image-tray" aria-label="Attached images">{images.images.map((image) => <div key={image.id} className="chat-image-draft">
-            <button type="button" className="chat-image-preview-button" aria-label={`Preview ${image.name}`} onClick={() => setPreviewImage(image)}><img src={image.url} alt={image.name} /></button>
+          {dragging && <div className="chat-drop-hint">Drop {sharedAccount ? "images" : "files"} here</div>}
+          {images.images.length > 0 && <div className="chat-image-tray" aria-label={sharedAccount ? "Attached images" : "Attached files"}>{images.images.map((image) => <div key={image.id} className="chat-image-draft">
+            <button type="button" className="chat-image-preview-button" aria-label={`Preview ${image.name}`} onClick={() => { if (image.kind !== "file") setPreviewImage(image); }}>{image.kind === "file" ? <span className="pane-file-chip">📄 {image.name}</span> : <img src={image.url} alt={image.name} />}</button>
             <button type="button" className="chat-image-remove" aria-label={`Remove ${image.name}`} onClick={() => images.remove(image.id)}><Codicon name="close" size={12} /></button>
             <span title={image.name}>{image.status === "uploading" ? "Uploading…" : image.status === "failed" ? "Upload failed" : image.name}</span>
             {image.error && <small role="alert">{image.error}</small>}
@@ -292,16 +297,18 @@ function SessionConversation({
             }
           }} rows={1} placeholder={`Message ${agentName}…`} />
           <div className="chat-composer-footer">
-            <button type="button" className="chat-attach" aria-label="Attach images" title="Add images, paste, or drop them here" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
+            <button type="button" className="chat-attach" aria-label={sharedAccount ? "Attach images" : "Attach files"} title="Add images, text, code, or PDFs" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
             <span className="chat-directory" title={directory}><Codicon name="folder" size={13} /><span>{directory.split(/[\\/]/).filter(Boolean).pop() || directory}</span></span>
             {(!sharedAccount || onShare) && <button type="button" className="chat-attach" aria-label="Share session" title="Share this chat" onClick={onShare || (() => useMultiplayerUI.getState().share({ id: sessionId, name: String(useStore.getState().nodes.find(node => node.data.sessionId === sessionId)?.data.customName || agentName), local: true }))}><Codicon name="link-external" size={17} /></button>}
             <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
           </div>
         </div>
+        {commandWithFiles && <p className="chat-send-error" role="alert">Remove attachments before opening an agent menu. Your files will stay in this draft until you remove them.</p>}
         {images.error && <p className="chat-send-error" role="alert">{images.error}</p>}
         {(sendError || draft.trim().length > 12_000) && <p className="chat-send-error" role="alert">{draft.trim().length > 12_000 ? "Message is too long. Please use 12,000 characters or fewer." : sendError}</p>}
       </form>
       </div>
+      {contextOpen && <ChatContextPicker sessionId={sessionId} onAttach={file => images.add([file])} onClose={() => setContextOpen(false)} />}
       {previewImage && <ImagePreview image={previewImage} onClose={() => setPreviewImage(null)} />}
     </section>
   );
@@ -399,7 +406,7 @@ function ConversationMessage({
     return (
       <div className="chat-user-row flex justify-end">
         <div className="chat-user-bubble">
-          {!!message.attachments?.length && <div className="chat-sent-images">{message.attachments.map((image) => <button key={image.id} type="button" aria-label={`Preview ${image.name}`} onClick={() => onPreviewImage(image)}><img src={image.url} alt={image.name} /></button>)}</div>}
+          {!!message.attachments?.length && <div className="chat-sent-images">{message.attachments.map((image) => image.kind === "file" ? <span className="pane-file-chip" key={image.id}>📄 {image.name}</span> : <button key={image.id} type="button" aria-label={`Preview ${image.name}`} onClick={() => onPreviewImage(image)}><img src={image.url} alt={image.name} /></button>)}</div>}
           <p className="m-0 whitespace-pre-wrap break-words">{message.text}</p>
           {message.delivery && <span className="chat-delivery">{message.delivery === "sending" ? "Sending…" : message.delivery === "accepted" ? "Sent · syncing…" : message.delivery === "failed" ? "Not sent" : "Send not confirmed"}{message.delivery === "failed" && <button type="button" onClick={onEdit}>Edit and retry</button>}</span>}
         </div>
@@ -447,13 +454,15 @@ function EmptyConversation({
   agentId,
   agentColor,
   state,
+  control,
 }: {
   agentName: string;
   agentId: string;
   agentColor: string;
   state: ChatResponse["state"];
+  control?: ChatResponse["control"];
 }) {
-  const copy = state === "ready" ? `What would you like to work on with ${agentName}?`
+  const copy = control && control.phase !== "ready" ? control.detail : state === "ready" ? `What would you like to work on with ${agentName}?`
     : state === "unsupported" ? "This agent uses Terminal. Chat is not available."
     : state === "unavailable" ? "Messages could not load. Retrying…"
     : "Connecting to your conversation…";

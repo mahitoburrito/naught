@@ -1,5 +1,6 @@
-import { sessions, isAgentInputPromptReady, scheduleSessionTitleGeneration } from "./sessionManager";
-import { resolveChatImages, withImagePaths } from "./chatAttachments";
+import { readAgentControl } from "./agentChatControl";
+import { sessions, scheduleSessionTitleGeneration } from "./sessionManager";
+import { resolveChatAttachments, withAttachmentPaths } from "./chatAttachments";
 import { assertLocalChatWritable } from "./localChatFence";
 
 // The local composer and shared composer use the same submission path. Keep
@@ -15,10 +16,15 @@ export function submitSessionChat(sessionId: string, input: unknown, attachments
     assertLocalChatWritable(sessionId);
     const session = sessions.get(sessionId);
     if (!session?.pty || session.isRestored || session.pendingDelete) throw new Error("Session is unavailable");
-    const ready = session.agentId.includes("codex") ? !!session.codexSessionId : session.agentId.includes("claude") ? !!session.claudeSessionId : true;
-    if (!ready && !isAgentInputPromptReady(session)) throw new Error("Agent is still starting");
-    const target = session.pty;
-    const prompt = withImagePaths(text, resolveChatImages(sessionId, attachments));
+    const originalTerminal = session.pty;
+    if (/codex|claude/i.test(session.agentId)) {
+      const control = await readAgentControl(session);
+      if (!control.canSend) throw new Error(`${control.title}. Open the agent to continue.`);
+    }
+    assertLocalChatWritable(sessionId);
+    if (session.pty !== originalTerminal || session.pendingDelete || session.isRestored) throw new Error("Session changed. Try again.");
+    const target = originalTerminal;
+    const prompt = withAttachmentPaths(text, resolveChatAttachments(sessionId, attachments));
     target.write(`\x1b[200~${prompt.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")}\x1b[201~`);
     session.lastInputTime = Date.now();
     await new Promise(resolve => setTimeout(resolve, 80));
