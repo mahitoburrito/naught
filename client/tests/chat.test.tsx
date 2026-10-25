@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ready()));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-  sessionStorage.clear();
+  sessionStorage.clear(); localStorage.clear();
   useStore.setState({ appearanceMode: "system", diffTheme: "github-dark" });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -304,7 +304,7 @@ it.each([['claude', 'Claude Code'], ['codex', 'Codex']])('uses the same composer
   act(() => Socket.instances.at(-1)!.open());
   const input = screen.getByRole('textbox', { name: `Message ${agentName}` });
   expect(document.activeElement).toBe(input);
-  expect(screen.getByRole('heading', { name: 'What are we working on?' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'What would you like to build?' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Attach files' })).toBeTruthy();
   fireEvent.change(input, { target: { value: 'Hello from Pane' } });
   fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
@@ -376,7 +376,7 @@ it("opens a native model control without sending or replacing the unfinished dra
   act(() => Socket.instances[0].open()); await flush();
   const input = screen.getByRole("textbox", { name: "Message Codex" });
   fireEvent.change(input, { target: { value: "My unfinished idea" } });
-  fireEvent.click(screen.getByRole("button", { name: "Model & effort: gpt-test" }));
+  fireEvent.click(screen.getByRole("button", { name: "Model & effort: GPT-test" }));
   expect((input as HTMLTextAreaElement).value).toBe("My unfinished idea");
   expect(Socket.instances[0].sent).toHaveLength(1);
   expect(JSON.parse(Socket.instances[0].sent[0])).toMatchObject({ type: "chat-input", data: "/model", attachments: [] });
@@ -392,4 +392,27 @@ it("puts Stop in the send position and keeps a waiting draft when stopping", asy
   expect(fetch).toHaveBeenCalledWith("/api/sessions/stop-control/stop", { method: "POST" });
   expect((input as HTMLTextAreaElement).value).toBe("My next question");
   expect(Socket.instances[0].sent).toHaveLength(0);
+});
+
+it("keeps model choices inside chat and sends a versioned choice", async () => {
+  const menu = { version: "model-v1", kind: "model", title: "Select Model and Effort", options: [
+    { id: "1", label: "GPT-6.1-Sol", description: "Latest model.", selected: false },
+    { id: "2", label: "GPT-6-Astra (current)", description: "Frontier model.", selected: true },
+  ] };
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [], control: { phase: "attention", canSend: false, menu } }) } as Response);
+  useStore.setState({ workspaceViews: { "model-test": "chat" } });
+  render(<SessionChat {...props} sessionId="model-test" />); await flush();
+  const input = screen.getByRole("textbox"); fireEvent.change(input, { target: { value: "Keep my thought" } });
+  fireEvent.click(screen.getByRole("button", { name: "GPT-6-Astra Frontier model." })); await flush();
+  expect(fetch).toHaveBeenCalledWith("/api/sessions/model-test/menu", expect.objectContaining({ body: JSON.stringify({ version: "model-v1", optionId: "2" }) }));
+  expect(useStore.getState().workspaceViews["model-test"]).toBe("chat");
+  expect((input as HTMLTextAreaElement).value).toBe("Keep my thought");
+  expect(screen.queryByRole("button", { name: "Open agent" })).toBeNull();
+});
+it("restores a draft after the browser session ends", async () => {
+  const first = render(<SessionChat {...props} sessionId="saved-across-restart" />); await flush();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Keep this after restart" } });
+  first.unmount(); sessionStorage.clear();
+  render(<SessionChat {...props} sessionId="saved-across-restart" />); await flush();
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Keep this after restart");
 });

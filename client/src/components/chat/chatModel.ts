@@ -37,7 +37,7 @@ export interface ChatGoal {
 }
 
 export interface ChatResponse {
-  control?: { phase: "starting" | "ready" | "working" | "attention" | "offline"; title: string; detail: string; canSend: boolean; canStop: boolean; canResume: boolean };
+  control?: { menu?: { version: string; kind: "model" | "effort" | "permissions" | "update"; title: string; detail?: string; options: { id: string; label: string; description: string; selected: boolean }[] }; phase: "starting" | "ready" | "working" | "attention" | "offline"; title: string; detail: string; canSend: boolean; canStop: boolean; canResume: boolean };
   available: boolean;
   state: "connecting" | "ready" | "unsupported" | "unavailable";
   messages: ChatMessage[];

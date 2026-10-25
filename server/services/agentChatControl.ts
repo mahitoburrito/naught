@@ -1,3 +1,4 @@
+import { parseAgentMenu, type AgentMenu } from "./agentMenu";
 import { Terminal } from "@xterm/headless";
 import type { Session } from "../types";
 
@@ -25,10 +26,13 @@ export interface AgentChatControl {
   canSend: boolean;
   canStop: boolean;
   canResume: boolean;
+  menu?: AgentMenu;
 }
 export function classifyAgentScreen(session: Session, screen: string): AgentChatControl {
   const result = (phase: AgentChatControl["phase"], title: string, detail: string, canSend = false): AgentChatControl => ({ phase, title, detail, canSend, canStop: phase === "working", canResume: phase === "offline" });
   if (!session.pty || session.isRestored) return result("offline", "Session offline", "Your chat is saved. Resume to keep going.");
+  const menu = parseAgentMenu(screen);
+  if (menu) return { ...result("attention", menu.title, menu.kind === "update" ? "You can keep working and update later." : "Choose a setting below."), menu };
   const bottom = screen.trimEnd().split("\n").slice(-14).join("\n");
   if (/login expired|not logged in|sign in with|sign in to|select login method|OAuth.*(?:expired|error)/i.test(bottom)) return result("attention", "Sign in to continue", "Open the agent to finish signing in.");
   if (/loading development channels|local development.*(?:only|use)|trust (?:this|the)|do you trust|would you like to (?:run|approve|allow)|allow this|requires approval|permission required/i.test(bottom)) return result("attention", "The agent needs your choice", "Open the agent to review its full question.");

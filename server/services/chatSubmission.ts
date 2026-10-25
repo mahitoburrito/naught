@@ -9,10 +9,7 @@ const queues = new Map<string, { tail: Promise<void>; count: number }>();
 export function submitSessionChat(sessionId: string, input: unknown, attachments?: unknown): Promise<void> {
   const text = typeof input === "string" ? input.replace(/\r\n?/g, "\n").replace(/\0/g, "").trim() : "";
   if (!text || text.length > 12000) return Promise.reject(new Error("Use a message of 1–12,000 characters"));
-  const queue = queues.get(sessionId) || { tail: Promise.resolve(), count: 0 };
-  if (queue.count >= 8) return Promise.reject(new Error("Messages are still sending. Try again shortly."));
-  queue.count++; queues.set(sessionId, queue);
-  const result = queue.tail.catch(() => {}).then(async () => {
+  return enqueueSessionInput(sessionId, async () => {
     assertLocalChatWritable(sessionId);
     const session = sessions.get(sessionId);
     if (!session?.pty || session.isRestored || session.pendingDelete) throw new Error("Session is unavailable");
@@ -33,7 +30,17 @@ export function submitSessionChat(sessionId: string, input: unknown, attachments
     if (session.pty !== target || session.pendingDelete) throw new Error("Session ended before submission");
     target.write("\r"); scheduleSessionTitleGeneration(sessionId, text);
   });
-  queue.tail = result;
+}
+
+/** Settings and messages share one queue so their keystrokes cannot interleave. */
+export function enqueueSessionInput<T>(sessionId: string, action: () => Promise<T>): Promise<T> {
+  const queue = queues.get(sessionId) || { tail: Promise.resolve(), count: 0 };
+  if (queue.count >= 8) return Promise.reject(new Error("Messages are still sending. Try again shortly."));
+  queue.count++; queues.set(sessionId, queue);
+  const result = queue.tail.catch(() => {}).then(action);
+  queue.tail = result.then(() => {});
+  // Observe both promises: queue.tail may reject before another call drains it.
+  void queue.tail.catch(() => {});
   void result.finally(() => { if (!--queue.count) queues.delete(sessionId); }).catch(() => {});
   return result;
 }

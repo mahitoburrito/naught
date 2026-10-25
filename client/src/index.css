@@ -794,3 +794,61 @@ select:focus-visible {
   .chat-model { max-width:43%; }
   .chat-answer-copy { opacity:1; }
 }
+
+/* Quiet chat chrome. The terminal is an explicit workspace choice. */
+.focus-toolbar { height:54px; flex-basis:54px; padding-right:20px; gap:20px; }
+.pane-chat-identity { flex:1; min-width:0; display:flex; align-items:baseline; gap:10px; }
+.pane-chat-identity strong { font-size:14px; font-weight:650; letter-spacing:-.02em; color:var(--ink); }
+.pane-chat-identity > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--ink-muted); }
+.focus-toolbar-tools { height:auto; gap:5px; padding:0; border:0; background:transparent; overflow:visible; }
+.focus-toolbar-tools .workspace-icon-button { height:30px; width:30px; border-radius:8px; }
+.pane-new-chat { display:flex; align-items:center; gap:6px; padding:7px 10px; border-radius:8px; margin-left:6px; font-size:12px; color:var(--ink); }
+.pane-new-chat:hover { background:var(--surface-hover); }
+.pane-workspace-menu { position:relative; }
+.pane-workspace-menu summary { display:flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:8px; cursor:pointer; color:var(--ink-muted); list-style:none; }
+.pane-workspace-menu summary::-webkit-details-marker { display:none; }
+.pane-workspace-menu summary:hover, .pane-workspace-menu[open] summary { background:var(--surface-hover); color:var(--ink); }
+.pane-workspace-options { position:absolute; top:calc(100% + 10px); right:0; width:210px; padding:6px; background:var(--surface); border:1px solid var(--line-soft); border-radius:12px; box-shadow:var(--glass-shadow); }
+.pane-workspace-options button { display:flex; align-items:center; gap:9px; width:100%; padding:9px; border-radius:6px; text-align:left; color:var(--ink-soft); font-size:12px; }
+.pane-workspace-options button:hover { background:var(--surface-hover); color:var(--ink); }
+.chat-conversation[data-empty="true"] { justify-content:center; padding-bottom:clamp(20px,10vh,100px); }
+.chat-conversation[data-empty="true"] .chat-scroll { flex:0 1 auto; padding-top:24px; padding-bottom:16px; }
+.chat-empty { padding:16px 0 0; }
+.chat-empty-agent { display:none; }
+.chat-empty .pane-chat-heading { font-size:29px; font-weight:750; letter-spacing:-.045em; margin:0; }
+.chat-empty p { font-size:13px; margin:10px 0 0; color:var(--ink-muted); }
+.chat-composer { border-radius:22px; padding:15px 14px 11px; box-shadow:0 5px 28px #00000005, 0 1px 4px #00000006; }
+.chat-composer:focus-within { border-color:var(--line-strong); }
+.chat-composer textarea { min-height:43px; }
+.chat-setting { font-size:12px; }
+.chat-setting small { font-size:11px; }
+.chat-image-draft.chat-file-draft { display:flex; align-items:center; gap:8px; flex:0 0 auto; max-width:280px; padding:10px 34px 10px 10px; border:1px solid var(--line-soft); border-radius:10px; background:var(--focus-charcoal); color:var(--ink-muted); }
+.chat-file-draft > span { padding:0; font-size:12px; color:var(--ink-soft); }
+.chat-file-draft > .codicon { flex-shrink:0; }
+.chat-file-draft .chat-image-remove { top:50%; right:6px; transform:translateY(-50%); width:20px; height:20px; border:0; border-radius:5px; box-shadow:none; background:transparent; }
+.pane-file-chip { gap:6px; padding:4px 0; color:inherit; }
+.chat-native-menu { position:absolute; right:0; bottom:calc(100% + 14px); z-index:40; display:flex; flex-direction:column; width:420px; max-width:100%; max-height:min(460px,55vh); overflow:hidden; padding:8px; border:1px solid var(--line-soft); border-radius:16px; box-shadow:0 14px 50px #00000014, 0 2px 8px #00000008; background:var(--surface); color:var(--ink); }
+[data-empty="true"] .chat-native-menu { max-height:min(360px,36vh); }
+.chat-native-menu header { display:flex; justify-content:space-between; align-items:center; padding:5px 8px 10px; flex-shrink:0; }
+.chat-native-menu header strong { font-size:13px; font-weight:650; }
+.chat-native-menu header button { display:flex; padding:5px; border-radius:6px; color:var(--ink-muted); }
+.chat-native-menu header button:hover { background:var(--surface-hover); }
+.chat-native-options { overflow-y:auto; min-height:0; overscroll-behavior:contain; }
+.chat-native-options > button { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; padding:10px; border-radius:9px; text-align:left; }
+.chat-native-options > button:hover:not(:disabled), .chat-native-options > button[aria-current="true"] { background:var(--surface-hover); }
+.chat-native-options button strong { display:block; font-size:12px; font-weight:550; }
+.chat-native-options button small { display:block; margin-top:3px; font-size:11px; line-height:1.45; color:var(--ink-muted); }
+.chat-native-options button .codicon { flex-shrink:0; color:var(--link); }
+.chat-native-menu button:disabled { opacity:.55; cursor:wait; }
+.chat-menu-feedback { padding:6px 10px; margin:0; font-size:11px; color:var(--ink-muted); }
+.chat-menu-feedback[role="alert"] { color:var(--error); }
+.chat-update-choice { padding:0 8px 8px; font-size:12px; color:var(--ink-soft); }
+.chat-update-choice p { margin:0 0 12px; }
+.chat-update-choice button { padding:8px 11px; border-radius:8px; background:var(--surface-hover); color:var(--ink); }
+.pane-agent-state { border:0; border-radius:8px; padding:8px 4px; font-size:12px; }
+.pane-agent-state small { font-size:11px; }
+@media(max-width:600px) { .pane-new-chat span, .pane-chat-identity > span { display:none; } .focus-toolbar { gap:10px; padding-right:12px; } }
+/* Menus sit above the whole composer, including taller drafts and attachments. */
+.chat-composer { position:relative; }
+.chat-inline-controls { position:static; }
+.chat-native-menu, .chat-tools-menu, .chat-command-popover { bottom:calc(100% + 10px); }

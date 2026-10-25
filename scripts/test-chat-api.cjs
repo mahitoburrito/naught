@@ -95,6 +95,32 @@ let imageDirectory, fileDirectory, socket;
   const gated = await apiRoutes.request(`/sessions/${id}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'Do not type this into an approval' }) });
   assert.equal(gated.status, 409);
   assert.equal(writes.length, beforeGate, 'native transcript id never bypasses a current approval');
+  const { readAgentControl, resetAgentScreen, recordAgentOutput } = require('../dist/electron/server/services/agentChatControl.js');
+  let cursor = 0;
+  const menuScreen = () => `Select Model and Effort\r\n${cursor === 0 ? '›' : ' '} 1. Model A  First model\r\n${cursor === 1 ? '›' : ' '} 2. Model B  Second model\r\nenter select · esc back`;
+  resetAgentScreen(session); session.outputBuffer = [menuScreen()];
+  session.pty.write = value => {
+    writes.push(value);
+    if (value === '\x1b[B') { cursor = 1; recordAgentOutput(session, '\x1b[2J\x1b[H' + menuScreen()); }
+  };
+  const menu = (await readAgentControl(session)).menu;
+  assert.ok(menu, 'settings menu is recognized');
+  const choose = body => apiRoutes.request(`/sessions/${id}/menu`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const beforeMenu = writes.length;
+  assert.equal((await choose({ version: 'stale', optionId: '2' })).status, 409);
+  assert.equal((await choose({ version: menu.version, optionId: '999' })).status, 409);
+  holdLocalChat(id, move);
+  assert.equal((await choose({ version: menu.version, optionId: '2' })).status, 409);
+  releaseLocalChat(id, move);
+  assert.equal(writes.length, beforeMenu, 'stale and fenced menus send no keys');
+  assert.equal((await choose({ version: menu.version, optionId: '2' })).status, 200);
+  assert.deepEqual(writes.slice(beforeMenu), ['\x1b[B', '\r'], 'moves to the validated choice before selecting');
+  assert.equal((await choose({ version: menu.version, optionId: '1' })).status, 409, 'old cursor version is rejected');
+  const latestMenu = (await readAgentControl(session)).menu;
+  assert.equal((await choose({ version: latestMenu.version, action: 'cancel' })).status, 200);
+  assert.equal(writes.at(-1), '\x1b');
+  recordAgentOutput(session, '\x1b[2J\x1b[HWould you like to run this command?\r\n› 1. Yes\r\n  2. No\r\nenter select · esc back');
+  assert.equal((await choose({ version: latestMenu.version, optionId: '1' })).status, 409, 'settings endpoint never confirms an approval');
   console.log('Chat API integration passed: uploads, ordered prompts, handoff input drain, blocked restarts/deletes/uploads, delete deadline, and undo.');
 })().then(() => finish(0), error => { console.error(error); finish(1); });
 function finish(code) {

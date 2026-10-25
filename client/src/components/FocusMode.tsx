@@ -260,82 +260,27 @@ export function FocusMode() {
       style={{ background: "var(--focus-charcoal)" }}
     >
       <header className="focus-toolbar titlebar-drag">
+        <div className="pane-chat-identity">
+          <strong>{focusedSessions.length > 1 ? `${focusedSessions.length} chats` : focusedSessions[0].session!.agentName}</strong>
+          <span>{(focusedSessions.find(entry => entry.nodeId === activePane) || focusedSessions[0]).session!.cwd?.split(/[\\/]/).filter(Boolean).pop()}</span>
+        </div>
         <nav className="focus-toolbar-tools titlebar-no-drag" aria-label="Focus tools">
-          <WorkspaceIconButton
-            icon="zoom-out"
-            label="Canvas"
-            interaction="nudge-left"
-            onClick={() => setViewMode("canvas")}
-            title="Back to canvas (Escape)"
-            iconSize={14}
-          />
-          <span className="mx-0.5 h-4 w-px bg-white/[0.075]" />
-          {focusedSessions.length === 1 && <div className="focus-view-switch">
-            <WorkspaceIconButton
-              icon="comment-discussion"
-              label="Chat"
-              active={workspaceView === "chat"}
-              onClick={() => setWorkspaceView("chat")}
-              className="h-7 w-7"
-              iconSize={14}
-            />
-            <WorkspaceIconButton
-              icon="terminal"
-              label="Terminal"
-              title="Terminal (Cmd/Ctrl+J)"
-              active={workspaceView === "terminal"}
-              onClick={() => setWorkspaceView("terminal")}
-              className="h-7 w-7"
-              iconSize={14}
-            />
-            <WorkspaceIconButton
-              icon="layout-sidebar-right"
-              label="Chat and terminal"
-              active={workspaceView === "split"}
-              onClick={() => setWorkspaceView("split")}
-              className="h-7 w-7"
-              iconSize={14}
-            />
-          </div>}
-          {focusedSessions.length > 1 && <select aria-label="Chat layout" value={focusLayout} onChange={(event) => setFocusLayout(event.target.value as "columns" | "grid")} className="mx-1 rounded bg-surface px-2 py-1 text-[11px] text-zinc-300">
-            <option value="columns">Side by side</option><option value="grid">Grid</option>
-          </select>}
-          <WorkspaceIconButton icon="bell" label="Notifications" title="Done-only notifications" active={useStore.getState().activityCenterOpen} onClick={() => useStore.getState().setActivityCenterOpen(!useStore.getState().activityCenterOpen)} badge={useStore.getState().agentActivityEvents.some((event) => event.createdAt > useStore.getState().activityLastSeenAt) ? <span className="absolute right-0 top-0 h-2 w-2 rounded-full bg-[#86efac]" /> : undefined} iconSize={14} />
-          <WorkspaceIconButton
-            icon="graph-line"
-            label="Model training"
-            active={researchPanelOpen}
-            onClick={() => {
-              if (researchPanelOpen) {
-                closeResearchPanel();
-              } else {
-                researchPanelDismissedRef.current = false;
-                setResearchPanelOpen(true);
-              }
-            }}
-            title="Probe model training"
-            iconSize={14}
-          />
-          <WorkspaceIconButton
-            icon="globe"
-            label="Browser"
-            active={browserPanelOpen}
-            onClick={() => {
-              setBrowserPanelOpen(!browserPanelOpen);
-            }}
-            title="Browser dock (Cmd+Shift+B)"
-            iconSize={14}
-          />
-          <WorkspaceIconButton
-            icon="add"
-            label="New session"
-            interaction="rotate-quarter"
-            onClick={() => {
-              setNewSessionForNodeId(null);
-              setNewSessionModalOpen(true);
-            }}
-            iconSize={14}
-          />
+          {focusedSessions.length === 1 && <>
+            <WorkspaceIconButton icon="comment-discussion" label="Chat" active={workspaceView === "chat"} onClick={() => setWorkspaceView("chat")} iconSize={16} />
+            <WorkspaceIconButton icon="terminal" label="Terminal" title="Terminal (Cmd/Ctrl+J)" active={workspaceView === "terminal"} onClick={() => setWorkspaceView("terminal")} iconSize={16} />
+          </>}
+          {focusedSessions.length > 1 && <select aria-label="Chat layout" value={focusLayout} onChange={event => setFocusLayout(event.target.value as "columns" | "grid")} className="mx-1 rounded bg-surface px-2 py-1 text-[11px] text-zinc-300"><option value="columns">Side by side</option><option value="grid">Grid</option></select>}
+          <details className="pane-workspace-menu" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>
+            <summary aria-label="More workspace tools"><Codicon name="ellipsis" size={18} /></summary>
+            <div className="pane-workspace-options" onClick={event => { const details = event.currentTarget.closest("details"); if (details) details.open = false; }}>
+              <button type="button" onClick={() => setWorkspaceView("split")}><Codicon name="layout-sidebar-right" size={15} />Chat and terminal</button>
+              <button type="button" onClick={() => setViewMode("canvas")}><Codicon name="layout" size={15} />Canvas</button>
+              <button type="button" onClick={() => useStore.getState().setActivityCenterOpen(!useStore.getState().activityCenterOpen)}><Codicon name="bell" size={15} />Notifications</button>
+              <button type="button" onClick={() => { if (researchPanelOpen) closeResearchPanel(); else { researchPanelDismissedRef.current = false; setResearchPanelOpen(true); } }}><Codicon name="graph-line" size={15} />Model training</button>
+              <button type="button" onClick={() => setBrowserPanelOpen(!browserPanelOpen)}><Codicon name="globe" size={15} />Browser</button>
+            </div>
+          </details>
+          <button type="button" className="pane-new-chat" aria-label="New session" onClick={() => { setNewSessionForNodeId(null); setNewSessionModalOpen(true); }}><Codicon name="add" size={16} /><span>New chat</span></button>
         </nav>
       </header>
 

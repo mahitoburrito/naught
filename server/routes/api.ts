@@ -1,12 +1,13 @@
-import { readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
+import { parseAgentMenu } from "../services/agentMenu";
+import { readAgentScreen, readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
 import { bodyLimit } from "hono/body-limit";
-import { submitSessionChat, drainSessionChat } from "../services/chatSubmission";
+import { submitSessionChat, drainSessionChat, enqueueSessionInput } from "../services/chatSubmission";
 import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatAttachments, saveChatFile, readChatFile } from "../services/chatAttachments";
 import { parseClaudeConversation, parseCodexConversation } from "../services/chatTranscript";
 import { readCodexGoal, goalFields } from "../services/chatGoal";
 import { createHash } from "node:crypto";
 import { findLiveCodexTranscript, type LocalCodexIdentity } from "../services/localCodexIdentity";
-import { localChatBlocked } from "../services/localChatFence";
+import { localChatBlocked, assertLocalChatWritable } from "../services/localChatFence";
 import { Hono } from "hono";
 import * as pty from "node-pty";
 import {
@@ -2160,6 +2161,48 @@ apiRoutes.post("/sessions", async (c) => {
     gitBranch: result.gitBranch,
     launchCheckpoint,
   });
+});
+
+apiRoutes.post("/sessions/:sessionId/menu", async (c) => {
+  const id = c.req.param("sessionId");
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body.version !== "string" || !(body.action === "cancel" || typeof body.optionId === "string")) return c.json({ error: "Choose a current menu option." }, 400);
+  try {
+    await enqueueSessionInput(id, async () => {
+      const session = sessions.get(id);
+      const target = session?.pty;
+      const check = () => {
+        assertLocalChatWritable(id);
+        if (!session || !target || sessions.get(id) !== session || session.pty !== target || session.isRestored || session.pendingDelete) throw new Error("This chat changed. Try again.");
+        if (!/codex|claude/i.test(session.agentId)) throw new Error("Unsupported agent.");
+      };
+      check();
+      const menu = parseAgentMenu(await readAgentScreen(session!));
+      check();
+      if (!menu || menu.version !== body.version) throw new Error("The menu changed. Please choose again.");
+      if (body.action === "cancel") { target!.write("\x1b"); return; }
+      const selected = menu.options.findIndex(option => option.selected);
+      const chosen = menu.options.findIndex(option => option.id === body.optionId);
+      if (chosen < 0 || selected < 0) throw new Error("Choose a current menu option.");
+      const direction = chosen > selected ? "\x1b[B" : "\x1b[A";
+      const optionsKey = (value: typeof menu) => JSON.stringify(value.options.map(({ selected: _selected, ...option }) => option));
+      let current = selected;
+      while (current !== chosen) {
+        check();
+        target!.write(direction);
+        await new Promise(resolve => setTimeout(resolve, 75));
+        const next = parseAgentMenu(await readAgentScreen(session!));
+        check();
+        current += chosen > selected ? 1 : -1;
+        if (!next || next.kind !== menu.kind || next.title !== menu.title || optionsKey(next) !== optionsKey(menu) || !next.options[current]?.selected) throw new Error("The menu changed. Please choose again.");
+      }
+      // The only submit here is for a validated settings menu. A subsequent
+      // security confirmation remains a separate, explicit user decision.
+      check();
+      target!.write("\r");
+    });
+    return c.json({ success: true });
+  } catch (error) { return c.json({ error: (error as Error).message }, 409); }
 });
 
 apiRoutes.post("/sessions/:sessionId/stop", async (c) => {
