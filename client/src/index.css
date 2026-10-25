@@ -835,7 +835,7 @@ select:focus-visible {
 .chat-native-menu header button:hover { background:var(--surface-hover); }
 .chat-native-options { overflow-y:auto; min-height:0; overscroll-behavior:contain; }
 .chat-native-options > button { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; padding:10px; border-radius:9px; text-align:left; }
-.chat-native-options > button:hover:not(:disabled), .chat-native-options > button[aria-current="true"] { background:var(--surface-hover); }
+.chat-native-options > button:hover:not(:disabled), .chat-native-options > button[data-focused="true"] { background:var(--surface-hover); }
 .chat-native-options button strong { display:block; font-size:12px; font-weight:550; }
 .chat-native-options button small { display:block; margin-top:3px; font-size:11px; line-height:1.45; color:var(--ink-muted); }
 .chat-native-options button .codicon { flex-shrink:0; color:var(--link); }

@@ -87,7 +87,7 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
 
 function AgentMenuPicker({ sessionId, menu, onRefresh }: { sessionId: string; menu: NonNullable<NonNullable<ChatResponse["control"]>["menu"]>; onRefresh: () => void }) {
   const root = useRef<HTMLElement>(null);
-  useEffect(() => { (root.current?.querySelector('[aria-current="true"]') || root.current?.querySelector("button"))?.scrollIntoView?.({ block: "nearest" }); (root.current?.querySelector('[aria-current="true"]') as HTMLElement | null)?.focus(); }, []);
+  useEffect(() => { (root.current?.querySelector('[data-focused="true"]') || root.current?.querySelector("button"))?.scrollIntoView?.({ block: "nearest" }); (root.current?.querySelector('[data-focused="true"]') as HTMLElement | null)?.focus(); }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // A settings change can take a moment. Do not allow another click against
@@ -113,7 +113,7 @@ function AgentMenuPicker({ sessionId, menu, onRefresh }: { sessionId: string; me
     </header>
     {menu.detail && <p className="chat-menu-feedback">{menu.detail}</p>}
     {menu.kind === "update" ? <div className="chat-update-choice"><p>You can keep working and update later.</p><button type="button" disabled={busy} onClick={() => void choose()}>Continue without updating</button></div>
-      : <div className="chat-native-options">{menu.options.map(option => <button type="button" key={option.id} disabled={busy} onClick={() => void choose(option.id)} aria-current={option.selected ? "true" : undefined}><span><strong>{option.label.replace(/\s*\(current\)/, "")}</strong>{option.description && <small>{option.description.trim()}</small>}</span>{option.selected && <Codicon name="check" size={15} />}</button>)}</div>}
+      : <div className="chat-native-options">{menu.options.map(option => <button type="button" key={option.id} disabled={busy} onClick={() => void choose(option.id)} data-focused={option.selected ? "true" : undefined} aria-current={/\((?:current|session)\)/.test(option.label) ? "true" : undefined}><span><strong>{option.label.replace(/\s*\(current\)/, "")}</strong>{option.description && <small>{option.description.trim()}</small>}</span>{/\((?:current|session)\)/.test(option.label) && <Codicon name="check" size={15} />}</button>)}</div>}
     {busy && <p className="chat-menu-feedback" role="status">Updating…</p>}
     {error && <p className="chat-menu-feedback" role="alert">{error}</p>}
   </section>;
