@@ -31,16 +31,20 @@ export function isAgentInputPromptReady(session: Session): boolean {
     const hint = terminalText.lastIndexOf("Ask Codex to do anything");
     // A menu can follow an old prompt in the scrollback. Never treat its
     // highlighted choice as the chat composer, even after the idle watchdog.
-    const gates = /Do\s*you\s*trust|Trust\s*this\s*(?:folder|directory|workspace)|Sign\s*in\s*with\s*ChatGPT|Sign\s*in\s*to\s*Codex|Would\s*you\s*like\s*to\s*(?:run|approve|allow)|Press\s*enter\s*to\s*(?:confirm|continue)/gi;
+    const gates = /Do\s*you\s*trust|Trust\s*this\s*(?:folder|directory|workspace)|Sign\s*in\s*with\s*ChatGPT|Sign\s*in\s*to\s*Codex|Would\s*you\s*like\s*to\s*(?:run|approve|allow)|Press\s*enter\s*to\s*(?:confirm|continue)|enter\s*continue\s*·\s*esc\s*skip/gi;
     const lastGate = Array.from(terminalText.matchAll(gates)).at(-1)?.index ?? -1;
     if (lastGate >= hint && lastGate !== -1) return false;
     if (["idle", "waiting_input"].includes(session.status)) return true;
-    return (
-      /OpenAI\s*Codex/i.test(terminalText) &&
+    const legacyComposer =
       /model:[ \t]*(?!loading\b)\S+/i.test(terminalText) &&
       /directory:[ \t]*(?!loading\b)\S+/i.test(terminalText) &&
-      (/permissions:/i.test(terminalText) || hint !== -1)
-    );
+      (/permissions:/i.test(terminalText) || hint !== -1);
+    // Codex 0.162 moved the model and directory into a compact footer. Its
+    // placeholder also appears while loading, so require the loaded footer.
+    const compactComposer = hint !== -1 &&
+      /\?\s*for\s*shortcuts/i.test(terminalText) &&
+      /\b(?:GPT-[\w.-]+|o\d[\w.-]*)[^\r\n]{0,160}·\s*\S/i.test(terminalText);
+    return /OpenAI\s*Codex/i.test(terminalText) && (legacyComposer || compactComposer);
   }
 
   if (["idle", "waiting_input"].includes(session.status)) return true;
