@@ -1,8 +1,8 @@
-import { ChatControls, openNativeAgent } from "./chat/ChatControls";
+import { AgentConnection, ChatControls, openNativeAgent } from "./chat/ChatControls";
 import { ChatContextPicker } from "./chat/ChatContextPicker";
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useChatAttachments } from "./chat/useChatAttachments";
-import { ToolActivity, groupMessages } from "./chat/ToolActivity";
+import { WorkTurn, conversationTurns } from "./chat/WorkTurn";
 import { useChatTransport } from "./chat/useChatTransport";
 import { ToolCallCard } from "./chat/ToolCallCard";
 import { GoalProgress } from "./chat/GoalProgress";
@@ -128,7 +128,7 @@ function SessionConversation({
     () => [...messages, ...optimisticMessages].filter((message) => !(message.role === "system" && message.startup)),
     [messages, optimisticMessages],
   );
-  const messageGroups = useMemo(() => groupMessages(visibleMessages), [visibleMessages]);
+  const turns = useMemo(() => conversationTurns(visibleMessages), [visibleMessages]);
   const sessionUnavailable = ["offline", "disconnected", "error"].some((state) =>
     statusLabel.toLowerCase().includes(state),
   );
@@ -244,27 +244,15 @@ function SessionConversation({
                   onCancel={() => answerStartupPrompt("\x1b")}
                 />
               )}
-              {messageGroups.map((group) => group[0].role === "tool" ? (
-                <ToolActivity key={group[0].id} messages={group} onOpenLink={openChatLink} onInspect={() => { followingRef.current = false; }} />
-              ) : group.map((message) => (
-                <ConversationMessage
-                  key={message.id}
-                  message={message}
-                  agentId={agentId}
-                  agentColor={agentColor}
-                  onOpenLink={openChatLink}
-                  onPreviewImage={setPreviewImage}
+              {turns.map((turn, index) => <WorkTurn key={turn.id} turn={turn} active={isAgentThinking && index === turns.length - 1}
+                showDate={index === 0 || Date.parse(turn.user?.timestamp || "") - Date.parse(turns[index - 1]?.user?.timestamp || "") > 30 * 60 * 1000}
+                onOpenLink={openChatLink} onInspect={() => { followingRef.current = false; }}
+                renderMessage={message => <ConversationMessage key={message.id} message={message}
+                  onOpenLink={openChatLink} onPreviewImage={setPreviewImage}
                   onInspect={() => { followingRef.current = false; }}
-                  onEdit={() => { setDraft(message.text || ""); images.restore(message.attachments || []); transport.dismissPending(message.id); textareaRef.current?.focus(); }}
-                />
-              )))}
-              {isAgentThinking && (
-                <ThinkingIndicator
-                  agentId={agentId}
-                  agentColor={agentColor}
-                  label={hasRunningTool ? "Working…" : "Thinking…"}
-                />
-              )}
+                  onEdit={() => { setDraft(message.text || ""); images.restore(message.attachments || []); transport.dismissPending(message.id); textareaRef.current?.focus(); }} />} />)}
+              {isAgentThinking && !turns.length && <WorkTurn turn={{ id: "pending", messages: [] }} active onOpenLink={openChatLink} onInspect={() => { followingRef.current = false; }} renderMessage={() => null} />}
+
             </div>
           ) : (
             <EmptyConversation agentName={agentName} agentId={agentId} agentColor={agentColor} state={chatState} control={transport.control} />
@@ -276,7 +264,7 @@ function SessionConversation({
       <div className="chat-composer-region">
       {transport.goal && !transport.accessEnded && <GoalProgress goal={transport.goal} fresh={connected && chatState === "ready" && transport.goalState === "live"} working={transcriptWorking === true} />}
       {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
-      {!sharedAccount && <ChatControls sessionId={sessionId} agentId={agentId} control={transport.control} messages={messages} draft={draft} thinking={isAgentThinking} onCommand={command => { setDraft(command); textareaRef.current?.focus(); }} onContext={() => setContextOpen(true)} onRefresh={transport.retry} />}
+      {!sharedAccount && <AgentConnection sessionId={sessionId} control={transport.control} onRefresh={transport.retry} />}
       <form onSubmit={send} className="chat-composer-wrap"
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
@@ -295,13 +283,21 @@ function SessionConversation({
             if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               event.preventDefault(); event.stopPropagation(); event.currentTarget.form?.requestSubmit();
             }
-          }} rows={1} placeholder={`Message ${agentName}…`} />
-          <div className="chat-composer-footer">
+          }} rows={1} placeholder={`Work with ${agentName}`} />
+          {!sharedAccount ? <ChatControls sessionId={sessionId} agentId={agentId} control={transport.control} messages={messages} draft={draft} thinking={isAgentThinking}
+            onCommand={command => { setDraft(command); textareaRef.current?.focus(); }}
+            onNativeCommand={command => { if (canSend && transport.send(command, [])) openNativeAgent(sessionId); }}
+            onContext={() => setContextOpen(true)} onRefresh={transport.retry} canUseCommands={canSend}
+            sendDisabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} sending={transport.sending}
+            onShare={onShare || (() => useMultiplayerUI.getState().share({ id: sessionId, name: String(useStore.getState().nodes.find(node => node.data.sessionId === sessionId)?.data.customName || agentName), local: true }))}>
+            <button type="button" className="chat-attach" aria-label={sharedAccount ? "Attach images" : "Attach files"} title="Add images, text, code, or PDFs" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
+          </ChatControls> : <div className="chat-composer-footer">
             <button type="button" className="chat-attach" aria-label={sharedAccount ? "Attach images" : "Attach files"} title="Add images, text, code, or PDFs" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
             <span className="chat-directory" title={directory}><Codicon name="folder" size={13} /><span>{directory.split(/[\\/]/).filter(Boolean).pop() || directory}</span></span>
-            {(!sharedAccount || onShare) && <button type="button" className="chat-attach" aria-label="Share session" title="Share this chat" onClick={onShare || (() => useMultiplayerUI.getState().share({ id: sessionId, name: String(useStore.getState().nodes.find(node => node.data.sessionId === sessionId)?.data.customName || agentName), local: true }))}><Codicon name="link-external" size={17} /></button>}
-            <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
-          </div>
+            {onShare && <button type="button" className="chat-attach" aria-label="Share session" onClick={onShare}><Codicon name="link-external" size={17} /></button>}
+            <button type="submit" className="chat-send" disabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} aria-label="Send message"><Codicon name={transport.sending ? "loading" : "arrow-up"} size={18} /></button>
+          </div>}
+
         </div>
         {commandWithFiles && <p className="chat-send-error" role="alert">Remove attachments before opening an agent menu. Your files will stay in this draft until you remove them.</p>}
         {images.error && <p className="chat-send-error" role="alert">{images.error}</p>}
@@ -354,49 +350,14 @@ function StartupPromptCard({
   );
 }
 
-function ThinkingIndicator({
-  agentId,
-  agentColor,
-  label,
-}: {
-  agentId: string;
-  agentColor: string;
-  label: string;
-}) {
-  return (
-    <div className="flex items-center gap-3" role="status" aria-label={label}>
-      <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[7px] border border-white/[0.065] bg-white/[0.03]">
-        <AgentIcon
-          agentId={agentId}
-          iconId={agentId}
-          className="h-[17px] w-[17px]"
-          style={{ color: agentColor }}
-        />
-      </span>
-      <span className="flex items-center gap-2 text-[12px] text-zinc-500">
-        <Codicon
-          name="loading"
-          size={13}
-          className="codicon-modifier-spin text-[#D97757]"
-        />
-        <span>{label}</span>
-      </span>
-    </div>
-  );
-}
-
 function ConversationMessage({
   message,
-  agentId,
-  agentColor,
   onOpenLink,
   onPreviewImage,
   onEdit,
   onInspect,
 }: {
   message: ChatMessage;
-  agentId: string;
-  agentColor: string;
   onOpenLink: (url: string) => void;
   onPreviewImage: (image: { name: string; url: string }) => void;
   onEdit: () => void;
@@ -419,11 +380,9 @@ function ConversationMessage({
   }
 
   return (
-    <div className="flex items-start gap-3">
-      <span className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[7px] border border-white/[0.065] bg-white/[0.03]">
-        <AgentIcon agentId={agentId} iconId={agentId} className="h-[17px] w-[17px]" style={{ color: agentColor }} />
-      </span>
+    <div className="chat-assistant-message">
       <MessageMarkdown text={message.text || ""} onOpenLink={onOpenLink} />
+      {message.text && <CopyAnswer text={message.text} />}
     </div>
   );
 }
@@ -439,12 +398,20 @@ function ImagePreview({ image, onClose }: { image: { name: string; url: string }
   );
 }
 
+function CopyAnswer({ text }: { text: string }) {
+  const [status, setStatus] = useState("");
+  return <button type="button" className="chat-answer-copy" aria-label={status || "Copy answer"} title={status || "Copy answer"} onClick={async () => {
+    try { await navigator.clipboard.writeText(text); setStatus("Copied"); }
+    catch { setStatus("Could not copy"); }
+  }}><Codicon name={status === "Copied" ? "check" : "copy"} size={13} />{status && <span role="status">{status}</span>}</button>;
+}
+
 function MessageMarkdown({ text, onOpenLink }: { text: string; onOpenLink: (url: string) => void }) {
   return (
     <HighlightedMarkdown
       text={text}
       onOpenLink={onOpenLink}
-      className="chat-message-markdown min-w-0 max-w-[72ch] flex-1"
+      className="chat-message-markdown min-w-0"
     />
   );
 }

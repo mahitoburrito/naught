@@ -79,3 +79,55 @@ test("image upload validates bytes, scopes reads to the session, and survives tr
     await assert.rejects(saveChatImage(session, new File([png], "wrong.jpg", { type: "image/jpeg" })), /Choose a PNG/);
   } finally { rmSync(dirname(image.filePath), { recursive: true, force: true }); }
 });
+
+test("Codex separates public progress and final text, preserving measured turn time", () => {
+  const parsed = parseCodexConversation(jsonl([
+    { type: "event_msg", timestamp: "2026-10-25T10:00:00Z", payload: { type: "task_started", turn_id: "turn-a" } },
+    item({ type: "message", role: "user", content: "Read the file" }),
+    item({ type: "message", role: "assistant", phase: "commentary", content: "Reading it now" }),
+    item({ type: "message", role: "assistant", channel: "analysis", content: "private reasoning" }),
+    item({ type: "reasoning", summary: [{ text: "private reasoning" }] }),
+    item({ type: "message", role: "assistant", phase: "final_answer", content: "Lavender" }),
+    { type: "event_msg", timestamp: "2026-10-25T10:01:05Z", payload: { type: "task_complete", turn_id: "turn-a", duration_ms: 65000 } },
+    { type: "event_msg", timestamp: "2026-10-25T10:05:00Z", payload: { type: "task_started", turn_id: "turn-b" } },
+    item({ type: "message", role: "user", content: "Next task" }),
+  ]));
+  assert.deepEqual(parsed.messages.map(m => m.text), ["Read the file", "Reading it now", "Lavender", "Next task"]);
+  assert.equal(parsed.messages[1].phase, "commentary");
+  assert.equal(parsed.messages[2].phase, "final");
+  assert.equal(parsed.messages[1].turn.durationMs, 65000);
+  assert.equal(parsed.messages[2].turn.status, "complete");
+  assert.equal(parsed.messages[3].turn.status, "working");
+  assert.equal(parsed.messages[3].turn.durationMs, undefined);
+  assert.equal(parsed.working, true);
+});
+
+test("Claude keeps tool results in their turn and excludes thinking blocks", () => {
+  const parsed = parseClaudeConversation(jsonl([
+    { type: "user", uuid: "u", timestamp: "2026-10-25T10:00:00Z", message: { content: "Read the file" } },
+    { type: "assistant", uuid: "a", timestamp: "2026-10-25T10:00:01Z", message: { content: [
+      { type: "thinking", thinking: "private reasoning" }, { type: "text", text: "Reading it now" },
+      { type: "tool_use", id: "t", name: "Read", input: { path: "sample.txt" } },
+    ] } },
+    { type: "user", uuid: "result", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "Lavender" }] } },
+    { type: "assistant", uuid: "final", timestamp: "2026-10-25T10:00:04Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: "Lavender" }] } },
+  ]));
+  assert.equal(parsed.length, 4);
+  assert.equal(parsed[1].phase, "commentary");
+  assert.equal(parsed[2].toolOutput, "Lavender");
+  assert.equal(parsed[3].phase, "final");
+  assert.equal(parsed[3].turn.id, "u");
+  assert.equal(parsed[3].turn.durationMs, 4000);
+  assert.equal(JSON.stringify(parsed).includes("private reasoning"), false);
+});
+
+test("Claude native turn duration completes the work group when stop_reason is absent", () => {
+  const parsed = parseClaudeConversation(jsonl([
+    { type: "user", uuid: "u", message: { content: "Hi" } },
+    { type: "assistant", uuid: "a", message: { content: [{ type: "text", text: "Hello" }] } },
+    { type: "system", subtype: "turn_duration", durationMs: 4045, timestamp: "2026-10-25T10:00:04Z" },
+  ]));
+  assert.equal(parsed[1].turn.durationMs, 4045);
+  assert.equal(parsed[1].turn.status, "complete");
+  assert.equal(parsed[1].phase, "final");
+});

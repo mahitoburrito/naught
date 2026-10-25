@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useStore } from "../../stores/useStore";
+import { Codicon } from "../Codicon";
 import type { ChatMessage, ChatResponse } from "./chatModel";
 
 export function openNativeAgent(sessionId: string) {
@@ -10,14 +11,11 @@ export function openNativeAgent(sessionId: string) {
 const codexCommands = [["Model & effort", "/model"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage & status", "/status"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agent"], ["Resume a chat", "/resume"], ["Fork this chat", "/fork"], ["Changes", "/diff"], ["Compact context", "/compact"], ["Help", "/help"]];
 const claudeCommands = [["Model", "/model"], ["Effort", "/effort"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage", "/usage"], ["Context", "/context"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agents"], ["Tasks", "/tasks"], ["Resume a chat", "/resume"], ["Fork this chat", "/fork"], ["Rewind", "/rewind"], ["Changes", "/diff"], ["Compact context", "/compact"], ["Sign in", "/login"], ["Help", "/help"]];
 
-export function ChatControls({ sessionId, agentId, control, messages, draft, thinking, onCommand, onContext, onRefresh }: { sessionId: string; agentId: string; control?: ChatResponse["control"]; messages: ChatMessage[]; draft: string; thinking: boolean; onCommand: (command: string) => void; onContext: () => void; onRefresh: () => void }) {
-  const [menu, setMenu] = useState(false);
+function useAgentAction(sessionId: string, onRefresh: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const commands = agentId.includes("claude") ? claudeCommands : codexCommands;
-  const startup = [...messages].reverse().find(message => message.startup)?.startup;
-  const slash = /^\/\w*$/.test(draft);
   const action = async (name: "stop" | "restart") => {
+    if (busy) return;
     setBusy(true); setError("");
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/${name}`, { method: "POST" });
@@ -33,21 +31,55 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
     } catch (error) { setError((error as Error).message); }
     finally { setBusy(false); }
   };
+  return { busy, error, action };
+}
+
+export function AgentConnection({ sessionId, control, onRefresh }: { sessionId: string; control?: ChatResponse["control"]; onRefresh: () => void }) {
+  const { busy, error, action } = useAgentAction(sessionId, onRefresh);
+  if (!control || ["ready", "working"].includes(control.phase)) return null;
   return <div className="pane-chat-controls">
-    {control && !["ready", "working"].includes(control.phase) && <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : <button type="button" onClick={() => openNativeAgent(sessionId)}>Open agent</button>}</div>}
-    {startup?.model && <div className="pane-model-label">{startup.model}{startup.effort ? ` · ${startup.effort}` : ""}{startup.permissionMode ? ` · ${startup.permissionMode}` : ""}</div>}
-    <div className="pane-chat-toolbar" aria-label="Chat tools">
-      <button type="button" onClick={() => setMenu(!menu)} aria-expanded={menu}>Commands</button>
-      <button type="button" onClick={onContext}>Use chat as context</button>
-      <button type="button" title="Open all native agent controls beside chat" onClick={() => openNativeAgent(sessionId)}>Open agent</button>
+    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : <button type="button" onClick={() => openNativeAgent(sessionId)}>Open agent</button>}</div>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+export function ChatControls({ sessionId, agentId, control, messages, draft, thinking, onCommand, onNativeCommand, onContext, onShare, onRefresh, canUseCommands, sendDisabled, sending, children }: {
+  sessionId: string; agentId: string; control?: ChatResponse["control"]; messages: ChatMessage[]; draft: string; thinking: boolean;
+  onCommand: (command: string) => void; onNativeCommand: (command: string) => void; onContext: () => void; onShare: () => void; onRefresh: () => void;
+  canUseCommands: boolean; sendDisabled: boolean; sending: boolean; children: ReactNode;
+}) {
+  const [menu, setMenu] = useState<"tools" | "commands" | null>(null);
+  const [commandError, setCommandError] = useState("");
+  const { busy, error, action } = useAgentAction(sessionId, onRefresh);
+  const commands = agentId.includes("claude") ? claudeCommands : codexCommands;
+  const startup = [...messages].reverse().find(message => message.startup)?.startup;
+  const slash = /^\/\w*$/.test(draft);
+  const permission = startup?.permissionMode;
+  // An approval policy does not tell us whether the sandbox grants full access.
+  const permissionLabel = ({ "on-request": "Ask when needed", "on-failure": "Ask on failure", "never": "No prompts", "untrusted": "Ask before running", "default": "Default permissions", "acceptEdits": "Allow edits", "plan": "Plan mode", "bypassPermissions": "Bypass permissions" } as Record<string, string>)[permission || ""] || permission || "Permissions";
+  const model = startup?.model || "Model";
+  return <div className="chat-inline-controls" onKeyDown={event => { if (event.key === "Escape") { setMenu(null); event.stopPropagation(); } }}>
+    <div className="chat-composer-footer">
+      {children}
+      <button type="button" className="chat-setting chat-permission" disabled={!canUseCommands || thinking} title="Open the agent’s permission controls" onClick={() => onNativeCommand("/permissions")}><Codicon name="shield" size={14} /><span>{permissionLabel}</span></button>
+      <span className="chat-composer-spacer" />
+      <button type="button" className="chat-setting chat-model" aria-label={`Model & effort: ${model}${startup?.effort ? ` · ${startup.effort}` : ""}`} disabled={!canUseCommands || thinking} title="Open the agent’s model and effort controls" onClick={() => onNativeCommand("/model")}><span>{model}</span>{startup?.effort && <small>{startup.effort}</small>}<Codicon name="chevron-down" size={11} /></button>
+      <button type="button" className="chat-attach" aria-label="Chat tools" title="Commands, context, and sharing" aria-expanded={menu !== null} onClick={() => setMenu(menu ? null : "tools")}><Codicon name="ellipsis" size={19} /></button>
+      {(thinking || control?.canStop) ? <button type="button" className="chat-send chat-stop" disabled={busy} aria-label="Stop response" title="Stop response" onClick={() => void action("stop")}><span /></button>
+        : <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={sendDisabled} aria-label="Send message"><Codicon name={sending ? "loading" : "arrow-up"} size={18} /></button>}
+    </div>
+    {menu === "tools" && !slash && <div className="chat-tools-menu" aria-label="Chat tools menu">
+      <button type="button" onClick={() => setMenu("commands")}><Codicon name="terminal" size={14} />Commands<span>/</span></button>
+      <button type="button" onClick={() => { setMenu(null); onContext(); }}><Codicon name="comment-discussion" size={14} />Use chat as context</button>
+      <button type="button" onClick={() => { setMenu(null); openNativeAgent(sessionId); }}><Codicon name="layout" size={14} />Open agent</button>
+      <button type="button" onClick={() => { setMenu(null); onShare(); }}><Codicon name="link-external" size={14} />Share session</button>
       <button type="button" disabled={!messages.length} onClick={() => {
         const text = messages.filter(m => m.text && m.role !== "system").map(m => `## ${m.role}\n\n${m.text}`).join("\n\n");
         const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-        const a = document.createElement("a"); a.href = url; a.download = "Pane chat.md"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }}>Export</button>
-      {(thinking || control?.canStop) && <button type="button" disabled={busy} className="pane-stop" onClick={() => void action("stop")}>■ Stop</button>}
-    </div>
-    {(menu || slash) && <div className="pane-command-list" aria-label="Agent commands">{commands.filter(([, cmd]) => !slash || cmd.startsWith(draft)).map(([label, cmd]) => <button type="button" key={cmd} onClick={() => { if (draft && !slash) { setError("Your draft is saved. Send or clear it before choosing a command."); return; } onCommand(cmd); setMenu(false); setError(""); }}><span>{label}</span><code>{cmd}</code></button>)}<small>Send a command to open its native controls. Available commands depend on your agent version.</small></div>}
-    {error && <p role="alert">{error}</p>}
+        const a = document.createElement("a"); a.href = url; a.download = "Pane chat.md"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); setMenu(null);
+      }}><Codicon name="export" size={14} />Export chat</button>
+    </div>}
+    {(menu === "commands" || slash) && <div className="pane-command-list chat-command-popover" aria-label="Agent commands">{commands.filter(([, cmd]) => !slash || cmd.startsWith(draft)).map(([label, cmd]) => <button type="button" key={cmd} onClick={() => { if (draft && !slash) { setCommandError("Your draft is saved. Send or clear it before choosing a command."); return; } onCommand(cmd); setMenu(null); setCommandError(""); }}><span>{label}</span><code>{cmd}</code></button>)}<small>Send a command to open its native controls.</small></div>}
+    {(error || commandError) && <p className="chat-send-error" role="alert">{error || commandError}</p>}
   </div>;
 }

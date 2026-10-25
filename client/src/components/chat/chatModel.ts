@@ -20,6 +20,8 @@ export interface ChatMessage {
     notices: string[];
   };
   timestamp?: string;
+  phase?: "commentary" | "final";
+  turn?: { id: string; startedAt?: string; completedAt?: string; durationMs?: number; status: "working" | "complete" | "interrupted" };
   optimistic?: boolean;
   delivery?: "sending" | "accepted" | "uncertain" | "failed";
 }

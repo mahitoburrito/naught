@@ -12,6 +12,14 @@ function isToolError(output: unknown): boolean {
   return typeof output === "string" && /(^|\n)(error|failed):|(?:Process exited with code|exit_code["']?\s*[:=])\s*[1-9]\d*/i.test(output);
 }
 
+type ChatTurn = {
+  id: string;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+  status: "working" | "complete" | "interrupted";
+};
+
 type ClaudeChatEntry = {
   id: string;
   role: "user" | "assistant" | "tool" | "system";
@@ -31,6 +39,8 @@ type ClaudeChatEntry = {
     notices: string[];
   };
   timestamp?: string;
+  phase?: "commentary" | "final";
+  turn?: ChatTurn;
 };
 
 function trimChatText(value: unknown, maxLength = 24_000): string {
@@ -102,6 +112,7 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
     timestamp: undefined as string | undefined,
   };
   const startupNotices = new Set<string>();
+  let turn: ChatTurn | undefined;
 
   const addTextEntry = (
     role: "user" | "assistant",
@@ -111,13 +122,8 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
   ) => {
     if (!text || seenMessageIds.has(id)) return;
     seenMessageIds.add(id);
-    const previous = entries[entries.length - 1];
-    if (role === "assistant" && previous?.role === "assistant") {
-      previous.text = [previous.text, text].filter(Boolean).join("\n\n");
-      previous.timestamp = timestamp || previous.timestamp;
-      return;
-    }
-    entries.push({ id, role, text, timestamp });
+    if (role === "user") turn = { id, startedAt: timestamp, status: "working" };
+    entries.push({ id, role, text, timestamp, turn });
   };
 
   raw.split("\n").forEach((line) => {
@@ -133,10 +139,10 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
     if (!startup.cwd && typeof record?.cwd === "string") startup.cwd = record.cwd;
     if (!startup.effort && typeof record?.effort === "string") startup.effort = record.effort;
     if (!startup.timestamp && typeof record?.timestamp === "string") startup.timestamp = record.timestamp;
-    if (!startup.permissionMode && record?.type === "permission-mode" && typeof record.permissionMode === "string") {
+    if (record?.type === "permission-mode" && typeof record.permissionMode === "string") {
       startup.permissionMode = record.permissionMode;
     }
-    if (!startup.model && record?.type === "assistant" && typeof record?.message?.model === "string") {
+    if (record?.type === "assistant" && typeof record?.message?.model === "string") {
       startup.model = record.message.model;
     }
     if (
@@ -151,6 +157,13 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
       }
     }
 
+    if (record?.type === "system" && record.subtype === "turn_duration" && turn) {
+      turn.status = "complete";
+      if (typeof record.timestamp === "string") turn.completedAt = record.timestamp;
+      if (typeof record.durationMs === "number" && Number.isFinite(record.durationMs) && record.durationMs >= 0) turn.durationMs = record.durationMs;
+      const last = entries[entries.length - 1];
+      if (last?.role === "assistant") last.phase = "final";
+    }
     if (record?.type !== "user" && record?.type !== "assistant") return;
     const message = record.message;
     const messageId = typeof record.uuid === "string" ? record.uuid : `claude-${stableId(line)}`;
@@ -184,6 +197,8 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
           addTextEntry("assistant", assistantText.join("\n\n"), `${messageId}-text-${blockIndex}`, timestamp);
           assistantText.length = 0;
         }
+        const previous = entries[entries.length - 1];
+        if (previous?.role === "assistant") previous.phase = "commentary";
         const toolId = typeof block.id === "string" ? block.id : `${messageId}-tool-${blockIndex}`;
         if (toolIndexes.has(toolId)) return;
         const toolName = typeof block.name === "string" ? block.name : "Tool";
@@ -196,6 +211,7 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
           toolInput: formatClaudeToolDetail(block.input),
           toolStatus: "running",
           timestamp,
+          turn,
         });
         return;
       }
@@ -214,6 +230,14 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
     }
     if (assistantText.length > 0) {
       addTextEntry("assistant", assistantText.join("\n\n"), messageId, timestamp);
+    }
+    if (record.type === "assistant" && message.stop_reason === "end_turn" && turn) {
+      turn.status = "complete";
+      turn.completedAt = timestamp;
+      const elapsed = Date.parse(timestamp || "") - Date.parse(turn.startedAt || "");
+      if (Number.isFinite(elapsed) && elapsed >= 0) turn.durationMs = elapsed;
+      const last = entries[entries.length - 1];
+      if (last?.role === "assistant") last.phase = "final";
     }
   });
 
@@ -302,22 +326,19 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
   let working = false;
   let goal: ChatGoal | null = null;
   let threadId: string | undefined;
+  let turn: ChatTurn | undefined;
+  const turns = new Map<string, ChatTurn>();
 
   const addTextEntry = (
     role: "user" | "assistant",
     text: string,
     id: string,
     timestamp?: string,
+    phase?: "commentary" | "final",
   ) => {
     if (!text || seenMessageIds.has(id)) return;
     seenMessageIds.add(id);
-    const previous = entries[entries.length - 1];
-    if (role === "assistant" && previous?.role === "assistant") {
-      previous.text = [previous.text, text].filter(Boolean).join("\n\n");
-      previous.timestamp = timestamp || previous.timestamp;
-      return;
-    }
-    entries.push({ id, role, text, timestamp });
+    entries.push({ id, role, text, timestamp, phase, turn });
   };
 
   raw.split("\n").forEach((line) => {
@@ -348,11 +369,24 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
         if (payload.goal === null) goal = null;
         else goal = normalizeGoal(payload.goal, threadId) || goal;
       }
-      if (payload.type === "task_started") working = true;
+      if (payload.type === "task_started") {
+        const id = typeof payload.turn_id === "string" ? payload.turn_id : `turn-${stableId(line)}`;
+        turn = { id, startedAt: timestamp, status: "working" };
+        turns.set(id, turn);
+        working = true;
+      }
       if (payload.type === "task_complete" || payload.type === "turn_aborted") {
-        working = false;
+        const finished = typeof payload.turn_id === "string" ? turns.get(payload.turn_id) : turn;
+        if (finished) {
+          finished.status = payload.type === "turn_aborted" ? "interrupted" : "complete";
+          finished.completedAt = timestamp;
+          const elapsed = Date.parse(timestamp || "") - Date.parse(finished.startedAt || "");
+          const duration = typeof payload.duration_ms === "number" ? payload.duration_ms : elapsed;
+          if (Number.isFinite(duration) && duration >= 0) finished.durationMs = duration;
+        }
+        if (!finished || finished === turn) working = false;
         for (const entry of entries) {
-          if (entry.toolStatus === "running") entry.toolStatus = "interrupted";
+          if (entry.toolStatus === "running" && (!finished || entry.turn === finished)) entry.toolStatus = "interrupted";
         }
       }
       return;
@@ -364,7 +398,11 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
       if (payload.role === "user") {
         addTextEntry("user", cleanCodexUserText(payload.content), itemId, timestamp);
       } else if (payload.role === "assistant") {
-        addTextEntry("assistant", extractCodexMessageText(payload.content), itemId, timestamp);
+        // Only public assistant messages are shown; reasoning records are ignored.
+        if (payload.channel === "analysis") return;
+        const phase = payload.phase === "final_answer" || payload.channel === "final" ? "final"
+          : payload.phase === "commentary" || payload.channel === "commentary" ? "commentary" : undefined;
+        addTextEntry("assistant", extractCodexMessageText(payload.content), itemId, timestamp, phase);
       }
       return;
     }
@@ -383,6 +421,7 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
         toolInput: formatClaudeToolDetail(input),
         toolStatus: payload.status === "failed" ? "error" : "running",
         timestamp,
+        turn,
       });
       return;
     }

@@ -167,7 +167,7 @@ it("erases shared goal progress when access ends", async () => {
   expect(screen.queryByLabelText("Goal progress")).toBeNull();
   expect(screen.queryByText("Private goal")).toBeNull();
 });
-it("hides startup metadata while keeping messages and startup questions", async () => {
+it("shows permissions in the composer while keeping startup notices out of the conversation", async () => {
   vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", working: false, messages: [
     { id: "startup", role: "system", startup: { agentName: "Codex", permissionMode: "Full Access", cwd: "/private/startup-path", notices: [] } },
     { id: "notice", role: "system", text: "Your connection was restored." },
@@ -175,7 +175,7 @@ it("hides startup metadata while keeping messages and startup questions", async 
   render(<SessionChat {...props} sessionId="startup" showHeader={false} />);
   await flush();
   expect(screen.queryByLabelText("Session startup")).toBeNull();
-  expect(screen.queryByText(/Full Access/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Full Access" })).toBeTruthy();
   expect(screen.queryByText("/private/startup-path")).toBeNull();
   expect(screen.getByText("Your connection was restored.")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Trust folder" })).toBeTruthy();
@@ -328,12 +328,13 @@ it("choosing a command preserves an existing draft and does not send anything", 
   act(() => Socket.instances[0].open()); await flush();
   const input = screen.getByRole("textbox", { name: "Message Codex" });
   fireEvent.change(input, { target: { value: "My unfinished idea" } });
-  fireEvent.click(screen.getByRole("button", { name: "Commands" }));
-  fireEvent.click(screen.getByRole("button", { name: /Model & effort/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Chat tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Commands /" }));
+  fireEvent.click(screen.getByRole("button", { name: "Model & effort /model" }));
   expect((input as HTMLTextAreaElement).value).toBe("My unfinished idea");
   expect(Socket.instances[0].sent).toHaveLength(0);
   fireEvent.change(input, { target: { value: "/mo" } });
-  fireEvent.click(screen.getByRole("button", { name: /Model & effort/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Model & effort /model" }));
   expect((input as HTMLTextAreaElement).value).toBe("/model");
 });
 
@@ -365,4 +366,30 @@ it("does not leave native menu commands waiting for a transcript message", async
   act(() => Socket.instances[0].receive({ type: "chat-input-accepted", requestId }));
   expect(result.current.sending).toBe(false);
   expect(result.current.pending).toHaveLength(0);
+});
+
+it("opens a native model control without sending or replacing the unfinished draft", async () => {
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [
+    { id: "startup", role: "system", startup: { model: "gpt-test", permissionMode: "on-request", notices: [] } },
+  ], control: { phase: "ready", canSend: true, canStop: false } }) } as Response);
+  render(<SessionChat {...props} sessionId="model-control" />);
+  act(() => Socket.instances[0].open()); await flush();
+  const input = screen.getByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(input, { target: { value: "My unfinished idea" } });
+  fireEvent.click(screen.getByRole("button", { name: "Model & effort: gpt-test" }));
+  expect((input as HTMLTextAreaElement).value).toBe("My unfinished idea");
+  expect(Socket.instances[0].sent).toHaveLength(1);
+  expect(JSON.parse(Socket.instances[0].sent[0])).toMatchObject({ type: "chat-input", data: "/model", attachments: [] });
+  expect(screen.queryByText("Sent · syncing…")).toBeNull();
+});
+it("puts Stop in the send position and keeps a waiting draft when stopping", async () => {
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [], working: true, control: { phase: "working", canSend: false, canStop: true } }) } as Response);
+  render(<SessionChat {...props} sessionId="stop-control" />);
+  act(() => Socket.instances[0].open()); await flush();
+  const input = screen.getByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(input, { target: { value: "My next question" } });
+  fireEvent.click(screen.getByRole("button", { name: "Stop response" })); await flush();
+  expect(fetch).toHaveBeenCalledWith("/api/sessions/stop-control/stop", { method: "POST" });
+  expect((input as HTMLTextAreaElement).value).toBe("My next question");
+  expect(Socket.instances[0].sent).toHaveLength(0);
 });
