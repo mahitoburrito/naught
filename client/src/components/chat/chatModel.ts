@@ -87,4 +87,4 @@ export function friendlyToolName(name = "Tool"): string {
 }
 
 // Native menus are controls; they may never appear in a model transcript.
-export const isNativeMenuCommand = (text: string) => /^\/(?:model|effort|permissions|plan|status|usage|context|mcp|skills|agents?|tasks|resume|fork|rewind|diff|compact|login|help)(?:\s|$)/i.test(text);
+export const isNativeMenuCommand = (text: string) => /^\/(?:[a-z][\w.:-]*(?:\s|$)|$)/i.test(text.trim());

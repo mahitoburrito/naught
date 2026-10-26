@@ -21,6 +21,7 @@ if command -v jq &> /dev/null; then
   CLAUDE_SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null || echo "")
   CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null || echo "")
   HOOK_EVENT=$(echo "$INPUT" | jq -r '.hook_event_name // empty' 2>/dev/null || echo "")
+  SESSION_SOURCE=$(echo "$INPUT" | jq -r '.source // empty' 2>/dev/null || echo "")
 
   # Tool-related fields (PreToolUse/PostToolUse)
   TOOL_NAME=$(echo "$INPUT" | jq -r '.tool_name // empty' 2>/dev/null || echo "")
@@ -58,6 +59,7 @@ else
   STOP_REASON=""
   TOOL_INPUT=""
   TRANSCRIPT_PATH=""
+  SESSION_SOURCE=$(echo "$INPUT" | grep -o '"source"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*: *"//' | sed 's/"$//' || echo "")
   USER_PROMPT=""
   MODEL=""
   SUBAGENT_TYPE=""
@@ -79,6 +81,12 @@ if [ -n "$STATUS" ]; then
   if [ -n "$HOOK_EVENT" ]; then
     PAYLOAD="${PAYLOAD},\"hookEvent\":\"${HOOK_EVENT}\""
   fi
+  # The live foreground hook identifies /resume, /clear and /branch. Background
+  # forks inherit the Pane id too, so the server also checks this process id.
+  PAYLOAD="${PAYLOAD},\"hookPid\":$$"
+  case "$SESSION_SOURCE" in
+    startup|resume|clear|compact|fork) PAYLOAD="${PAYLOAD},\"source\":\"${SESSION_SOURCE}\"" ;;
+  esac
 
   # Add tool name if present (PreToolUse/PostToolUse)
   if [ -n "$TOOL_NAME" ]; then

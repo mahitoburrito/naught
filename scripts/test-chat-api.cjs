@@ -139,10 +139,45 @@ let imageDirectory, fileDirectory, socket;
   beforeModel = writes.length;
   assert.equal((await changeModel('sonnet')).status, 200);
   assert.deepEqual(writes.slice(beforeModel), ['\x1b[200~/model sonnet\x1b[201~', '\r']);
+  const prompt = (text, attachments) => apiRoutes.request(`/sessions/${id}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, attachments }) });
+  for (const agent of ['claude', 'codex']) {
+    session.agentId = agent;
+    for (const command of ['/status', '/mcp', '/code-review --help', '/plugin:custom-skill task', '/resume', '/unknown-command']) {
+      const before = writes.length;
+      assert.equal((await prompt(command)).status, 200, `${agent} passes through ${command}`);
+      assert.deepEqual(writes.slice(before), [`\x1b[200~${command}\x1b[201~`, '\r']);
+    }
+    const before = writes.length;
+    assert.equal((await prompt('/')).status, 200);
+    assert.deepEqual(writes.slice(before), ['\x1b[200~/\x1b[201~'], 'browse opens suggestions without selecting the first command');
+    assert.equal((await prompt('/custom:skill', [fileAttachment.id])).status, 409);
+    assert.equal(writes.length, before + 1, 'command attachments are rejected before any key is sent');
+  }
   const modelsResponse = await apiRoutes.request('/agent-models');
   assert.equal(modelsResponse.status, 200);
   assert.ok((await modelsResponse.json()).claude.some(model => model.id === 'sonnet'));
-  console.log('Chat API integration passed: uploads, ordered prompts, handoff input drain, blocked restarts/deletes/uploads, delete deadline, and undo.');
+  session.agentId = 'claude';
+  const oldClaudeId = randomUUID(); session.claudeSessionId = oldClaudeId;
+  const startHook = body => apiRoutes.request('/status-update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ openuiSessionId: id, status: 'waiting_input', hookEvent: 'SessionStart', source: 'resume', ...body }) });
+  await startHook({ claudeSessionId: randomUUID(), hookPid: 1 });
+  assert.equal(session.claudeSessionId, oldClaudeId, 'a missing/background hook cannot change the displayed chat');
+  const { spawn: spawnPty } = require('node-pty');
+  for (const source of ['resume', 'clear', 'fork']) {
+    const nextId = randomUUID();
+    const payload = { session_id: nextId, hook_event_name: 'SessionStart', source, cwd: temporary };
+    const reporter = join(__dirname, '../claude-code-plugin/hooks/status-reporter.sh');
+    const code = `setTimeout(() => { const r = require('child_process').spawnSync('bash', [${JSON.stringify(reporter)}, 'waiting_input'], {input:${JSON.stringify(JSON.stringify(payload))},env:{...process.env,OPENUI_SESSION_ID:${JSON.stringify(id)},OPENUI_PORT:'${port}',OPENUI_HOST:'localhost'},encoding:'utf8'}); console.log('HOOK_RESULT',r.status,r.stdout,r.stderr); }, 200); setTimeout(() => {}, 4000);`;
+    const terminal = spawnPty(process.execPath, ['-e', code], { name: 'xterm-256color', cols: 80, rows: 24, cwd: temporary, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+    session.pty = terminal;
+    let output = ''; terminal.onData(data => { output += data; });
+    const deadline = Date.now() + 3500;
+    while (!output.includes('HOOK_RESULT') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    terminal.kill();
+    assert.equal(session.claudeSessionId, nextId, `${source} switches the actual foreground PTY history: ${output}`);
+    await apiRoutes.request('/status-update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ openuiSessionId: id, claudeSessionId: oldClaudeId, hookEvent: 'SessionEnd', status: 'disconnected' }) });
+    assert.equal(session.status, 'waiting_input', 'a delayed old-chat hook cannot mark the resumed chat disconnected');
+  }
+  console.log('Chat API integration passed: uploads, ordered prompts, slash commands, handoff guards, menus, models, delete/undo, and real PTY Claude history-switch hooks.');
 })().then(() => finish(0), error => { console.error(error); finish(1); });
 function finish(code) {
   socket?.terminate();

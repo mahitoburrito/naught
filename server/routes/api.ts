@@ -1,4 +1,5 @@
 import { readAgentModels, validModelId, modelLaunchCommand } from "../services/agentModels";
+import { verifyForegroundHook } from "../services/claudeHookIdentity";
 import { parseAgentMenu } from "../services/agentMenu";
 import { readAgentScreen, readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
 import { bodyLimit } from "hono/body-limit";
@@ -2481,8 +2482,17 @@ apiRoutes.post("/status-update", async (c) => {
   }
 
   if (session) {
-    if (claudeSessionId && !session.claudeSessionId) {
+    const validClaudeId = typeof claudeSessionId === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(claudeSessionId);
+    if (session.claudeSessionId && claudeSessionId && session.claudeSessionId !== claudeSessionId) {
+      const terminal = session.pty;
+      const transition = validClaudeId && hookEvent === "SessionStart" && ["resume", "clear", "fork"].includes(body.source)
+        && terminal && await verifyForegroundHook(terminal.pid, body.hookPid);
+      if (!transition || session.pty !== terminal || session.pendingDelete || session.isRestored) return c.json({ success: true, ignored: "Hook belongs to another conversation" });
       session.claudeSessionId = claudeSessionId;
+      saveState(sessions);
+    } else if (validClaudeId && !session.claudeSessionId) {
+      session.claudeSessionId = claudeSessionId;
+      saveState(sessions);
     }
 
     if (userPrompt && matchedSessionId) {

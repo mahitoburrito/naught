@@ -34,18 +34,26 @@ export function classifyAgentScreen(session: Session, screen: string): AgentChat
   const menu = parseAgentMenu(screen);
   if (menu) return { ...result("attention", menu.title, menu.kind === "update" ? "You can keep working and update later." : "Choose a setting below."), menu };
   const bottom = screen.trimEnd().split("\n").slice(-14).join("\n");
-  if (/login expired|not logged in|sign in with|sign in to|select login method|OAuth.*(?:expired|error)/i.test(bottom)) return result("attention", "Sign in to continue", "Sign in from the Terminal tab to continue.");
-  if (/loading development channels|local development.*(?:only|use)|trust (?:this|the)|do you trust|would you like to (?:run|approve|allow)|allow this|requires approval|permission required/i.test(bottom)) return result("attention", "The agent needs your choice", "A setup choice is waiting in the Terminal tab. Your draft is saved.");
-  if (/enter.*continue.*esc.*skip/i.test(bottom)) return result("attention", "An update is waiting", "An update choice is waiting in the Terminal tab.");
-  if (/enter to (?:select|confirm)|select (?:a |your )?(?:model|reasoning|permission)|↑.*↓.*(?:select|navigate)|esc to (?:cancel|go back)/i.test(bottom)) return result("attention", "An agent menu is open", "Finish this choice in the Terminal tab.");
+  const promptMatch = [...bottom.matchAll(/^[ \t]*[›❯>][ \t]*(.*)$/gm)].at(-1);
+  const prompt = promptMatch?.[1]?.trim();
+  const composer = prompt !== undefined && /^(?:$|Ask Codex|Try ["“'])/.test(prompt);
+  // An expired-login error returns to the normal prompt. Let /login run there;
+  // actual sign-in choices still block the composer until the user finishes.
+  if (/login expired.*(?:run|use)\s*\/login/i.test(bottom) && composer && (promptMatch?.index ?? -1) > bottom.toLowerCase().lastIndexOf("login expired") && !/enter to (?:confirm|select)|select login method/i.test(bottom)) return result("attention", "Sign in to continue", "Type /login, or choose Continue to sign in.", true);
+  if (/login expired|not logged in|sign in with|sign in to|select login method|OAuth.*(?:expired|error)/i.test(bottom)) return result("attention", "Sign in to continue", "Choose Continue to finish signing in. Your draft is saved.");
+  if (/loading development channels|local development.*(?:only|use)|trust (?:this|the)|do you trust|would you like to (?:run|approve|allow)|allow this|requires approval|permission required/i.test(bottom)) return result("attention", "The agent needs your choice", "Choose Continue to see the full question. Your draft is saved.");
+  if (/enter.*continue.*esc.*skip/i.test(bottom)) return result("attention", "An update is waiting", "Choose Continue to review the update.");
+  if (/enter to (?:select|confirm)|select (?:a |your )?(?:model|reasoning|permission)|↑.*↓.*(?:select|navigate)|esc to (?:cancel|go back)/i.test(bottom)) return result("attention", "An agent menu is open", "Choose Continue to finish this choice.");
   const nativeId = session.agentId.includes("codex") ? session.codexSessionId : session.claudeSessionId;
-  const composer = /(?:^|\n)\s*[›❯>]\s*(?:$|Ask Codex|Try ["“'])/m.test(bottom);
+  // Only the last prompt counts. Older empty prompts must not let a new chat
+  // message append to a half-entered slash command in the native composer.
+  if (prompt?.startsWith("/")) return result("attention", "Finish your command", "Choose Continue to pick a command or clear the agent's input.");
   const loaded = Boolean(nativeId) || /(?:gpt-|opus|sonnet|haiku|model:)/i.test(screen);
   const busy = /esc to (?:interrupt|stop)|esc.*interrupt/i.test(bottom) || session.status === "tool_calling";
   if (busy && loaded) return result("working", "Working", "You can stop the current reply.", composer);
   if (composer && loaded) return result("ready", "Ready", "", true);
   const started = session.chatStartedAt || Date.parse(session.createdAt);
-  if (Date.now() - started > 15_000) return result("attention", "Setup needs attention", "Check the Terminal tab to finish setup. Your draft is saved.");
+  if (Date.now() - started > 15_000) return result("attention", "The agent needs attention", "Choose Continue to see what is waiting. Your draft is saved.");
   return result("starting", "Starting the agent…", "Your draft is saved.");
 }
 export async function readAgentControl(session: Session) {

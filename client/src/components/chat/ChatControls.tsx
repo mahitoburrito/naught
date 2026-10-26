@@ -1,11 +1,11 @@
 import { ModelPicker } from "./ModelPicker";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useStore } from "../../stores/useStore";
 import { Codicon } from "../Codicon";
 import type { ChatMessage, ChatResponse } from "./chatModel";
 
-const codexCommands = [["Model & effort", "/model"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage & status", "/status"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agent"], ["Resume a chat", "/resume"], ["Fork this chat", "/fork"], ["Changes", "/diff"], ["Compact context", "/compact"], ["Help", "/help"]];
-const claudeCommands = [["Model", "/model"], ["Effort", "/effort"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage", "/usage"], ["Context", "/context"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agents"], ["Tasks", "/tasks"], ["Resume a chat", "/resume"], ["Fork this chat", "/fork"], ["Rewind", "/rewind"], ["Changes", "/diff"], ["Compact context", "/compact"], ["Sign in", "/login"], ["Help", "/help"]];
+const codexCommands = [["Model & effort", "/model"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage & status", "/status"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agents"], ["Resume a chat", "/resume"], ["Fork this chat", "/fork"], ["Changes", "/diff"], ["Compact context", "/compact"]];
+const claudeCommands = [["Model", "/model"], ["Effort", "/effort"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage", "/usage"], ["Status", "/status"], ["Context", "/context"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agents"], ["Tasks", "/tasks"], ["Resume a chat", "/resume"], ["Branch this chat", "/branch"], ["Fork to background", "/fork"], ["Rewind", "/rewind"], ["Changes", "/diff"], ["Compact context", "/compact"], ["Sign in", "/login"], ["Help", "/help"]];
 
 function useAgentAction(sessionId: string, onRefresh: () => void) {
   const [busy, setBusy] = useState(false);
@@ -29,19 +29,20 @@ function useAgentAction(sessionId: string, onRefresh: () => void) {
   return { busy, error, action };
 }
 
-export function AgentConnection({ sessionId, control, onRefresh }: { sessionId: string; control?: ChatResponse["control"]; onRefresh: () => void }) {
+export function AgentConnection({ sessionId, control, onRefresh, onContinue }: { sessionId: string; control?: ChatResponse["control"]; onRefresh: () => void; onContinue?: () => void }) {
   const { busy, error, action } = useAgentAction(sessionId, onRefresh);
   if (!control || control.menu || ["ready", "working"].includes(control.phase)) return null;
   return <div className="pane-chat-controls">
-    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : null}</div>
+    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : control.phase === "attention" && onContinue ? <button type="button" onClick={onContinue}>Continue</button> : null}</div>
     {error && <p role="alert">{error}</p>}
   </div>;
 }
 
-export function ChatControls({ sessionId, agentId, control, messages, draft, thinking, onCommand, onNativeCommand, onContext, onShare, onRefresh, canUseCommands, sendDisabled, sending, children }: {
+export function ChatControls({ sessionId, agentId, control, messages, draft, thinking, onCommand, onNativeCommand, onContext, onShare, onRefresh, canUseCommands, sendDisabled, sending, children, textarea, nativeControlsHidden }: {
   sessionId: string; agentId: string; control?: ChatResponse["control"]; messages: ChatMessage[]; draft: string; thinking: boolean;
   onCommand: (command: string) => void; onNativeCommand: (command: string) => void; onContext: () => void; onShare: () => void; onRefresh: () => void;
   canUseCommands: boolean; sendDisabled: boolean; sending: boolean; children: ReactNode;
+  textarea?: RefObject<HTMLTextAreaElement>; nativeControlsHidden?: boolean;
 }) {
   const [menu, setMenu] = useState<"tools" | "commands" | null>(null);
   const [commandError, setCommandError] = useState("");
@@ -50,7 +51,31 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
   const { busy, error, action } = useAgentAction(sessionId, onRefresh);
   const commands = agentId.includes("claude") ? claudeCommands : codexCommands;
   const startup = [...messages].reverse().find(message => message.startup)?.startup;
-  const slash = /^\/\w*$/.test(draft);
+  const slash = /^\/[\w.:-]*$/.test(draft);
+  const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
+  const [selection, setSelection] = useState(-1);
+  const filtered = commands.filter(([, cmd]) => !slash || cmd.startsWith(draft.toLowerCase()));
+  const showCommands = !modelsOpen && !control?.menu && !nativeControlsHidden && (menu === "commands" || (slash && dismissedDraft !== draft));
+  const chooseCommand = (command: string) => {
+    if (draft && !slash) { setCommandError("Your draft is saved. Send or clear it before choosing a command."); return; }
+    onCommand(command + " "); setMenu(null); setCommandError(""); setSelection(-1);
+  };
+  useEffect(() => { setSelection(-1); }, [draft, agentId]);
+  useEffect(() => {
+    const input = textarea?.current;
+    if (!input || !showCommands) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setDismissedDraft(draft); setMenu(null); }
+      else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && filtered.length) {
+        event.preventDefault(); setSelection(current => (current + (event.key === "ArrowDown" ? 1 : current < 0 ? 0 : -1) + filtered.length) % filtered.length);
+      } else if ((event.key === "Tab" || (event.key === "Enter" && selection >= 0)) && filtered.length) {
+        event.preventDefault(); chooseCommand(filtered[Math.max(0, selection)][1]);
+      }
+    };
+    input.addEventListener("keydown", key);
+    return () => input.removeEventListener("keydown", key);
+  }, [textarea, showCommands, draft, selection, agentId]);
   const permission = startup?.permissionMode;
   // An approval policy does not tell us whether the sandbox grants full access.
   const permissionLabel = ({ "on-request": "Ask when needed", "on-failure": "Ask on failure", "never": "No prompts", "untrusted": "Ask before running", "default": "Default permissions", "acceptEdits": "Allow edits", "plan": "Plan mode", "bypassPermissions": "Bypass permissions" } as Record<string, string>)[permission || ""] || permission || "Permissions";
@@ -66,7 +91,7 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
       {(thinking || control?.canStop) ? <button type="button" className="chat-send chat-stop" disabled={busy} aria-label="Stop response" title="Stop response" onClick={() => void action("stop")}><span /></button>
         : <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={sendDisabled} aria-label="Send message"><Codicon name={sending ? "loading" : "arrow-up"} size={18} /></button>}
     </div>
-    {!modelsOpen && nativeMenu && <AgentMenuPicker key={nativeMenu.version} sessionId={sessionId} menu={nativeMenu} onRefresh={onRefresh} />}
+    {!modelsOpen && !nativeControlsHidden && nativeMenu && <AgentMenuPicker key={nativeMenu.version} sessionId={sessionId} menu={nativeMenu} onRefresh={onRefresh} />}
     {modelsOpen && <ModelPicker anchor={modelButton} sessionId={sessionId} agentId={agentId} currentModel={startup?.model} draft={draft} canChangeCurrent={!thinking && (canUseCommands || nativeMenu?.kind === "model")} onRefresh={onRefresh} onClose={() => setModelsOpen(false)} onNativeSettings={() => { setModelsOpen(false); onNativeCommand(agentId.includes("claude") ? "/effort" : "/model"); }} />}
     {!modelsOpen && !nativeMenu && menu === "tools" && !slash && <div className="chat-tools-menu" aria-label="Chat tools menu">
       <button type="button" onClick={() => setMenu("commands")}><Codicon name="terminal" size={14} />Commands<span>/</span></button>
@@ -78,7 +103,11 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
         const a = document.createElement("a"); a.href = url; a.download = "Pane chat.md"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); setMenu(null);
       }}><Codicon name="export" size={14} />Export chat</button>
     </div>}
-    {!modelsOpen && !nativeMenu && (menu === "commands" || slash) && <div className="pane-command-list chat-command-popover" aria-label="Agent commands">{commands.filter(([, cmd]) => !slash || cmd.startsWith(draft)).map(([label, cmd]) => <button type="button" key={cmd} onClick={() => { if (draft && !slash) { setCommandError("Your draft is saved. Send or clear it before choosing a command."); return; } onCommand(cmd); setMenu(null); setCommandError(""); }}><span>{label}</span><code>{cmd}</code></button>)}<small>Choose a command, then press Send.</small></div>}
+    {showCommands && <div className="pane-command-list chat-command-popover" aria-label="Agent commands">
+      <button type="button" className="chat-all-commands" disabled={!canUseCommands} onClick={() => { setMenu(null); setDismissedDraft(draft); onNativeCommand("/"); }}><span>Browse all commands & skills</span><Codicon name="arrow-right" size={14} /></button>
+      {filtered.map(([label, cmd], index) => <button type="button" key={cmd} data-focused={index === selection ? "true" : undefined} ref={element => { if (index === selection) element?.scrollIntoView?.({ block: "nearest" }); }} onClick={() => chooseCommand(cmd)}><span>{label}</span><code>{cmd}</code></button>)}
+      {!filtered.length && <small>Press Enter to run {draft}. The agent will show its result.</small>}
+      <small>↑ ↓ choose · Tab completes · Enter runs</small></div>}
     {(error || commandError) && <p className="chat-send-error" role="alert">{error || commandError}</p>}
   </div>;
 }

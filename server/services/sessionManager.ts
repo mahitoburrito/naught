@@ -361,7 +361,7 @@ function broadcastSessionName(sessionId: string, name: string) {
 export function scheduleSessionTitleGeneration(sessionId: string, prompt: string) {
   const session = sessions.get(sessionId);
   const titlePrompt = prompt.trim();
-  if (!session || !titlePrompt) return;
+  if (!session || !titlePrompt || /^\/(?:[a-z][\w.:-]*(?:\s|$)|$)/i.test(titlePrompt)) return;
 
   // A user-edited name lives in the same field as generated titles. Only keep
   // ripening while the visible name is still the title OpenUI generated.

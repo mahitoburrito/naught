@@ -1,4 +1,5 @@
 import { AgentConnection, ChatControls } from "./chat/ChatControls";
+import { CommandDialog } from "./chat/CommandDialog";
 import { ChatContextPicker } from "./chat/ChatContextPicker";
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useChatAttachments } from "./chat/useChatAttachments";
@@ -70,6 +71,7 @@ function SessionConversation({
   const images = useChatAttachments(sessionId, sharedAccount);
   const fileInput = useRef<HTMLInputElement>(null);
   const [contextOpen, setContextOpen] = useState(false);
+  const [commandDialog, setCommandDialog] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ name: string; url: string } | null>(null);
   const { messages, pending: optimisticMessages, state: chatState, connected, working: transcriptWorking, startupPrompt, error: sendError } = transport;
@@ -184,6 +186,15 @@ function SessionConversation({
     event.preventDefault();
     const text = draft.trim() || (images.attachments.length ? "Please use the attached files as context." : "");
     if (!text || text.length > 12_000 || !canSend) return;
+    if (!sharedAccount && isNativeMenuCommand(text)) {
+      // Keep the draft until the CLI accepts the command. A rejected command
+      // must be recoverable even though it has no optimistic chat bubble.
+      transport.send(text, [], () => {
+        setDraft(current => current.trim() === text ? "" : current);
+        setCommandDialog(text);
+      });
+      return;
+    }
     if (transport.send(text, images.attachments)) { images.clear(); setDraft(""); jumpToLatest(); textareaRef.current?.focus(); }
   };
 
@@ -266,7 +277,7 @@ function SessionConversation({
       <div className="chat-composer-region">
       {transport.goal && !transport.accessEnded && <GoalProgress goal={transport.goal} fresh={connected && chatState === "ready" && transport.goalState === "live"} working={transcriptWorking === true} />}
       {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
-      {!sharedAccount && <AgentConnection sessionId={sessionId} control={transport.control} onRefresh={transport.retry} />}
+      {!sharedAccount && <AgentConnection sessionId={sessionId} control={transport.control} onRefresh={transport.retry} onContinue={() => setCommandDialog("Command")} />}
       <form onSubmit={send} className="chat-composer-wrap"
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
@@ -282,13 +293,15 @@ function SessionConversation({
             {image.error && <small role="alert">{image.error}</small>}
           </div>)}</div>}
           <textarea ref={textareaRef} aria-label={`Message ${agentName}`} value={draft} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); images.add(files); } }} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+            if (event.defaultPrevented) return;
             if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               event.preventDefault(); event.stopPropagation(); event.currentTarget.form?.requestSubmit();
             }
           }} rows={1} placeholder={`Work with ${agentName}`} />
           {!sharedAccount ? <ChatControls sessionId={sessionId} agentId={agentId} control={transport.control} messages={messages} draft={draft} thinking={isAgentThinking}
+            textarea={textareaRef} nativeControlsHidden={commandDialog !== null}
             onCommand={command => { setDraft(command); textareaRef.current?.focus(); }}
-            onNativeCommand={command => { if (canSend) transport.send(command, []); }}
+            onNativeCommand={command => { if (canSend) transport.send(command, [], command === "/" ? () => setCommandDialog(command) : undefined); }}
             onContext={() => setContextOpen(true)} onRefresh={transport.retry} canUseCommands={canSend}
             sendDisabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} sending={transport.sending}
             onShare={onShare || (() => useMultiplayerUI.getState().share({ id: sessionId, name: String(useStore.getState().nodes.find(node => node.data.sessionId === sessionId)?.data.customName || agentName), local: true }))}>
@@ -301,12 +314,13 @@ function SessionConversation({
           </div>}
 
         </div>
-        {commandWithFiles && <p className="chat-send-error" role="alert">Remove attachments before opening an agent menu. Your files will stay in this draft until you remove them.</p>}
+        {commandWithFiles && <p className="chat-send-error" role="alert">Remove attachments before running a command. Your files will stay in this draft until you remove them.</p>}
         {images.error && <p className="chat-send-error" role="alert">{images.error}</p>}
         {(sendError || draft.trim().length > 12_000) && <p className="chat-send-error" role="alert">{draft.trim().length > 12_000 ? "Message is too long. Please use 12,000 characters or fewer." : sendError}</p>}
       </form>
       </div>
       {contextOpen && <ChatContextPicker sessionId={sessionId} onAttach={file => images.add([file])} onClose={() => setContextOpen(false)} />}
+      {commandDialog !== null && <CommandDialog sessionId={sessionId} command={commandDialog} agentName={agentName} color={agentColor} cwd={directory} onClose={() => { setCommandDialog(null); transport.retry(); }} />}
       {previewImage && <ImagePreview image={previewImage} onClose={() => setPreviewImage(null)} />}
     </section>
   );

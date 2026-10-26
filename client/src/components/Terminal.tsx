@@ -22,6 +22,8 @@ interface TerminalProps {
   glass?: boolean;
   onOpenFile?: (absPath: string) => void;
   onReady?: (sendInput: (text: string) => void) => void;
+  autoFocus?: boolean;
+  restoreOnUnmount?: boolean;
 }
 
 // Quote a path for shell pasting if it contains characters that would break tokenization.
@@ -373,6 +375,8 @@ export function Terminal({
   glass: requestedGlass = false,
   onOpenFile,
   onReady,
+  autoFocus = false,
+  restoreOnUnmount = false,
 }: TerminalProps) {
   const updateSession = useStore((state) => state.updateSession);
   const preferredTerminalTheme = useStore((state) => state.terminalTheme);
@@ -389,6 +393,12 @@ export function Terminal({
   const terminalTheme = getTerminalTheme(terminalThemeId);
   const terminalFont = getTerminalFontFamily(terminalFontFamilyId);
   const clampedFontSize = clampTerminalFontSize(terminalFontSize);
+
+  useEffect(() => {
+    if (!autoFocus) return;
+    const timer = setTimeout(() => cache.get(sessionId)?.term.focus(), 350);
+    return () => clearTimeout(timer);
+  }, [sessionId, autoFocus]);
 
   // Keep mutable bindings current on every render
   useEffect(() => {
@@ -437,6 +447,7 @@ export function Terminal({
     const existing = cache.get(sessionId);
 
     if (existing?.alive) {
+      const previousContainer = existing.wrapperDiv.parentElement;
       // --- Reattach cached terminal ---
       existing.nodeId = nodeId;
       existing.updateSession = updateSession;
@@ -481,6 +492,12 @@ export function Terminal({
         ro.disconnect();
         if (existing.wrapperDiv.parentNode === container) {
           container.removeChild(existing.wrapperDiv);
+          if (restoreOnUnmount && previousContainer?.isConnected) {
+            previousContainer.appendChild(existing.wrapperDiv);
+            if (fitVisibleTerminal(existing.wrapperDiv, existing.fitAddon) && existing.ws?.readyState === WebSocket.OPEN) {
+              existing.ws.send(JSON.stringify({ type: "resize", cols: existing.term.cols, rows: existing.term.rows }));
+            }
+          }
         }
       };
     }

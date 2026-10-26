@@ -25,6 +25,16 @@ test('offline and slow starts have recovery actions and preserve history', () =>
   assert.equal(classifyAgentScreen({ ...make(), createdAt: new Date(0).toISOString() }, '').phase, 'attention');
   assert.equal(classifyAgentScreen({ ...make(), codexSessionId: 'id' }, 'shell %').canSend, false);
 });
+test('an unfinished native command blocks chat input even when an old empty prompt is visible', () => {
+  const control = classifyAgentScreen(make(), ready + '\n› /status\n/status Show status');
+  assert.equal(control.canSend, false);
+  assert.equal(control.title, 'Finish your command');
+});
+test('expired login at an empty prompt allows /login, while a sign-in menu stays gated', () => {
+  const session = { ...make(), agentId: 'claude' };
+  assert.equal(classifyAgentScreen(session, 'Login expired · Please run /login\n❯ \n? for shortcuts').canSend, true);
+  assert.equal(classifyAgentScreen(session, 'Login expired · Please run /login\nSelect login method\n❯ 1. Claude account\nEnter to confirm').canSend, false);
+});
 test('resume uses the exact conversation id, rejects injected shell text', () => {
   const id = '019a2000-0000-7000-8000-000000000000';
   assert.equal(resumeAgentCommand({ ...make(), command: 'codex', codexSessionId: id }), `codex resume ${id}`);

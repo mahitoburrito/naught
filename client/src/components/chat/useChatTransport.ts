@@ -32,6 +32,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
   const messagesRef = useRef(messages);
   const refreshRef = useRef<() => void>(() => {});
   const awaitingRef = useRef<string | null>(null);
+  const acceptedRef = useRef<(() => void) | undefined>();
   const ackTimer = useRef<ReturnType<typeof setTimeout>>();
   messagesRef.current = messages;
 
@@ -103,6 +104,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
       if (!id) return;
       clearTimeout(ackTimer.current);
       awaitingRef.current = null;
+      acceptedRef.current = undefined;
       setSending(false);
       setPending((items) => items.map((item) => item.id === id ? { ...item, delivery: "uncertain" } : item));
       setError("Send not confirmed. Check the conversation before sending again.");
@@ -141,6 +143,9 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
               awaitingRef.current = null;
               setSending(false);
               const failed = message.type === "chat-input-error";
+              const accepted = acceptedRef.current;
+              acceptedRef.current = undefined;
+              if (!failed) accepted?.();
               setPending((items) => items.map((item) => item.id === id ? { ...item, delivery: failed ? "failed" : "accepted" } : item));
               setError(failed ? message.message || "Message was not sent" : "");
             }
@@ -186,7 +191,7 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
     };
   }, [sessionId, sharedAccount, prefix]);
 
-  const send = useCallback((text: string, attachments: ChatAttachment[] = []) => {
+  const send = useCallback((text: string, attachments: ChatAttachment[] = [], onAccepted?: () => void) => {
     const socket = socketRef.current;
     if (awaitingRef.current || !socket || socket.readyState !== WebSocket.OPEN) return false;
     const id = crypto.randomUUID();
@@ -197,12 +202,14 @@ export function useChatTransport(sessionId: string, sharedAccount?: string) {
       return false;
     }
     awaitingRef.current = id;
+    acceptedRef.current = onAccepted;
     setSending(true);
     setError("");
     if (!isNativeMenuCommand(text)) setPending((items) => [...items, { id, role: "user", text, attachments, optimistic: true, delivery: "sending", timestamp: new Date().toISOString(), existingUserIds: messagesRef.current.filter((item) => item.role === "user").map((item) => item.id) }]);
     ackTimer.current = setTimeout(() => {
       if (awaitingRef.current !== id) return;
       awaitingRef.current = null;
+      acceptedRef.current = undefined;
       setSending(false);
       setPending((items) => items.map((item) => item.id === id ? { ...item, delivery: "uncertain" } : item));
       setError("Send not confirmed. Check the conversation before sending again.");

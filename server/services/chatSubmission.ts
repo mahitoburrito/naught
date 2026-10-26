@@ -21,14 +21,21 @@ export function submitSessionChat(sessionId: string, input: unknown, attachments
     assertLocalChatWritable(sessionId);
     if (session.pty !== originalTerminal || session.pendingDelete || session.isRestored) throw new Error("Session changed. Try again.");
     const target = originalTerminal;
-    const prompt = withAttachmentPaths(text, resolveChatAttachments(sessionId, attachments));
+    const command = /^\/(?:[a-z][\w.:-]*(?:\s|$)|$)/i.test(text);
+    const files = resolveChatAttachments(sessionId, attachments);
+    if (command && (files.images.length || files.files.length)) throw new Error("Remove attachments before running a command. Your files are still in the draft.");
+    const prompt = withAttachmentPaths(text, files);
     target.write(`\x1b[200~${prompt.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")}\x1b[201~`);
     session.lastInputTime = Date.now();
+    session.firstInputBuffer = text === "/" ? "/" : "";
     await new Promise(resolve => setTimeout(resolve, 80));
     // The handoff drains this queue before capture. Finish an already-started
     // paste, otherwise cancellation leaves half a prompt in the old terminal.
     if (session.pty !== target || session.pendingDelete) throw new Error("Session ended before submission");
-    target.write("\r"); scheduleSessionTitleGeneration(sessionId, text);
+    // A bare slash opens the CLI's own catalogue, including installed skills.
+    // Return would select its first entry before the user has chosen anything.
+    if (text !== "/") target.write("\r");
+    if (!command) scheduleSessionTitleGeneration(sessionId, text);
   });
 }
 

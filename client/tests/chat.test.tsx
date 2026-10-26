@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { ToolActivity } from "../src/components/chat/ToolActivity";
 import { ToolCallCard } from "../src/components/chat/ToolCallCard";
-import { reconcilePending } from "../src/components/chat/chatModel";
+import { reconcilePending, isNativeMenuCommand } from "../src/components/chat/chatModel";
 import { useChatTransport } from "../src/components/chat/useChatTransport";
 import { SessionChat } from "../src/components/SessionChat";
 import { useApplyColorScheme, useCodeTheme } from "../src/theme/useColorScheme";
 import { useStore } from "../src/stores/useStore";
 
 vi.mock("../src/components/HighlightedMarkdown", () => ({ HighlightedMarkdown: ({ text }: { text: string }) => <div>{text}</div> }));
+vi.mock("../src/components/Terminal", () => ({ Terminal: ({ sessionId }: { sessionId: string }) => <div data-testid="live-command-terminal">{sessionId}</div> }));
 
 class Socket {
   static OPEN = 1; static CLOSED = 3; static CONNECTING = 0;
@@ -35,6 +36,7 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   sessionStorage.clear(); localStorage.clear();
   useStore.setState({ appearanceMode: "system", diffTheme: "github-dark" });
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -335,7 +337,66 @@ it("choosing a command preserves an existing draft and does not send anything", 
   expect(Socket.instances[0].sent).toHaveLength(0);
   fireEvent.change(input, { target: { value: "/mo" } });
   fireEvent.click(screen.getByRole("button", { name: "Model & effort /model" }));
-  expect((input as HTMLTextAreaElement).value).toBe("/model");
+  expect((input as HTMLTextAreaElement).value).toBe("/model ");
+});
+
+it("recognizes custom, namespaced and hyphenated commands without mistaking file paths for commands", () => {
+  for (const text of ["/", "/status", "/code-review high 123", "/plugin:my-skill task", "/foo.bar", " /custom_job arg "]) expect(isNativeMenuCommand(text)).toBe(true);
+  for (const text of ["/Users/ash/file.md", "https://example.com", "Please run /status", "//comment"]) expect(isNativeMenuCommand(text)).toBe(false);
+});
+
+it("completes slash commands with Tab and arrows without sending; Escape dismisses suggestions", async () => {
+  render(<SessionChat {...props} sessionId="keyboard-commands" />);
+  await flush(); act(() => Socket.instances[0].open());
+  const input = screen.getByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(input, { target: { value: "/mo" } });
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect((input as HTMLTextAreaElement).value).toBe("/model ");
+  expect(Socket.instances[0].sent).toHaveLength(0);
+  fireEvent.change(input, { target: { value: "/" } });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect((input as HTMLTextAreaElement).value).toBe("/model ");
+  expect(Socket.instances[0].sent).toHaveLength(0);
+  fireEvent.change(input, { target: { value: "/st" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByLabelText("Agent commands")).toBeNull();
+});
+
+it("keeps a rejected command draft and opens real command controls only after acceptance", async () => {
+  render(<SessionChat {...props} sessionId="command-result" />);
+  await flush(); const socket = Socket.instances[0]; act(() => socket.open());
+  const input = screen.getByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(input, { target: { value: "/my-plugin:review --help" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  expect((input as HTMLTextAreaElement).value).toBe("/my-plugin:review --help");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  act(() => socket.receive({ type: "chat-input-error", requestId: JSON.parse(socket.sent[0]).requestId, message: "Sign in first" }));
+  expect((input as HTMLTextAreaElement).value).toBe("/my-plugin:review --help");
+  expect(screen.getByRole("alert").textContent).toContain("Sign in first");
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  act(() => socket.receive({ type: "chat-input-accepted", requestId: JSON.parse(socket.sent[1]).requestId }));
+  expect((input as HTMLTextAreaElement).value).toBe("");
+  expect(screen.getByRole("dialog", { name: "Codex commands" })).toBeTruthy();
+  expect(screen.getByTestId("live-command-terminal").textContent).toBe("command-result");
+  expect(screen.queryByText("Sent · syncing…")).toBeNull();
+  fireEvent.click(screen.getAllByRole("button", { name: "Back to chat" })[0]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(socket.sent).toHaveLength(2); // Closing never approves or cancels a CLI choice.
+});
+
+it("opens the full installed command list without replacing an unfinished chat draft", async () => {
+  render(<SessionChat {...props} sessionId="all-commands" />);
+  await flush(); const socket = Socket.instances[0]; act(() => socket.open());
+  const input = screen.getByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(input, { target: { value: "Keep this draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Chat tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Commands /" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browse all commands & skills" }));
+  expect(JSON.parse(socket.sent[0]).data).toBe("/");
+  act(() => socket.receive({ type: "chat-input-accepted", requestId: JSON.parse(socket.sent[0]).requestId }));
+  expect((input as HTMLTextAreaElement).value).toBe("Keep this draft");
+  expect(screen.getByRole("dialog", { name: "Codex commands" })).toBeTruthy();
 });
 
 it("reloads the full chat after startup interrupts an ETag snapshot", async () => {
