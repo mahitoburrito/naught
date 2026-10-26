@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { Codicon } from "../Codicon";
 import { AgentIcon } from "../AgentIcon";
 import { useStore } from "../../stores/useStore";
@@ -6,8 +7,8 @@ import { launchAgentChat, type ChatAgentId } from "../../utils/agentLauncher";
 
 interface Model { id: string; label: string; description: string }
 type Catalog = Record<ChatAgentId, Model[]>;
-export function ModelPicker({ sessionId, agentId, currentModel, draft, canChangeCurrent, onRefresh, onClose, onNativeSettings }: {
-  sessionId: string; agentId: string; currentModel?: string; draft: string; canChangeCurrent: boolean;
+export function ModelPicker({ sessionId, agentId, currentModel, draft, canChangeCurrent, onRefresh, onClose, onNativeSettings, anchor }: {
+  anchor?: RefObject<HTMLButtonElement | null>; sessionId: string; agentId: string; currentModel?: string; draft: string; canChangeCurrent: boolean;
   onRefresh: () => void; onClose: () => void; onNativeSettings: () => void;
 }) {
   const currentAgent: ChatAgentId = agentId.includes("claude") ? "claude" : "codex";
@@ -18,6 +19,17 @@ export function ModelPicker({ sessionId, agentId, currentModel, draft, canChange
   const [busy, setBusy] = useState(false);
   const requestInFlight = useRef(false);
   const root = useRef<HTMLElement>(null);
+  const [position, setPosition] = useState({ top: 16, left: 16, width: 420, maxHeight: 540 });
+  useLayoutEffect(() => {
+    const place = () => {
+      const rect = anchor?.current?.getBoundingClientRect();
+      const width = Math.min(420, window.innerWidth - 32);
+      const maxHeight = Math.min(540, window.innerHeight - 32);
+      setPosition({ width, maxHeight, left: Math.max(16, Math.min((rect?.right || window.innerWidth / 2 + width / 2) - width, window.innerWidth - width - 16)), top: Math.max(16, Math.min((rect?.top || window.innerHeight / 2 + maxHeight / 2) - maxHeight - 10, window.innerHeight - maxHeight - 16)) });
+    };
+    place(); window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [anchor]);
   useEffect(() => {
     let cancelled = false;
     fetch("/api/agent-models").then(async response => {
@@ -52,7 +64,7 @@ export function ModelPicker({ sessionId, agentId, currentModel, draft, canChange
   };
   const models = catalog?.[provider].filter(model => `${model.label} ${model.id} ${model.description}`.toLowerCase().includes(query.toLowerCase())) || [];
   const custom = provider === "claude" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*(?:\[1m\])?$/.test(query) && query.length <= 160 && !models.some(model => model.id === query);
-  return <section ref={root} className="chat-native-menu chat-model-picker" aria-label="Claude and Codex models" aria-busy={busy}>
+  return createPortal(<section ref={root} style={position} className="chat-native-menu chat-model-picker" aria-label="Claude and Codex models" aria-busy={busy}>
     <header><strong>Choose a model</strong><button type="button" aria-label="Close model picker" onClick={onClose}><Codicon name="close" size={15} /></button></header>
     <div className="chat-provider-tabs" role="tablist" aria-label="Agent provider">{(["claude", "codex"] as const).map(id => <button type="button" key={id} role="tab" aria-selected={provider === id} disabled={busy} onClick={() => { setProvider(id); setQuery(""); setError(""); }}><AgentIcon agentId={id} />{id === "claude" ? "Claude" : "Codex"}</button>)}</div>
     <input className="chat-model-search" aria-label="Find a model" placeholder="Find a model…" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); } }} />
@@ -67,5 +79,5 @@ export function ModelPicker({ sessionId, agentId, currentModel, draft, canChange
     {provider === "claude" && <small className="chat-model-note">Aliases use your installed Claude version. Account limits and model restrictions still apply.</small>}
     {busy && <p role="status" className="chat-menu-feedback">{newChat ? "Starting chat…" : "Changing model…"}</p>}
     {error && <p role="alert" className="chat-menu-feedback">{error}</p>}
-  </section>;
+  </section>, document.body);
 }

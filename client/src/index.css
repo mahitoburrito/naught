@@ -864,3 +864,6 @@ select:focus-visible {
 .chat-model-note { padding:8px 4px 3px; font-size:10px; color:var(--ink-muted); line-height:1.4; }
 
 .chat-menu-detail { white-space:pre-line; line-height:1.5; }
+
+.chat-native-menu.chat-model-picker { position:fixed; bottom:auto; right:auto; z-index:1000; max-width:calc(100vw - 32px); }
+.chat-model-picker .chat-provider-tabs, .chat-model-picker .chat-menu-feedback, .chat-model-picker .chat-model-note { flex-shrink:0; }

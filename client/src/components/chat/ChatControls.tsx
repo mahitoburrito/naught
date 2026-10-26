@@ -46,6 +46,7 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
   const [menu, setMenu] = useState<"tools" | "commands" | null>(null);
   const [commandError, setCommandError] = useState("");
   const [modelsOpen, setModelsOpen] = useState(false);
+  const modelButton = useRef<HTMLButtonElement>(null);
   const { busy, error, action } = useAgentAction(sessionId, onRefresh);
   const commands = agentId.includes("claude") ? claudeCommands : codexCommands;
   const startup = [...messages].reverse().find(message => message.startup)?.startup;
@@ -60,13 +61,13 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
       {children}
       <button type="button" className="chat-setting chat-permission" disabled={!canUseCommands || thinking} title="Permissions" onClick={() => onNativeCommand("/permissions")}><Codicon name="shield" size={14} /><span>{permissionLabel}</span></button>
       <span className="chat-composer-spacer" />
-      <button type="button" className="chat-setting chat-model" aria-label={`Model & effort: ${model}${startup?.effort ? ` · ${startup.effort}` : ""}`} aria-expanded={modelsOpen} title="Claude and Codex models" onClick={() => { setModelsOpen(!modelsOpen); setMenu(null); }}><span>{model}</span>{startup?.effort && <small>{startup.effort}</small>}<Codicon name="chevron-down" size={11} /></button>
+      <button type="button" ref={modelButton} className="chat-setting chat-model" aria-label={`Model & effort: ${model}${startup?.effort ? ` · ${startup.effort}` : ""}`} aria-expanded={modelsOpen} title="Claude and Codex models" onClick={() => { setModelsOpen(!modelsOpen); setMenu(null); }}><span>{model}</span>{startup?.effort && <small>{startup.effort}</small>}<Codicon name="chevron-down" size={11} /></button>
       <button type="button" className="chat-attach" aria-label="Chat tools" title="Commands, context, and sharing" aria-expanded={menu !== null} onClick={() => setMenu(menu ? null : "tools")}><Codicon name="ellipsis" size={19} /></button>
       {(thinking || control?.canStop) ? <button type="button" className="chat-send chat-stop" disabled={busy} aria-label="Stop response" title="Stop response" onClick={() => void action("stop")}><span /></button>
         : <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={sendDisabled} aria-label="Send message"><Codicon name={sending ? "loading" : "arrow-up"} size={18} /></button>}
     </div>
     {!modelsOpen && nativeMenu && <AgentMenuPicker key={nativeMenu.version} sessionId={sessionId} menu={nativeMenu} onRefresh={onRefresh} />}
-    {modelsOpen && <ModelPicker sessionId={sessionId} agentId={agentId} currentModel={startup?.model} draft={draft} canChangeCurrent={!thinking && (canUseCommands || nativeMenu?.kind === "model")} onRefresh={onRefresh} onClose={() => setModelsOpen(false)} onNativeSettings={() => { setModelsOpen(false); onNativeCommand(agentId.includes("claude") ? "/effort" : "/model"); }} />}
+    {modelsOpen && <ModelPicker anchor={modelButton} sessionId={sessionId} agentId={agentId} currentModel={startup?.model} draft={draft} canChangeCurrent={!thinking && (canUseCommands || nativeMenu?.kind === "model")} onRefresh={onRefresh} onClose={() => setModelsOpen(false)} onNativeSettings={() => { setModelsOpen(false); onNativeCommand(agentId.includes("claude") ? "/effort" : "/model"); }} />}
     {!modelsOpen && !nativeMenu && menu === "tools" && !slash && <div className="chat-tools-menu" aria-label="Chat tools menu">
       <button type="button" onClick={() => setMenu("commands")}><Codicon name="terminal" size={14} />Commands<span>/</span></button>
       <button type="button" onClick={() => { setMenu(null); onContext(); }}><Codicon name="comment-discussion" size={14} />Use chat as context</button>
