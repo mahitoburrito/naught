@@ -33,7 +33,7 @@ export function AgentConnection({ sessionId, control, onRefresh, onContinue }: {
   const { busy, error, action } = useAgentAction(sessionId, onRefresh);
   if (!control || control.menu || ["ready", "working"].includes(control.phase)) return null;
   return <div className="pane-chat-controls">
-    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : control.phase === "attention" && onContinue ? <button type="button" onClick={onContinue}>Continue</button> : null}</div>
+    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : control.phase === "attention" && onContinue ? <button type="button" onClick={onContinue}>{control.title === "Sign in to continue" ? "Sign in" : "Continue"}</button> : null}</div>
     {error && <p role="alert">{error}</p>}
   </div>;
 }
@@ -78,8 +78,8 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
   }, [textarea, showCommands, draft, selection, agentId]);
   const permission = startup?.permissionMode;
   // An approval policy does not tell us whether the sandbox grants full access.
-  const permissionLabel = ({ "on-request": "Ask when needed", "on-failure": "Ask on failure", "never": "No prompts", "untrusted": "Ask before running", "default": "Default permissions", "acceptEdits": "Allow edits", "plan": "Plan mode", "bypassPermissions": "Bypass permissions" } as Record<string, string>)[permission || ""] || permission || "Permissions";
-  const model = (startup?.model || "Model").replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|luna|terra)\b/gi, (_, name: string) => ` ${name[0].toUpperCase()}${name.slice(1)}`);
+  const permissionLabel = ({ "on-request": "Ask when needed", "on-failure": "Ask on failure", "never": "No prompts", "untrusted": "Ask before running", "default": "Default permissions", "acceptEdits": "Allow edits", "plan": "Plan mode", "bypassPermissions": "Bypass permissions", "auto": "Automatic" } as Record<string, string>)[permission || ""] || permission || "Permissions";
+  const model = (startup?.model && !/[<>]/.test(startup.model) ? startup.model : "Model").replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|luna|terra)\b/gi, (_, name: string) => ` ${name[0].toUpperCase()}${name.slice(1)}`);
   const nativeMenu = control?.menu;
   return <div className="chat-inline-controls" onKeyDown={event => { if (event.key === "Escape") { setMenu(null); setModelsOpen(false); event.stopPropagation(); } }}>
     <div className="chat-composer-footer">

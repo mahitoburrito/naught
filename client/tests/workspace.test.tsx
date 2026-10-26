@@ -68,6 +68,8 @@ describe("open chats together", () => {
     useStore.setState({ sessions: new Map([["a", session("a")]]) });
     useStore.getState().openSessionsInFocus(["a"]);
     render(<FocusMode />);
+    expect(screen.getByRole("button", { name: "Terminal", exact: true }).closest("details")?.open).toBe(false);
+    fireEvent.click(screen.getByLabelText("More workspace tools"));
     expect(screen.getAllByRole("button", { name: "Terminal", exact: true })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Chat a: Terminal" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Chat layout" })).toBeNull();
@@ -136,10 +138,12 @@ describe("open chats together", () => {
     useStore.getState().openSessionsInFocus(["a", "b"]);
     render(<FocusMode />);
     fireEvent.change(screen.getByRole("textbox", { name: "Chat a" }), { target: { value: "Keep my draft" } });
+    fireEvent.click(screen.getByLabelText("Chat a: View options"));
     fireEvent.click(screen.getByRole("button", { name: "Chat a: Terminal" }));
     expect(screen.getByText("Terminal a")).toBeTruthy();
     expect(screen.queryByText("Terminal b")).toBeNull();
     expect(screen.getByRole("textbox", { name: "Chat b" })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Chat a: View options"));
     fireEvent.click(screen.getByRole("button", { name: "Chat a: Chat" }));
     expect((screen.getByRole("textbox", { name: "Chat a" }) as HTMLInputElement).value).toBe("Keep my draft");
     fireEvent.change(screen.getByRole("combobox", { name: "Chat layout" }), { target: { value: "grid" } });

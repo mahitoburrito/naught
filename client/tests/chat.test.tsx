@@ -378,6 +378,8 @@ it("keeps a rejected command draft and opens real command controls only after ac
   act(() => socket.receive({ type: "chat-input-accepted", requestId: JSON.parse(socket.sent[1]).requestId }));
   expect((input as HTMLTextAreaElement).value).toBe("");
   expect(screen.getByRole("dialog", { name: "Codex commands" })).toBeTruthy();
+  expect(screen.queryByTestId("live-command-terminal")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show console" }));
   expect(screen.getByTestId("live-command-terminal").textContent).toBe("command-result");
   expect(screen.queryByText("Sent · syncing…")).toBeNull();
   fireEvent.click(screen.getAllByRole("button", { name: "Back to chat" })[0]);
@@ -477,4 +479,18 @@ it("restores a draft after the browser session ends", async () => {
   first.unmount(); sessionStorage.clear();
   render(<SessionChat {...props} sessionId="saved-across-restart" />); await flush();
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Keep this after restart");
+});
+it("starts sign-in from the sign-in button while keeping the user's chat draft", async () => {
+ vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: 'ready', messages: [], control: { phase: 'attention', title: 'Sign in to continue', detail: 'Login expired', canSend: true, canStop: false, canResume: false } }) } as Response);
+ render(<SessionChat {...props} sessionId="login-button" />);
+ await flush(); const socket = Socket.instances[0]; act(() => socket.open());
+ const input = screen.getByRole('textbox', { name: 'Message Codex' });
+ fireEvent.change(input, { target: { value: 'Keep my idea' } });
+ fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+ expect(JSON.parse(socket.sent[0]).data).toBe('/login');
+ expect((input as HTMLTextAreaElement).value).toBe('Keep my idea');
+ expect(screen.queryByRole('dialog')).toBeNull();
+ act(() => socket.receive({ type: 'chat-input-accepted', requestId: JSON.parse(socket.sent[0]).requestId }));
+ expect(screen.getByRole('dialog')).toBeTruthy();
+ expect(screen.queryByTestId('live-command-terminal')).toBeNull();
 });

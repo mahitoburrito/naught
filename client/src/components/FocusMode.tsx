@@ -218,9 +218,12 @@ export function FocusMode() {
           <strong className="pane-heading min-w-0 flex-1 truncate text-[11px] text-zinc-300">{title}</strong>
           <span className="h-2 w-2 rounded-full" style={{ backgroundColor: status.color }} />
           <span className="text-[9px]" style={{ color: status.color }}>{status.label}</span>
-          <div className="focus-pane-tabs" aria-label={`${title} view`}>
-            {(["chat", "terminal", "split"] as const).map((view) => <button key={view} type="button" aria-pressed={paneView === view} title={view === "split" ? "Chat and terminal" : view === "chat" ? "Chat" : "Terminal"} aria-label={`${title}: ${view === "split" ? "Chat and terminal" : view === "chat" ? "Chat" : "Terminal"}`} onClick={() => { activatePane(entry.nodeId); saveWorkspaceView(entry.nodeId, view); }}><Codicon name={view === "chat" ? "comment-discussion" : view === "terminal" ? "terminal" : "layout-sidebar-right"} size={12} /></button>)}
-          </div>
+          <details className="pane-workspace-menu" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>
+            <summary aria-label={`${title}: View options`}><Codicon name="ellipsis" size={16} /></summary>
+            <div className="pane-workspace-options" onClick={event => { const details = event.currentTarget.closest("details"); if (details) details.open = false; }}>
+              {(["chat", "terminal", "split"] as const).map(view => <button key={view} type="button" aria-pressed={paneView === view} aria-label={`${title}: ${view === "split" ? "Chat and terminal" : view === "chat" ? "Chat" : "Terminal"}`} onClick={() => { activatePane(entry.nodeId); saveWorkspaceView(entry.nodeId, view); }}><Codicon name={view === "chat" ? "comment-discussion" : view === "terminal" ? "terminal" : "layout-sidebar-right"} size={14} />{view === "chat" ? "Chat" : view === "terminal" ? "Console" : "Chat and console"}</button>)}
+            </div>
+          </details>
           <WorkspaceIconButton
             icon="close"
             label={`Close ${title}`}
@@ -265,15 +268,14 @@ export function FocusMode() {
           <span>{(focusedSessions.find(entry => entry.nodeId === activePane) || focusedSessions[0]).session!.cwd?.split(/[\\/]/).filter(Boolean).pop()}</span>
         </div>
         <nav className="focus-toolbar-tools titlebar-no-drag" aria-label="Focus tools">
-          {focusedSessions.length === 1 && <>
-            <WorkspaceIconButton icon="comment-discussion" label="Chat" active={workspaceView === "chat"} onClick={() => setWorkspaceView("chat")} iconSize={16} />
-            <WorkspaceIconButton icon="terminal" label="Terminal" title="Terminal (Cmd/Ctrl+J)" active={workspaceView === "terminal"} onClick={() => setWorkspaceView("terminal")} iconSize={16} />
-          </>}
+          {focusedSessions.length === 1 && workspaceView !== "chat" && <WorkspaceIconButton icon="comment-discussion" label="Back to chat" onClick={() => setWorkspaceView("chat")} iconSize={16} />}
           {focusedSessions.length > 1 && <select aria-label="Chat layout" value={focusLayout} onChange={event => setFocusLayout(event.target.value as "columns" | "grid")} className="mx-1 rounded bg-surface px-2 py-1 text-[11px] text-zinc-300"><option value="columns">Side by side</option><option value="grid">Grid</option></select>}
           <details className="pane-workspace-menu" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>
             <summary aria-label="More workspace tools"><Codicon name="ellipsis" size={18} /></summary>
             <div className="pane-workspace-options" onClick={event => { const details = event.currentTarget.closest("details"); if (details) details.open = false; }}>
-              <button type="button" onClick={() => setWorkspaceView("split")}><Codicon name="layout-sidebar-right" size={15} />Chat and terminal</button>
+              <button type="button" onClick={() => setWorkspaceView("chat")}><Codicon name="comment-discussion" size={15} />Chat</button>
+              <button type="button" aria-label="Terminal" onClick={() => setWorkspaceView("terminal")}><Codicon name="terminal" size={15} />Console</button>
+              <button type="button" onClick={() => setWorkspaceView("split")}><Codicon name="layout-sidebar-right" size={15} />Chat and console</button>
               <button type="button" onClick={() => setViewMode("canvas")}><Codicon name="layout" size={15} />Canvas</button>
               <button type="button" onClick={() => useStore.getState().setActivityCenterOpen(!useStore.getState().activityCenterOpen)}><Codicon name="bell" size={15} />Notifications</button>
               <button type="button" onClick={() => { if (researchPanelOpen) closeResearchPanel(); else { researchPanelDismissedRef.current = false; setResearchPanelOpen(true); } }}><Codicon name="graph-line" size={15} />Model training</button>

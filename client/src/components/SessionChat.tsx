@@ -277,7 +277,7 @@ function SessionConversation({
       <div className="chat-composer-region">
       {transport.goal && !transport.accessEnded && <GoalProgress goal={transport.goal} fresh={connected && chatState === "ready" && transport.goalState === "live"} working={transcriptWorking === true} />}
       {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
-      {!sharedAccount && <AgentConnection sessionId={sessionId} control={transport.control} onRefresh={transport.retry} onContinue={() => setCommandDialog("Command")} />}
+      {!sharedAccount && <AgentConnection sessionId={sessionId} control={transport.control} onRefresh={transport.retry} onContinue={() => { if (transport.control?.title === "Sign in to continue" && transport.control.canSend) transport.send("/login", [], () => setCommandDialog("/login")); else setCommandDialog("Command"); }} />}
       <form onSubmit={send} className="chat-composer-wrap"
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}

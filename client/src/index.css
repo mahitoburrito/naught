@@ -882,3 +882,34 @@ select:focus-visible {
 
 .chat-native-menu.chat-model-picker { position:fixed; bottom:auto; right:auto; z-index:1000; max-width:calc(100vw - 32px); }
 .chat-model-picker .chat-provider-tabs, .chat-model-picker .chat-menu-feedback, .chat-model-picker .chat-model-note { flex-shrink:0; }
+
+/* Command details stay in the chat design; the CLI is an explicit fallback. */
+.chat-command-dialog { width:min(620px,calc(100vw - 32px)); }
+.chat-command-content { padding:20px 24px; max-height:min(580px,calc(100dvh - 190px)); min-height:100px; overflow:auto; }
+.chat-command-content p { font-size:13px; line-height:1.6; }
+.chat-command-question { white-space:pre-wrap; margin:0 0 18px; }
+.chat-command-choices { display:flex; flex-direction:column; gap:5px; }
+.chat-command-choices button { display:flex; justify-content:space-between; align-items:center; gap:18px; width:100%; padding:13px 14px; text-align:left; border:1px solid var(--line-soft); border-radius:12px; }
+.chat-command-choices button span { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.chat-command-choices strong { font-size:13px; font-weight:600; }
+.chat-command-choices small { color:var(--ink-muted); font-size:12px; line-height:1.5; }
+.chat-command-search, .chat-command-reply { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--line-strong); border-radius:12px; margin-bottom:15px; }
+.chat-command-search input, .chat-command-reply input { flex:1; min-width:0; border:0; outline:none; background:transparent; color:var(--ink); font:inherit; font-size:13px; }
+.chat-command-result { font-size:13px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere; }
+.chat-command-navigation { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+.chat-command-navigation button { border:1px solid var(--line-soft); }
+.chat-command-dialog .chat-command-secondary { margin-top:14px; color:var(--ink-muted); }
+.chat-command-dialog .chat-command-advanced { margin-right:auto; color:var(--ink-muted); font-size:11px; }
+.chat-command-note { color:var(--ink-muted); }
+.chat-command-error { padding:0 24px; font-size:12px; color:var(--ink); }
+.chat-command-reply { margin-top:14px; }
+.chat-command-dialog:has(.chat-command-terminal) { width:min(860px,calc(100vw - 32px)); }
+.chat-command-dialog button:disabled { opacity:.45; cursor:wait; }
+.pane-workspace-options { z-index:60; }
+.chat-command-facts { margin:0; }
+.chat-command-facts > div { display:grid; grid-template-columns:115px 1fr; gap:16px; padding:12px 0; border-bottom:1px solid var(--line-soft); font-size:13px; line-height:1.5; }
+.chat-command-facts dt { color:var(--ink-muted); }
+.chat-command-facts dd { margin:0; overflow-wrap:anywhere; }
+.chat-command-details { margin-top:18px; }
+.chat-command-details summary { cursor:pointer; color:var(--ink-muted); font-size:12px; }
+@media (max-width:420px) { .chat-command-facts > div { grid-template-columns:90px 1fr; gap:10px; } }

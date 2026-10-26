@@ -1,6 +1,7 @@
 import { readAgentModels, validModelId, modelLaunchCommand } from "../services/agentModels";
 import { verifyForegroundHook } from "../services/claudeHookIdentity";
 import { parseAgentMenu } from "../services/agentMenu";
+import { readCommandView, commandInput } from "../services/agentCommandView";
 import { readAgentScreen, readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
 import { bodyLimit } from "hono/body-limit";
 import { submitSessionChat, drainSessionChat, enqueueSessionInput } from "../services/chatSubmission";
@@ -2207,6 +2208,61 @@ async function chooseAgentMenu(id: string, body: { version: string; action?: str
       target!.write("\r");
     });
 }
+
+apiRoutes.get("/sessions/:sessionId/command-view", async (c) => {
+  const session = sessions.get(c.req.param("sessionId"));
+  if (!session?.pty || session.isRestored || session.pendingDelete) return c.json({ error: "Resume this chat to use commands." }, 409);
+  if (!/codex|claude/i.test(session.agentId)) return c.json({ error: "Unsupported agent." }, 400);
+  c.header("Cache-Control", "no-store");
+  return c.json(await readCommandView(session, (c.req.query("command") || "").slice(0, 2000)));
+});
+
+apiRoutes.post("/sessions/:sessionId/command-action", async (c) => {
+  const id = c.req.param("sessionId");
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body.version !== "string") return c.json({ error: "Choose a current action." }, 400);
+  try {
+    await enqueueSessionInput(id, async () => {
+      const session = sessions.get(id);
+      const target = session?.pty;
+      const check = () => {
+        assertLocalChatWritable(id);
+        if (!session || !target || sessions.get(id) !== session || session.pty !== target || session.isRestored || session.pendingDelete) throw new Error("This chat changed. Try again.");
+        if (!/codex|claude/i.test(session.agentId)) throw new Error("Unsupported agent.");
+      };
+      check();
+      const command = typeof body.command === "string" ? body.command.slice(0, 2000) : "";
+      const view = await readCommandView(session!, command);
+      check();
+      if (view.version !== body.version) throw new Error("The choices changed. Please choose again.");
+      if (body.action === "option") {
+        const chosen = view.options.findIndex(option => option.id === body.optionId);
+        let current = view.options.findIndex(option => option.selected);
+        if (chosen < 0 || current < 0) throw new Error("Choose a current option.");
+        const unchanged = (value: typeof view) => JSON.stringify([value.question, value.options.map(({ selected: _selected, ...option }) => option)]);
+        const step = chosen > current ? 1 : -1;
+        while (current !== chosen) {
+          check(); target!.write(step > 0 ? "\x1b[B" : "\x1b[A");
+          await new Promise(resolve => setTimeout(resolve, 75));
+          const next = await readCommandView(session!, command);
+          check(); current += step;
+          if (unchanged(next) !== unchanged(view) || !next.options[current]?.selected) throw new Error("The choices changed. Please choose again.");
+        }
+        check(); target!.write("\r");
+        return;
+      }
+      const input = commandInput(view, body);
+      for (let i = 0; i < input.length; i++) {
+        if (i) await new Promise(resolve => setTimeout(resolve, 80));
+        check();
+        target!.write(input[i]);
+      }
+      session!.lastInputTime = Date.now();
+      session!.firstInputBuffer = "";
+    });
+    return c.json({ success: true });
+  } catch (error) { return c.json({ error: (error as Error).message }, 409); }
+});
 
 apiRoutes.post("/sessions/:sessionId/menu", async (c) => {
   const id = c.req.param("sessionId");
