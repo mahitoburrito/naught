@@ -1,13 +1,9 @@
+import { ModelPicker } from "./ModelPicker";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useStore } from "../../stores/useStore";
 import { Codicon } from "../Codicon";
 import type { ChatMessage, ChatResponse } from "./chatModel";
 
-export function openNativeAgent(sessionId: string) {
-  const store = useStore.getState();
-  const entry = [...store.sessions.entries()].find(([, s]) => s.sessionId === sessionId);
-  if (entry) { store.openSessionInFocus(entry[0]); store.setWorkspaceView(entry[0], "split"); }
-}
 const codexCommands = [["Model & effort", "/model"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage & status", "/status"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agent"], ["Resume a chat", "/resume"], ["Fork this chat", "/fork"], ["Changes", "/diff"], ["Compact context", "/compact"], ["Help", "/help"]];
 const claudeCommands = [["Model", "/model"], ["Effort", "/effort"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage", "/usage"], ["Context", "/context"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agents"], ["Tasks", "/tasks"], ["Resume a chat", "/resume"], ["Fork this chat", "/fork"], ["Rewind", "/rewind"], ["Changes", "/diff"], ["Compact context", "/compact"], ["Sign in", "/login"], ["Help", "/help"]];
 
@@ -37,7 +33,7 @@ export function AgentConnection({ sessionId, control, onRefresh }: { sessionId: 
   const { busy, error, action } = useAgentAction(sessionId, onRefresh);
   if (!control || control.menu || ["ready", "working"].includes(control.phase)) return null;
   return <div className="pane-chat-controls">
-    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : <button type="button" onClick={() => openNativeAgent(sessionId)}>Open agent</button>}</div>
+    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : null}</div>
     {error && <p role="alert">{error}</p>}
   </div>;
 }
@@ -49,6 +45,7 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
 }) {
   const [menu, setMenu] = useState<"tools" | "commands" | null>(null);
   const [commandError, setCommandError] = useState("");
+  const [modelsOpen, setModelsOpen] = useState(false);
   const { busy, error, action } = useAgentAction(sessionId, onRefresh);
   const commands = agentId.includes("claude") ? claudeCommands : codexCommands;
   const startup = [...messages].reverse().find(message => message.startup)?.startup;
@@ -58,21 +55,21 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
   const permissionLabel = ({ "on-request": "Ask when needed", "on-failure": "Ask on failure", "never": "No prompts", "untrusted": "Ask before running", "default": "Default permissions", "acceptEdits": "Allow edits", "plan": "Plan mode", "bypassPermissions": "Bypass permissions" } as Record<string, string>)[permission || ""] || permission || "Permissions";
   const model = (startup?.model || "Model").replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|luna|terra)\b/gi, (_, name: string) => ` ${name[0].toUpperCase()}${name.slice(1)}`);
   const nativeMenu = control?.menu;
-  return <div className="chat-inline-controls" onKeyDown={event => { if (event.key === "Escape") { setMenu(null); event.stopPropagation(); } }}>
+  return <div className="chat-inline-controls" onKeyDown={event => { if (event.key === "Escape") { setMenu(null); setModelsOpen(false); event.stopPropagation(); } }}>
     <div className="chat-composer-footer">
       {children}
       <button type="button" className="chat-setting chat-permission" disabled={!canUseCommands || thinking} title="Permissions" onClick={() => onNativeCommand("/permissions")}><Codicon name="shield" size={14} /><span>{permissionLabel}</span></button>
       <span className="chat-composer-spacer" />
-      <button type="button" className="chat-setting chat-model" aria-label={`Model & effort: ${model}${startup?.effort ? ` · ${startup.effort}` : ""}`} disabled={!canUseCommands || thinking} title="Model and effort" onClick={() => onNativeCommand("/model")}><span>{model}</span>{startup?.effort && <small>{startup.effort}</small>}<Codicon name="chevron-down" size={11} /></button>
+      <button type="button" className="chat-setting chat-model" aria-label={`Model & effort: ${model}${startup?.effort ? ` · ${startup.effort}` : ""}`} aria-expanded={modelsOpen} title="Claude and Codex models" onClick={() => { setModelsOpen(!modelsOpen); setMenu(null); }}><span>{model}</span>{startup?.effort && <small>{startup.effort}</small>}<Codicon name="chevron-down" size={11} /></button>
       <button type="button" className="chat-attach" aria-label="Chat tools" title="Commands, context, and sharing" aria-expanded={menu !== null} onClick={() => setMenu(menu ? null : "tools")}><Codicon name="ellipsis" size={19} /></button>
       {(thinking || control?.canStop) ? <button type="button" className="chat-send chat-stop" disabled={busy} aria-label="Stop response" title="Stop response" onClick={() => void action("stop")}><span /></button>
         : <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={sendDisabled} aria-label="Send message"><Codicon name={sending ? "loading" : "arrow-up"} size={18} /></button>}
     </div>
-    {nativeMenu && <AgentMenuPicker key={nativeMenu.version} sessionId={sessionId} menu={nativeMenu} onRefresh={onRefresh} />}
-    {!nativeMenu && menu === "tools" && !slash && <div className="chat-tools-menu" aria-label="Chat tools menu">
+    {!modelsOpen && nativeMenu && <AgentMenuPicker key={nativeMenu.version} sessionId={sessionId} menu={nativeMenu} onRefresh={onRefresh} />}
+    {modelsOpen && <ModelPicker sessionId={sessionId} agentId={agentId} currentModel={startup?.model} draft={draft} canChangeCurrent={!thinking && (canUseCommands || nativeMenu?.kind === "model")} onRefresh={onRefresh} onClose={() => setModelsOpen(false)} onNativeSettings={() => { setModelsOpen(false); onNativeCommand(agentId.includes("claude") ? "/effort" : "/model"); }} />}
+    {!modelsOpen && !nativeMenu && menu === "tools" && !slash && <div className="chat-tools-menu" aria-label="Chat tools menu">
       <button type="button" onClick={() => setMenu("commands")}><Codicon name="terminal" size={14} />Commands<span>/</span></button>
       <button type="button" onClick={() => { setMenu(null); onContext(); }}><Codicon name="comment-discussion" size={14} />Use chat as context</button>
-      <button type="button" onClick={() => { setMenu(null); openNativeAgent(sessionId); }}><Codicon name="layout" size={14} />Open agent</button>
       <button type="button" onClick={() => { setMenu(null); onShare(); }}><Codicon name="link-external" size={14} />Share session</button>
       <button type="button" disabled={!messages.length} onClick={() => {
         const text = messages.filter(m => m.text && m.role !== "system").map(m => `## ${m.role}\n\n${m.text}`).join("\n\n");
@@ -80,14 +77,14 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
         const a = document.createElement("a"); a.href = url; a.download = "Pane chat.md"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); setMenu(null);
       }}><Codicon name="export" size={14} />Export chat</button>
     </div>}
-    {!nativeMenu && (menu === "commands" || slash) && <div className="pane-command-list chat-command-popover" aria-label="Agent commands">{commands.filter(([, cmd]) => !slash || cmd.startsWith(draft)).map(([label, cmd]) => <button type="button" key={cmd} onClick={() => { if (draft && !slash) { setCommandError("Your draft is saved. Send or clear it before choosing a command."); return; } onCommand(cmd); setMenu(null); setCommandError(""); }}><span>{label}</span><code>{cmd}</code></button>)}<small>Choose a command, then press Send.</small></div>}
+    {!modelsOpen && !nativeMenu && (menu === "commands" || slash) && <div className="pane-command-list chat-command-popover" aria-label="Agent commands">{commands.filter(([, cmd]) => !slash || cmd.startsWith(draft)).map(([label, cmd]) => <button type="button" key={cmd} onClick={() => { if (draft && !slash) { setCommandError("Your draft is saved. Send or clear it before choosing a command."); return; } onCommand(cmd); setMenu(null); setCommandError(""); }}><span>{label}</span><code>{cmd}</code></button>)}<small>Choose a command, then press Send.</small></div>}
     {(error || commandError) && <p className="chat-send-error" role="alert">{error || commandError}</p>}
   </div>;
 }
 
 function AgentMenuPicker({ sessionId, menu, onRefresh }: { sessionId: string; menu: NonNullable<NonNullable<ChatResponse["control"]>["menu"]>; onRefresh: () => void }) {
   const root = useRef<HTMLElement>(null);
-  useEffect(() => { (root.current?.querySelector('[data-focused="true"]') || root.current?.querySelector("button"))?.scrollIntoView?.({ block: "nearest" }); (root.current?.querySelector('[data-focused="true"]') as HTMLElement | null)?.focus(); }, []);
+  useEffect(() => { (root.current?.querySelector('[data-focused="true"]') || root.current?.querySelector("button"))?.scrollIntoView?.({ block: "nearest" }); if (menu.kind !== "setup") (root.current?.querySelector('[data-focused="true"]') as HTMLElement | null)?.focus(); }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // A settings change can take a moment. Do not allow another click against
@@ -108,10 +105,10 @@ function AgentMenuPicker({ sessionId, menu, onRefresh }: { sessionId: string; me
     } catch (error) { setError((error as Error).message); setBusy(false); onRefresh(); }
   };
   return <section ref={root} className="chat-native-menu" aria-label={menu.title} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); void choose(); } }}>
-    <header><strong>{menu.kind === "update" ? "Update available" : menu.kind === "model" ? "Model" : menu.kind === "effort" ? menu.title === "Advanced Reasoning" ? "Advanced reasoning" : "Reasoning effort" : "Permissions"}</strong>
+    <header><strong>{menu.kind === "update" ? "Update available" : menu.kind === "setup" ? "Claude needs your choice" : menu.kind === "model" ? "Model" : menu.kind === "effort" ? menu.title === "Advanced Reasoning" ? "Advanced reasoning" : "Reasoning effort" : "Permissions"}</strong>
       {menu.kind !== "update" && <button type="button" aria-label={menu.kind === "effort" ? "Back" : "Close agent menu"} disabled={busy} onClick={() => void choose()}><Codicon name={menu.kind === "effort" ? "arrow-left" : "close"} size={15} /></button>}
     </header>
-    {menu.detail && <p className="chat-menu-feedback">{menu.detail}</p>}
+    {menu.detail && <p className="chat-menu-feedback chat-menu-detail">{menu.detail}</p>}
     {menu.kind === "update" ? <div className="chat-update-choice"><p>You can keep working and update later.</p><button type="button" disabled={busy} onClick={() => void choose()}>Continue without updating</button></div>
       : <div className="chat-native-options">{menu.options.map(option => <button type="button" key={option.id} disabled={busy} onClick={() => void choose(option.id)} data-focused={option.selected ? "true" : undefined} aria-current={/\((?:current|session)\)/.test(option.label) ? "true" : undefined}><span><strong>{option.label.replace(/\s*\(current\)/, "")}</strong>{option.description && <small>{option.description.trim()}</small>}</span>{/\((?:current|session)\)/.test(option.label) && <Codicon name="check" size={15} />}</button>)}</div>}
     {busy && <p className="chat-menu-feedback" role="status">Updating…</p>}

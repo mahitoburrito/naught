@@ -2,19 +2,31 @@ import { createHash } from "node:crypto";
 
 export interface AgentMenu {
   version: string;
-  kind: "model" | "effort" | "permissions" | "update";
+  kind: "model" | "effort" | "permissions" | "update" | "setup";
   title: string;
   detail?: string;
   options: { id: string; label: string; description: string; selected: boolean }[];
 }
 
-// Only known settings menus are mirrored. Approval prompts and login screens
-// must never become a generic "press Enter" action in the chat UI.
+// Only known settings menus are mirrored. Unknown approvals and login screens never become generic Enter actions.
+// The known development-channel setup prompt keeps its full warning and choices.
 export function parseAgentMenu(screen: string): AgentMenu | undefined {
   const lines = screen.trimEnd().split("\n");
   const update = lines.findIndex(line => /^\s*Update available\b/.test(line));
   if (update >= 0 && /enter.*continue.*esc.*skip/i.test(lines.slice(update).join("\n"))) {
     return stamp({ kind: "update", title: "Agent update available", options: [] });
+  }
+  const setup = lines.findIndex(line => /^\s*WARNING: Loading development channels\s*$/.test(line));
+  if (setup >= 0) {
+    const body = lines.slice(setup);
+    if (/^\s*Enter to confirm\s*[·•]\s*Esc to cancel\s*$/i.test(body.at(-1) || "")) {
+      const rows = body.map(line => line.match(/^\s*([›❯>])?\s*(\d+)\.\s+(I am using this for local development|Exit)\s*$/)).filter(Boolean);
+      if (rows.length === 2 && rows[0]![2] === "1" && rows[1]![2] === "2" && rows.filter(row => row![1]).length === 1) {
+        const firstOption = body.findIndex(line => /^\s*[›❯>]?\s*1\./.test(line));
+        return stamp({ kind: "setup", title: "Claude development channel", detail: body.slice(0, firstOption).map(line => line.trim()).filter(line => line && !/^[-─━]+$/.test(line)).join("\n"), options: rows.map(row => ({ id: row![2], label: row![3], description: "", selected: Boolean(row![1]) })) });
+      }
+    }
+    return;
   }
   const start = lines.findIndex(line => /^\s*(Select Model(?: and Effort)?|Select Reasoning (?:Level|Effort)(?: for .+)?|Update Model Permissions|Advanced Reasoning|Select (?:a )?model)\s*$/i.test(line));
   if (start < 0) return;

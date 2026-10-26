@@ -41,3 +41,11 @@ test('keeps advanced reasoning and its usage warning in chat', () => {
  assert.equal(menu.detail, '⚠ Consumes usage limits faster');
  assert.equal(menu.options[1].label, 'Ultra');
 });
+test('known development setup keeps the full warning and never becomes a model setting', () => {
+ const value = 'WARNING: Loading development channels\n--dangerously-load-development-channels is for local channel development only.\nDo not use downloaded channels.\nChannels: plugin:test\n❯ 1. I am using this for local development\n  2. Exit\nEnter to confirm · Esc to cancel';
+ const menu = parseAgentMenu(value);
+ assert.equal(menu.kind, 'setup'); assert.match(menu.detail, /Do not use downloaded channels/);
+ assert.equal(menu.options[1].label, 'Exit');
+ assert.equal(parseAgentMenu(value.replace('I am using this for local development', 'Allow access')), undefined);
+ assert.equal(parseAgentMenu(value + '\n❯ '), undefined);
+});

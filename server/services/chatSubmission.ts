@@ -16,7 +16,7 @@ export function submitSessionChat(sessionId: string, input: unknown, attachments
     const originalTerminal = session.pty;
     if (/codex|claude/i.test(session.agentId)) {
       const control = await readAgentControl(session);
-      if (!control.canSend) throw new Error(`${control.title}. Open the agent to continue.`);
+      if (!control.canSend) throw new Error(`${control.title}. ${control.detail}`);
     }
     assertLocalChatWritable(sessionId);
     if (session.pty !== originalTerminal || session.pendingDelete || session.isRestored) throw new Error("Session changed. Try again.");

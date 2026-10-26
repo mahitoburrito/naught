@@ -368,7 +368,7 @@ it("does not leave native menu commands waiting for a transcript message", async
   expect(result.current.pending).toHaveLength(0);
 });
 
-it("opens a native model control without sending or replacing the unfinished draft", async () => {
+it("opens the model picker without sending or replacing the unfinished draft", async () => {
   vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [
     { id: "startup", role: "system", startup: { model: "gpt-test", permissionMode: "on-request", notices: [] } },
   ], control: { phase: "ready", canSend: true, canStop: false } }) } as Response);
@@ -378,8 +378,9 @@ it("opens a native model control without sending or replacing the unfinished dra
   fireEvent.change(input, { target: { value: "My unfinished idea" } });
   fireEvent.click(screen.getByRole("button", { name: "Model & effort: GPT-test" }));
   expect((input as HTMLTextAreaElement).value).toBe("My unfinished idea");
-  expect(Socket.instances[0].sent).toHaveLength(1);
-  expect(JSON.parse(Socket.instances[0].sent[0])).toMatchObject({ type: "chat-input", data: "/model", attachments: [] });
+  expect(Socket.instances[0].sent).toHaveLength(0);
+  expect(screen.getByRole("tab", { name: "Claude" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Codex" })).toBeTruthy();
   expect(screen.queryByText("Sent · syncing…")).toBeNull();
 });
 it("puts Stop in the send position and keeps a waiting draft when stopping", async () => {

@@ -1,3 +1,4 @@
+import { readAgentModels, validModelId, modelLaunchCommand } from "../services/agentModels";
 import { parseAgentMenu } from "../services/agentMenu";
 import { readAgentScreen, readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
 import { bodyLimit } from "hono/body-limit";
@@ -1778,6 +1779,8 @@ apiRoutes.post("/diff/discard-hunk", async (c) => {
   }
 });
 
+apiRoutes.get("/agent-models", (c) => { c.header("Cache-Control", "no-store"); return c.json(readAgentModels()); });
+
 apiRoutes.get("/agents", (c) => {
   const agents: Agent[] = [
     {
@@ -2110,6 +2113,11 @@ apiRoutes.post("/sessions", async (c) => {
   } = body;
 
   const sessionId = `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  let launchCommand = command;
+  if (body.model !== undefined) {
+    try { launchCommand = modelLaunchCommand(agentId, body.model); }
+    catch (error) { return c.json({ error: (error as Error).message }, 400); }
+  }
   const workingDir = cwd || getLaunchCwd();
   const starterTitlePrompt = buildTitlePrompt(initialPrompt);
 
@@ -2121,7 +2129,7 @@ apiRoutes.post("/sessions", async (c) => {
   let launchCheckpoint: CheckpointSummary | undefined;
   try {
     result = await createSession({
-      sessionId, agentId, agentName, command, cwd: workingDir, nodeId,
+      sessionId, agentId, agentName, command: launchCommand, cwd: workingDir, nodeId,
       customName, customColor, ticketId, ticketTitle, ticketUrl,
       branchName, baseBranch, createWorktreeFlag, ticketPromptTemplate,
       initialPrompt: buildInitialPrompt(initialPrompt),
@@ -2156,19 +2164,15 @@ apiRoutes.post("/sessions", async (c) => {
     scheduleSessionTitleGeneration(sessionId, starterTitlePrompt);
   }
   return c.json({
-    sessionId, nodeId,
+    sessionId, nodeId, command: launchCommand,
     cwd: result.cwd,
     gitBranch: result.gitBranch,
     launchCheckpoint,
   });
 });
 
-apiRoutes.post("/sessions/:sessionId/menu", async (c) => {
-  const id = c.req.param("sessionId");
-  const body = await c.req.json().catch(() => null);
-  if (!body || typeof body.version !== "string" || !(body.action === "cancel" || typeof body.optionId === "string")) return c.json({ error: "Choose a current menu option." }, 400);
-  try {
-    await enqueueSessionInput(id, async () => {
+async function chooseAgentMenu(id: string, body: { version: string; action?: string; optionId?: string }) {
+  await enqueueSessionInput(id, async () => {
       const session = sessions.get(id);
       const target = session?.pty;
       const check = () => {
@@ -2194,13 +2198,57 @@ apiRoutes.post("/sessions/:sessionId/menu", async (c) => {
         const next = parseAgentMenu(await readAgentScreen(session!));
         check();
         current += chosen > selected ? 1 : -1;
-        if (!next || next.kind !== menu.kind || next.title !== menu.title || optionsKey(next) !== optionsKey(menu) || !next.options[current]?.selected) throw new Error("The menu changed. Please choose again.");
+        if (!next || next.kind !== menu.kind || next.title !== menu.title || next.detail !== menu.detail || optionsKey(next) !== optionsKey(menu) || !next.options[current]?.selected) throw new Error("The menu changed. Please choose again.");
       }
-      // The only submit here is for a validated settings menu. A subsequent
-      // security confirmation remains a separate, explicit user decision.
+      // Submit only the exact, versioned choice the user selected.
+      // Any next confirmation remains a separate, explicit user decision.
       check();
       target!.write("\r");
     });
+}
+
+apiRoutes.post("/sessions/:sessionId/menu", async (c) => {
+  const id = c.req.param("sessionId");
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body.version !== "string" || !(body.action === "cancel" || typeof body.optionId === "string")) return c.json({ error: "Choose a current menu option." }, 400);
+  try {
+    await chooseAgentMenu(id, body);
+    return c.json({ success: true });
+  } catch (error) { return c.json({ error: (error as Error).message }, 409); }
+});
+
+apiRoutes.post("/sessions/:sessionId/model", async (c) => {
+  const id = c.req.param("sessionId");
+  const body = await c.req.json().catch(() => null);
+  if (!validModelId(body?.model)) return c.json({ error: "Choose a valid model." }, 400);
+  const session = sessions.get(id);
+  if (!session || session.pendingDelete) return c.json({ error: "Session not found" }, 404);
+  try {
+    assertLocalChatWritable(id);
+    if (session.agentId === "claude") {
+      const menu = parseAgentMenu(await readAgentScreen(session));
+      if (menu?.kind === "model") {
+        const match = menu.options.find(option => option.label.replace(/\s*\((?:current|default|session)\)/gi, "").trim().toLowerCase() === body.model.toLowerCase());
+        if (!match) throw new Error("Close the current model menu and choose again.");
+        await chooseAgentMenu(id, { version: menu.version, optionId: match.id });
+      } else await submitSessionChat(id, `/model ${body.model}`);
+    } else if (session.agentId === "codex") {
+      const target = session.pty;
+      let menu = parseAgentMenu(await readAgentScreen(session));
+      if (menu?.kind !== "model") {
+        await submitSessionChat(id, "/model");
+        for (let attempt = 0; attempt < 30; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          if (session.pty !== target || sessions.get(id) !== session) throw new Error("This chat changed. Try again.");
+          menu = parseAgentMenu(await readAgentScreen(session));
+          if (menu) break;
+        }
+      }
+      const normalize = (value: string) => value.replace(/\s*\((?:current|default|session)\)/gi, "").replace(/[\s_]/g, "-").toLowerCase();
+      const option = menu?.kind === "model" ? menu.options.find(item => normalize(item.label) === normalize(body.model)) : undefined;
+      if (!menu || !option) throw new Error("This model is not in the agent’s current list. Choose one of the choices shown.");
+      await chooseAgentMenu(id, { version: menu.version, optionId: option.id });
+    } else throw new Error("Unsupported agent.");
     return c.json({ success: true });
   } catch (error) { return c.json({ error: (error as Error).message }, 409); }
 });

@@ -34,10 +34,10 @@ export function classifyAgentScreen(session: Session, screen: string): AgentChat
   const menu = parseAgentMenu(screen);
   if (menu) return { ...result("attention", menu.title, menu.kind === "update" ? "You can keep working and update later." : "Choose a setting below."), menu };
   const bottom = screen.trimEnd().split("\n").slice(-14).join("\n");
-  if (/login expired|not logged in|sign in with|sign in to|select login method|OAuth.*(?:expired|error)/i.test(bottom)) return result("attention", "Sign in to continue", "Open the agent to finish signing in.");
-  if (/loading development channels|local development.*(?:only|use)|trust (?:this|the)|do you trust|would you like to (?:run|approve|allow)|allow this|requires approval|permission required/i.test(bottom)) return result("attention", "The agent needs your choice", "Open the agent to review its full question.");
-  if (/enter.*continue.*esc.*skip/i.test(bottom)) return result("attention", "An update is waiting", "Open the agent to update or skip.");
-  if (/enter to (?:select|confirm)|select (?:a |your )?(?:model|reasoning|permission)|↑.*↓.*(?:select|navigate)|esc to (?:cancel|go back)/i.test(bottom)) return result("attention", "An agent menu is open", "Make your choice in the agent, then return to chat.");
+  if (/login expired|not logged in|sign in with|sign in to|select login method|OAuth.*(?:expired|error)/i.test(bottom)) return result("attention", "Sign in to continue", "Sign in from the Terminal tab to continue.");
+  if (/loading development channels|local development.*(?:only|use)|trust (?:this|the)|do you trust|would you like to (?:run|approve|allow)|allow this|requires approval|permission required/i.test(bottom)) return result("attention", "The agent needs your choice", "A setup choice is waiting in the Terminal tab. Your draft is saved.");
+  if (/enter.*continue.*esc.*skip/i.test(bottom)) return result("attention", "An update is waiting", "An update choice is waiting in the Terminal tab.");
+  if (/enter to (?:select|confirm)|select (?:a |your )?(?:model|reasoning|permission)|↑.*↓.*(?:select|navigate)|esc to (?:cancel|go back)/i.test(bottom)) return result("attention", "An agent menu is open", "Finish this choice in the Terminal tab.");
   const nativeId = session.agentId.includes("codex") ? session.codexSessionId : session.claudeSessionId;
   const composer = /(?:^|\n)\s*[›❯>]\s*(?:$|Ask Codex|Try ["“'])/m.test(bottom);
   const loaded = Boolean(nativeId) || /(?:gpt-|opus|sonnet|haiku|model:)/i.test(screen);
@@ -45,7 +45,7 @@ export function classifyAgentScreen(session: Session, screen: string): AgentChat
   if (busy && loaded) return result("working", "Working", "You can stop the current reply.", composer);
   if (composer && loaded) return result("ready", "Ready", "", true);
   const started = session.chatStartedAt || Date.parse(session.createdAt);
-  if (Date.now() - started > 15_000) return result("attention", "Finish setup in the agent", "Open the agent to see what it needs. Your draft is saved.");
+  if (Date.now() - started > 15_000) return result("attention", "Setup needs attention", "Check the Terminal tab to finish setup. Your draft is saved.");
   return result("starting", "Starting the agent…", "Your draft is saved.");
 }
 export async function readAgentControl(session: Session) {
