@@ -576,11 +576,12 @@ function AppContent() {
 
   return (
     <div
+      data-view={viewMode}
       className={`workspace-shell relative flex h-screen w-screen flex-col overflow-hidden ${
         isFullscreen ? "workspace-shell-fullscreen" : ""
       }`}
       style={{
-        background: colorScheme === "light" ? "var(--workspace-bg)" : canvasAtmosphere,
+        background: viewMode === "focus" ? "var(--app-chrome)" : colorScheme === "light" ? "var(--workspace-bg)" : canvasAtmosphere,
         "--workspace-bg": workspace.canvas,
         "--workspace-bg-dark": workspace.canvasDark,
         "--workspace-atmosphere": canvasAtmosphere,
@@ -597,12 +598,12 @@ function AppContent() {
           style={{ right: browserDockOpen ? browserPanelWidth : 0 }}
         >
           {/* Session List Panel (left sidebar) */}
-          {(!showSharedCanvas || viewMode === "focus") && <SessionListPanel />}
+          <SessionListPanel />
 
           {/* Canvas area — shifts right when session list is open */}
           <div
             className="canvas-atmosphere absolute inset-0 transition-all duration-300"
-            style={{ left: sessionListOpen && !showSharedCanvas ? 288 : 0 }}
+            style={{ left: sessionListOpen ? 308 : 48 }}
           >
             <ReactFlow
               nodes={canvasNodes}

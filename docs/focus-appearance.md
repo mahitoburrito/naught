@@ -6,7 +6,7 @@ Use the user's Codex and Claude chat screenshots from 2026-10-26 as the visual r
 - Keep the existing light/dark colors, blue user bubbles, model picker, permission controls, and chat layout. Avoid adding decorative cards or extra branding.
 - Scope reading type to `.chat-conversation` and Focus navigation. Canvas nodes keep their system font, layout, and role as the startup view.
 - The Dock icon is three overlapping, hollow, sharp-cornered squares. Its rounded outer tile is the macOS app shape. `resources/pane-mark.svg` is the source; regenerate app assets with `scripts/generate-pane-icons.cjs`.
-- The exact Probe triangle SVG replaces typed branding in the sidebar and top bar. `client/public/probe-logo.svg` is copied unchanged from the local product/launch asset `probe-logo-official.svg` (SHA-256 starts `9b09b17640aa75`). Display it at 24×20px with 50% opacity; the Dock mark stays separate. In Focus it sits in the top-left window bar, clear of macOS window buttons, and remains there when the chat list is hidden. Sidebar options share that top bar, so New chat and Search start the list directly.
+- The exact Probe triangle SVG replaces typed branding in the sidebar and top bar. `client/public/probe-logo.svg` is copied unchanged from the local product/launch asset `probe-logo-official.svg` (SHA-256 starts `9b09b17640aa75`). Display it at 24×20px with 50% opacity; the Dock mark stays separate. In Focus it sits in the top-left window bar, clear of macOS window buttons, and remains there when the chat list is hidden. Sidebar options sit beside the Chats heading; the logo is never repeated in the list.
 
 ## Chat history
 
@@ -52,3 +52,9 @@ Messages use one shared text scale in Focus and Canvas previews. User bubbles sh
 The slim left conversation rail uses one mark per turn, with the current turn darker. Clicking jumps to that turn; Up/Down and Home/End work from a focused mark. It follows scrolling and content resizing, stays above the composer, and never pulls a reader back to new output after they jump into history. The chat list remains a separate control.
 
 Keep Focus navigation visually quiet: neutral near-white sidebar, soft selected rows, muted small branding and a light work divider. Preserve readable message text, the blue bubble family and the existing 14px scale.
+
+## Shared app frame (latest screenshots)
+
+A 48px left rail stays visible in Canvas and Focus. Its buttons open Canvas, Chats, Search, Browser, Activity, Model training and People. Each opens the existing feature; no decorative destinations. Search opens the chat list and focuses its input. The list opens beside the rail, with the existing pins, recents, titles and row menus. Cmd/Ctrl+B still toggles it; returning to Canvas preserves open Focus chats and drafts.
+
+Keep the top bar 48px high with small Probe branding, a plain title and a compose icon. Focus uses a subtly rounded inset reading surface, neutral #181818 in dark mode, #262626 window chrome and a #303030 filled composer. Blue user bubbles and the 14px reading scale match the supplied references. Light appearance uses the same structure with white content and soft gray chrome. Canvas keeps its glass map and remains the startup view.

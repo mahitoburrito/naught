@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PanelLeft } from "lucide-react";
 import { createPortal } from "react-dom";
 import { type Node } from "@xyflow/react";
 import { useStore, type AgentSession, type AgentStatus } from "../stores/useStore";
 import { openNewAgentDialog, newAgentShortcutLabel } from "../utils/agentLauncher";
 import { ProbeLogo } from "./ProbeLogo";
 import { Codicon } from "./Codicon";
+import { WorkspaceRail } from "./WorkspaceRail";
 
 const statusLabel: Record<AgentStatus, string> = {
   creating: "Starting", running: "Working", tool_calling: "Working",
@@ -47,6 +47,10 @@ export function SessionListPanel() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const [searchRequested, setSearchRequested] = useState(false);
+  useEffect(() => {
+    if (showPanel && searchRequested) { searchRef.current?.focus(); setSearchRequested(false); }
+  }, [showPanel, searchRequested]);
 
   const allEntries = useMemo(() => Array.from(sessions, ([nodeId, session]) => ({ nodeId, session, node: nodes.find(n => n.id === nodeId) }))
     .sort((a, b) => activityAt(b) - activityAt(a) || a.nodeId.localeCompare(b.nodeId)), [sessions, nodes]);
@@ -102,7 +106,7 @@ export function SessionListPanel() {
       const target = event.target as globalThis.Node;
       if (menuRef.current?.contains(target)) return;
       setMenu(null);
-      if (inFocus && window.innerWidth < 760 && !selectionMode && !renaming && !panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) setFocusOpen(false);
+      if (inFocus && window.innerWidth < 760 && !selectionMode && !renaming && !(event.target as Element)?.closest?.(".workspace-rail") && !panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) setFocusOpen(false);
     };
     const keys = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b" && !event.isComposing) {
@@ -110,7 +114,7 @@ export function SessionListPanel() {
         if (inFocus) setFocusOpen(open => !open); else setSessionListOpen(!sessionListOpen);
       }
       if (event.key !== "Escape" || !showPanel) return;
-      if ((event.target as Element)?.closest?.(".chat-command-panel, .chat-model-picker, dialog")) return;
+      if ((event.target as Element)?.closest?.(".chat-command-panel, .chat-model-picker, .pane-workspace-menu, dialog")) return;
       event.preventDefault(); event.stopPropagation();
       if (menu) setMenu(null);
       else if (renaming) { if (!saving) { setRenaming(null); setError(""); } }
@@ -150,13 +154,11 @@ export function SessionListPanel() {
 
   return <>
     {inFocus && <div className="focus-corner-brand titlebar-drag"><ProbeLogo /></div>}
-    {inFocus && showPanel && !selectionMode && <button type="button" className="focus-chat-list-options titlebar-no-drag" aria-label="Chat list options" title="Chat list options" onClick={event => openMenu(null, event.currentTarget)}><Codicon name="ellipsis" size={17} /></button>}
-    {(inFocus || !showPanel) && <button ref={triggerRef} type="button" className={`chat-list-toggle titlebar-no-drag ${inFocus ? "chat-list-toggle-focus" : ""}`} aria-label={showPanel ? "Hide chats" : "Show chats"} title={`${showPanel ? "Hide" : "Show"} chats (⌘B)`} aria-expanded={showPanel} aria-controls="workspace-sessions" onClick={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(true)}><PanelLeft size={19} strokeWidth={1.7} aria-hidden="true" />{!inFocus && <span>Chats</span>}</button>}
+    <WorkspaceRail chatsOpen={showPanel} triggerRef={triggerRef} toggleChats={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(!sessionListOpen)} searchChats={() => { if (inFocus) setFocusOpen(true); else setSessionListOpen(true); setSearchRequested(true); }} />
     {showPanel && <aside ref={panelRef} id="workspace-sessions" aria-label="Chats" className={`chat-list-panel ${inFocus ? "chat-list-panel-focus" : ""}`}>
-      {(!inFocus || selectionMode) && <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : <ProbeLogo />}</span><div>
+      <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : "Chats"}</span><div>
         {!selectionMode && <button type="button" aria-label="Chat list options" onClick={event => openMenu(null, event.currentTarget)}><Codicon name="ellipsis" size={17} /></button>}
-        {!inFocus && <button type="button" aria-label="Hide chats" title="Hide chats (⌘B)" onClick={closePanel}><PanelLeft size={19} strokeWidth={1.7} aria-hidden="true" /></button>}
-      </div></header>}
+      </div></header>
       {!selectionMode && <button type="button" className="chat-list-new" onClick={() => { closePanel(); openNewAgentDialog(); }}><Codicon name="edit" size={16} /><span>New chat</span><kbd>{newAgentShortcutLabel()}</kbd></button>}
       <label className="chat-list-search"><Codicon name="search" size={14} /><input ref={searchRef} aria-label="Search chats" placeholder="Search chats" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); searchRef.current?.focus(); }}><Codicon name="close" size={12} /></button>}</label>
       {selectionMode && <div className="chat-list-selection"><button type="button" onClick={() => setSelectedIds(new Set(filtered.map(entry => entry.nodeId)))}>Select all</button><button type="button" onClick={() => { setSelectionMode(false); setSelectedIds(new Set()); }}>Done</button></div>}

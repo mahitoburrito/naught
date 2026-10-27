@@ -115,3 +115,27 @@ it("copies the stable chat ID only when asked", async () => {
   await waitFor(()=>expect(screen.getByRole("status").textContent).toBe("Chat ID copied"));
   expect(copy).toHaveBeenCalledWith("b");
 });
+
+it("opens search from the rail and focuses it without changing the current chat", () => {
+  localStorage.setItem("pane-focus-sidebar", "closed");
+  useStore.setState({ viewMode: "focus", selectedNodeId: "a", focusedSessionIds: ["a"] });
+  render(<SessionListPanel />);
+  expect(screen.queryByRole("textbox", { name: "Search chats" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Find a chat" }));
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Search chats" }));
+  expect(useStore.getState().focusedSessionIds).toEqual(["a"]);
+  expect(useStore.getState().selectedNodeId).toBe("a");
+});
+
+it("returns to Canvas from the same rail without discarding the open chats", () => {
+  useStore.setState({ viewMode: "focus", selectedNodeId: "a", focusedSessionIds: ["a", "b"] });
+  render(<SessionListPanel />);
+  const rail = screen.getByRole("navigation", { name: "Workspace navigation" });
+  fireEvent.click(within(rail).getByRole("button", { name: "Canvas", exact: true }));
+  expect(useStore.getState().viewMode).toBe("canvas");
+  expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
+  expect(within(rail).getByRole("button", { name: "Canvas", exact: true }).getAttribute("aria-current")).toBe("page");
+  fireEvent.click(within(rail).getByRole("button", { name: "Hide chats" }));
+  expect(screen.queryByRole("complementary", { name: "Chats" })).toBeNull();
+  expect(screen.getByRole("navigation", { name: "Workspace navigation" })).toBe(rail);
+});

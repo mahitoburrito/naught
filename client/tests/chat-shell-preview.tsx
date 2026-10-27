@@ -35,8 +35,8 @@ window.fetch = async (input,init) => {
 };
 class SampleSocket { static OPEN=1; static CLOSED=3; readyState=0; onopen?:()=>void; onclose?:()=>void; constructor(){setTimeout(()=>{this.readyState=1;this.onopen?.()},25)} close(){this.readyState=3;this.onclose?.()} send(){} }
 window.WebSocket=SampleSocket as unknown as typeof WebSocket;
-localStorage.removeItem('pane-focus-sidebar');
+if(params.has('collapsed')) localStorage.setItem('pane-focus-sidebar','closed'); else localStorage.removeItem('pane-focus-sidebar');
 const sessions=titles.map((title,i)=>[String(i),{id:String(i),sessionId:String(i),agentId:i%2?'claude':'codex',agentName:i%2?'Claude Code':'Codex',customName:title,command:'codex',color:'#999',cwd:'/projects/probe',createdAt:'2026-10-26',lastActivityAt:1000-i,status:i===2?'running':'idle'}] as const);
 useStore.setState({viewMode:'focus',focusedSessionIds:['0'],selectedNodeId:'0',sessions:new Map(sessions) as any,nodes:[],workspaceViews:{},pinnedSessionIds:['1','3'],sessionListGrouping:'recent',collapsedSessionGroups:[],sessionReadAt:{},agentActivityEvents:[],browserPanelOpen:false,appearanceMode:params.has('dark')?'dark':'light'});
-function Preview(){useApplyColorScheme();return <><FocusMode/><SessionListPanel/></>}
+function Preview(){useApplyColorScheme();return <div className="workspace-shell relative flex h-screen w-screen flex-col overflow-hidden" data-view="focus" style={{background:'var(--app-chrome)'}}><div className="flex-1 relative min-h-0"><FocusMode/><SessionListPanel/></div></div>}
 createRoot(document.getElementById('root')!).render(<Preview/>);
