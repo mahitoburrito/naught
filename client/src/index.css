@@ -201,7 +201,7 @@ select:focus-visible {
   border-bottom: 1px solid var(--focus-charcoal-line);
 }
 
-.focus-toolbar { position:relative; z-index:75; display:flex; flex:0 0 48px; min-width:0; align-items:center; justify-content:flex-end; padding:6px 12px 6px 144px; border-bottom:1px solid var(--focus-charcoal-line); background:var(--focus-charcoal); }
+.focus-toolbar { position:relative; z-index:75; display:flex; flex:0 0 48px; min-width:0; align-items:center; justify-content:flex-end; padding:6px 12px 6px 184px; border-bottom:1px solid var(--focus-charcoal-line); background:var(--focus-charcoal); }
 .focus-toolbar-tools { display:flex; align-items:center; gap:2px; min-width:0; max-width:100%; height:34px; padding:2px; border:1px solid var(--focus-charcoal-line); border-radius:8px; background:var(--focus-charcoal-raised); }
 .focus-toolbar-tools .workspace-icon-button { width:28px; height:28px; border-radius:5px; }
 .focus-view-switch { display:flex; align-items:center; gap:2px; }
@@ -1010,7 +1010,7 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 .chat-list-toggle { position:fixed; left:8px; top:56px; z-index:95; display:flex; align-items:center; justify-content:center; gap:7px; height:36px; padding:0 10px; border:1px solid var(--line-soft); border-radius:8px; background:var(--surface); color:var(--ink-muted); font-size:13px; font-weight:400; }
 .chat-list-toggle:hover { background:var(--surface-hover); color:var(--ink); }
 .chat-list-toggle:focus-visible, .workspace-view-switch:focus-visible { outline:2px solid var(--link); outline-offset:2px; }
-.chat-list-toggle-focus { left:100px; top:9px; width:36px; padding:0; border:0; background:transparent; }
+.chat-list-toggle-focus { left:136px; top:9px; width:36px; padding:0; border:0; background:transparent; }
 /* On desktop the history rail owns space; it never covers a Focus chat. */
 @media (min-width:760px) {
   body:has(.chat-list-panel-focus) .focus-glass-stage { left:260px; }
@@ -1134,7 +1134,7 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 .chat-list-panel-focus .chat-list-search input { font-size:14px; }
 
 /* Brand artwork is an image, never a typed wordmark or the Dock icon. */
-.probe-logo { display:block; width:34px; height:28px; object-fit:contain; flex-shrink:0; }
+.probe-logo { display:block; width:24px; height:20px; object-fit:contain; flex-shrink:0; opacity:.5; }
 [data-theme="dark"] .probe-logo { filter:invert(1); }
 
 /* A quiet conversation index, centered beside the history and clear of the composer. */
@@ -1150,3 +1150,16 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 @media(prefers-reduced-motion:reduce) { .chat-history-rail button > span { transition:none; } }
 
 @container(max-width:500px) { .chat-history-rail { left:0; width:18px; } .chat-history-rail button { width:18px; padding:0 4px; } .chat-history-rail button:hover > span, .chat-history-rail button:focus-visible > span { width:10px; } }
+
+/* Keep the brand in the window chrome; the sidebar starts with useful actions. */
+.focus-corner-brand { position:fixed; z-index:90; left:100px; top:17px; width:24px; height:20px; }
+.focus-chat-list-options { position:fixed; z-index:95; left:184px; top:14px; display:grid; place-items:center; width:26px; height:26px; border-radius:6px; color:var(--ink-muted); }
+.focus-chat-list-options:hover { background:var(--surface-hover); color:var(--ink); }
+.focus-chat-list-options:focus-visible { outline:2px solid var(--link); outline-offset:2px; }
+.chat-list-panel-focus { color:var(--ink-soft); padding-top:6px; }
+[data-theme="light"] .chat-list-panel-focus { background:#fafafa; }
+[data-theme="light"] .chat-list-panel-focus .chat-list-item[data-selected="true"] { background:#efeff1; }
+.chat-list-panel-focus .chat-list-new { color:var(--ink-soft); }
+.chat-list-panel-focus .chat-list-group-heading { color:var(--ink-muted); }
+.focus-glass-stage .chat-work-trigger { border-bottom-color:color-mix(in srgb, var(--line-soft) 70%, transparent); }
+[data-theme="light"] .focus-glass-stage .chat-user-bubble { background:#edf3fa; }
