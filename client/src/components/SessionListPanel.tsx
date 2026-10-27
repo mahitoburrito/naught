@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PanelLeft } from "lucide-react";
 import { createPortal } from "react-dom";
 import { type Node } from "@xyflow/react";
 import { useStore, type AgentSession, type AgentStatus } from "../stores/useStore";
@@ -147,11 +148,11 @@ export function SessionListPanel() {
   const menuEntry = menu?.nodeId ? allEntries.find(entry => entry.nodeId === menu.nodeId) : null;
 
   return <>
-    {(inFocus || !showPanel) && <button ref={triggerRef} type="button" className={`chat-list-toggle titlebar-no-drag ${inFocus ? "chat-list-toggle-focus" : ""}`} aria-label={inFocus ? "Sessions" : "Show chats"} title="Chats (⌘B)" aria-expanded={showPanel} aria-controls="workspace-sessions" onClick={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(true)}><Codicon name="layout-sidebar-left" size={17} /></button>}
-    {showPanel && <aside ref={panelRef} id="workspace-sessions" aria-label="Sessions" className={`chat-list-panel ${inFocus ? "chat-list-panel-focus" : ""}`}>
+    {(inFocus || !showPanel) && <button ref={triggerRef} type="button" className={`chat-list-toggle titlebar-no-drag ${inFocus ? "chat-list-toggle-focus" : ""}`} aria-label={showPanel ? "Hide chats" : "Show chats"} title={`${showPanel ? "Hide" : "Show"} chats (⌘B)`} aria-expanded={showPanel} aria-controls="workspace-sessions" onClick={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(true)}><PanelLeft size={19} strokeWidth={1.7} aria-hidden="true" />{!inFocus && <span>Chats</span>}</button>}
+    {showPanel && <aside ref={panelRef} id="workspace-sessions" aria-label="Chats" className={`chat-list-panel ${inFocus ? "chat-list-panel-focus" : ""}`}>
       <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : "Probe"}</span><div>
         {!selectionMode && <button type="button" aria-label="Chat list options" onClick={event => openMenu(null, event.currentTarget)}><Codicon name="ellipsis" size={17} /></button>}
-        {!inFocus && <button type="button" aria-label="Close sessions" onClick={closePanel}><Codicon name="layout-sidebar-left" size={16} /></button>}
+        {!inFocus && <button type="button" aria-label="Hide chats" title="Hide chats (⌘B)" onClick={closePanel}><PanelLeft size={19} strokeWidth={1.7} aria-hidden="true" /></button>}
       </div></header>
       {!selectionMode && <button type="button" className="chat-list-new" onClick={() => { closePanel(); openNewAgentDialog(); }}><Codicon name="edit" size={16} /><span>New chat</span><kbd>{newAgentShortcutLabel()}</kbd></button>}
       <label className="chat-list-search"><Codicon name="search" size={14} /><input ref={searchRef} aria-label="Search chats" placeholder="Search chats" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); searchRef.current?.focus(); }}><Codicon name="close" size={12} /></button>}</label>

@@ -4,7 +4,7 @@ import { useStore, type AgentStatus } from "../stores/useStore";
 import { AgentIcon, getAgentAccentColor } from "./AgentIcon";
 import { SessionChat } from "./SessionChat";
 import { Terminal } from "./Terminal";
-import { WorkspaceIconButton } from "./WorkspaceChrome";
+import { WorkspaceIconButton, WorkspaceViewButton } from "./WorkspaceChrome";
 
 const statusConfig: Record<AgentStatus, { label: string; color: string }> = {
   creating: { label: "Creating…", color: "#818CF8" },
@@ -105,13 +105,10 @@ export function Sidebar() {
                 iconSize={13}
               />
             </div>
-            <WorkspaceIconButton
-              icon="screen-full"
-              label="Open focus"
+            <WorkspaceViewButton
+              view="focus"
               onClick={() => openSessionInFocus(selectedNodeId)}
-              title="Open full Focus"
-              className="h-7 w-7"
-              iconSize={13}
+              title="Open this chat in Focus"
             />
             <WorkspaceIconButton
               icon="refresh"

@@ -44,3 +44,5 @@ The question panel replaces only that chat's composer temporarily; the composer 
 `client/tests/chat-shell-preview.html?question` is an isolated synthetic preview; `?dark` checks dark appearance. It does not send to any real agent. Live behavior remains covered by the versioned question adapter tests.
 
 Routine message delivery is silent: sending/accepted bubbles have no status caption. Keep the message visible while history catches up. Failed and unconfirmed sends still show their existing recovery state; do not change acknowledgement, retry or reconciliation logic to hide a label.
+
+View controls use named destinations: a light outlined chat icon with **Focus**, and a grid icon with **Canvas**. The chat-list toggle is an outlined sidebar with **Show chats** / **Hide chats** tooltips and Cmd/Ctrl+B. Keep these separate from agent avatars and the Dock icon.

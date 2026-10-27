@@ -78,14 +78,14 @@ describe("open chats together", () => {
     expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
   });
 
-  it("keeps Sessions open after a focus-mode click and pointer movement, then opens the chosen chat", async () => {
+  it("keeps Chats open after a focus-mode click and pointer movement, then opens the chosen chat", async () => {
     useStore.setState({ sessions: new Map([["a", session("a")], ["b", session("b")]]) });
     useStore.getState().openSessionsInFocus(["a"]);
     render(<><SessionListPanel /><FocusMode /></>);
-    const toggle = screen.getByRole("button", { name: "Sessions", exact: true });
+    const toggle = screen.getByRole("button", { name: "Hide chats", exact: true });
     fireEvent.focus(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const panel = screen.getByRole("complementary", { name: "Sessions" });
+    const panel = screen.getByRole("complementary", { name: "Chats" });
     fireEvent.pointerLeave(toggle);
     fireEvent.pointerLeave(panel);
     await act(async () => vi.advanceTimersByTime(1000));
@@ -107,11 +107,11 @@ describe("open chats together", () => {
     expect(screen.getByRole("textbox", { name: "Chat b" })).toBeTruthy();
   });
 
-  it("toggles Sessions and dismisses with Escape while desktop chat clicks keep the rail open", () => {
+  it("toggles Chats and dismisses with Escape while desktop chat clicks keep the rail open", () => {
     useStore.setState({ sessions: new Map([["a", session("a")]]) });
     useStore.getState().openSessionsInFocus(["a"]);
     render(<SessionListPanel />);
-    const toggle = screen.getByRole("button", { name: "Sessions", exact: true });
+    const toggle = screen.getByRole("button", { name: "Hide chats", exact: true });
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);

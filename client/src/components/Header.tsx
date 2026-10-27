@@ -1,6 +1,6 @@
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useStore } from "../stores/useStore";
-import { WorkspaceIconButton } from "./WorkspaceChrome";
+import { WorkspaceIconButton, WorkspaceViewButton } from "./WorkspaceChrome";
 import { newAgentShortcutLabel, openNewAgentDialog } from "../utils/agentLauncher";
 
 export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
@@ -121,17 +121,16 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
                 : "Select or pin a session to preview a browser"
           }
         />
-        <WorkspaceIconButton
-          icon="screen-full"
-          label="Focus session"
+        <WorkspaceViewButton
+          view="focus"
           onClick={openFocusMode}
           disabled={!canOpenFocusMode}
           title={
             selectedSession
-              ? "Open selected session in focus mode"
+              ? "Open this chat in Focus"
               : focusedSessionIds.length > 0
-                ? "Open chats in focus mode"
-                : "Select or pin a session to focus"
+                ? "Open chats in Focus"
+                : "Select a chat to open Focus"
           }
         />
         <WorkspaceIconButton

@@ -1010,9 +1010,10 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 .chat-list-selection button { padding:5px; border-radius:5px; }
 .chat-list-selection button:hover { background:var(--surface-hover); }
 .chat-list-selection button:disabled { opacity:.4; }
-.chat-list-toggle { position:fixed; left:8px; top:56px; z-index:95; display:grid; place-items:center; width:32px; height:32px; border:1px solid var(--line-soft); border-radius:8px; background:var(--surface); color:var(--ink-muted); }
-.chat-list-toggle:hover { background:var(--surface-hover); }
-.chat-list-toggle-focus { left:100px; top:8px; border:0; background:transparent; }
+.chat-list-toggle { position:fixed; left:8px; top:56px; z-index:95; display:flex; align-items:center; justify-content:center; gap:7px; height:36px; padding:0 10px; border:1px solid var(--line-soft); border-radius:8px; background:var(--surface); color:var(--ink-muted); font-size:13px; font-weight:400; }
+.chat-list-toggle:hover { background:var(--surface-hover); color:var(--ink); }
+.chat-list-toggle:focus-visible, .workspace-view-switch:focus-visible { outline:2px solid var(--link); outline-offset:2px; }
+.chat-list-toggle-focus { left:100px; top:9px; width:36px; padding:0; border:0; background:transparent; }
 /* On desktop the history rail owns space; it never covers a Focus chat. */
 @media (min-width:760px) {
   body:has(.chat-list-panel-focus) .focus-glass-stage { left:260px; }
@@ -1055,8 +1056,9 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 .pane-chat-identity { min-width:0; }
 .pane-chat-identity strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:60vw; font-size:14px; }
 .pane-chat-identity > span { font-size:11px; }
-.pane-return-canvas { display:flex; align-items:center; gap:6px; padding:7px 9px; border-radius:7px; font-size:12px; color:var(--ink-muted); white-space:nowrap; }
-.pane-return-canvas:hover { background:var(--surface-hover); color:var(--ink); }
+.workspace-view-switch { display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; gap:7px; height:32px; padding:0 9px; border-radius:7px; font-size:13px; font-weight:400; line-height:20px; color:var(--ink-muted); white-space:nowrap; }
+.workspace-view-switch:hover:not(:disabled) { background:var(--surface-hover); color:var(--ink); }
+.workspace-view-switch:disabled { opacity:.4; cursor:not-allowed; }
 .chat-list-panel-focus { border:0; box-shadow:none; }
 .chat-list-panel-focus::before { content:""; position:fixed; left:0; top:0; width:260px; height:54px; background:inherit; pointer-events:none; }
 .chat-list-header { padding:8px 14px 7px; font-size:14px; }
@@ -1074,7 +1076,7 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 @media(min-width:760px) {
   body:has(.chat-list-panel-focus) .focus-toolbar { padding-left:24px; }
   body:has(.chat-list-panel-focus) .pane-new-chat { display:none; }
-  body:has(.chat-list-panel-focus) .chat-list-toggle-focus { left:222px; }
+  body:has(.chat-list-panel-focus) .chat-list-toggle-focus { left:216px; }
 }
 .chat-composer-wrap[hidden] { display:none; }
 .chat-command-panel { width:calc(100% - 48px); max-width:760px; margin:10px auto 18px; border:1px solid var(--line-soft); border-radius:18px; background:var(--surface); color:var(--ink); box-shadow:0 2px 10px #00000004; overflow:hidden; font-family:"Pane Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
@@ -1114,7 +1116,7 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 @media(max-width:600px) {
   .chat-command-panel { width:calc(100% - 24px); margin-bottom:12px; }
   .chat-command-panel .chat-command-content { max-height:45dvh; }
-  .chat-command-panel > header small, .pane-return-canvas span { display:none; }
+  .chat-command-panel > header small { display:none; }
 }
 
 .chat-question-form { gap:12px; }

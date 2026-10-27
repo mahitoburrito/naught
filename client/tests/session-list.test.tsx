@@ -97,10 +97,10 @@ describe("chat history", () => {
 it("remembers a collapsed Focus sidebar and keeps IDs out of its rows", () => {
   useStore.setState({ viewMode:"focus", focusedSessionIds:["a"] });
   const first = render(<SessionListPanel />);
-  fireEvent.click(screen.getByRole("button", { name:"Sessions" }));
+  fireEvent.click(screen.getByRole("button", { name:"Hide chats" }));
   first.unmount(); render(<SessionListPanel />);
   expect(screen.queryByRole("complementary")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name:"Sessions" }));
+  fireEvent.click(screen.getByRole("button", { name:"Show chats" }));
   fireEvent.doubleClick(screen.getByRole("button", { name:"Fix checkout spinner Ready" }));
   expect((screen.getByRole("textbox", { name:"Chat title" }) as HTMLInputElement).value).toBe("Fix checkout spinner");
 });

@@ -8,7 +8,7 @@ import { ResearchView } from "./ResearchView";
 import { ResizableSplit } from "./ResizableSplit";
 import { SessionChat } from "./SessionChat";
 import { Terminal } from "./Terminal";
-import { WorkspaceIconButton } from "./WorkspaceChrome";
+import { WorkspaceIconButton, WorkspaceViewButton } from "./WorkspaceChrome";
 
 const statusConfig: Record<AgentStatus, { label: string; color: string }> = {
   creating: { label: "Creating…", color: "#818CF8" },
@@ -268,7 +268,7 @@ export function FocusMode() {
           <span>{(focusedSessions.find(entry => entry.nodeId === activePane) || focusedSessions[0]).session!.cwd?.split(/[\\/]/).filter(Boolean).pop()}</span>
         </div>
         <nav className="focus-toolbar-tools titlebar-no-drag" aria-label="Focus tools">
-          <button type="button" className="pane-return-canvas" onClick={() => setViewMode("canvas")}><Codicon name="layout" size={15} /><span>Canvas</span></button>
+          <WorkspaceViewButton view="canvas" onClick={() => setViewMode("canvas")} />
           {focusedSessions.length === 1 && workspaceView !== "chat" && <WorkspaceIconButton icon="comment-discussion" label="Back to chat" onClick={() => setWorkspaceView("chat")} iconSize={16} />}
           {focusedSessions.length > 1 && <select aria-label="Chat layout" value={focusLayout} onChange={event => setFocusLayout(event.target.value as "columns" | "grid")} className="mx-1 rounded bg-surface px-2 py-1 text-[11px] text-zinc-300"><option value="columns">Side by side</option><option value="grid">Grid</option></select>}
           <details className="pane-workspace-menu" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>

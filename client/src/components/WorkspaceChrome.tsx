@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { LayoutGrid, MessageSquare } from "lucide-react";
 import { Codicon } from "./Codicon";
 import { MicroButton, type MicroInteraction } from "./micro";
 
@@ -44,4 +45,18 @@ export function WorkspaceIconButton({
       </span>
     </MicroButton>
   );
+}
+
+/** A named destination keeps switching views distinct from resizing a pane. */
+export function WorkspaceViewButton({
+  view,
+  className = "",
+  ...props
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & { view: "canvas" | "focus" }) {
+  const label = view === "canvas" ? "Canvas" : "Focus";
+  const Icon = view === "canvas" ? LayoutGrid : MessageSquare;
+  return <button {...props} type="button" className={`workspace-view-switch ${className}`} title={props.title || `Open ${label}`}>
+    <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
+    <span>{label}</span>
+  </button>;
 }
