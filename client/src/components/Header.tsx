@@ -5,9 +5,9 @@ import { WorkspaceViewButton } from "./WorkspaceChrome";
 import { newAgentShortcutLabel, openNewAgentDialog } from "../utils/agentLauncher";
 
 export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
-  const { sessions, selectedNodeId, focusedSessionIds, viewMode, addFocusedSession, setSidebarOpen, setViewMode } = useStore();
+  const { sessions, selectedNodeId, focusedSessionIds, pinnedSessionIds, viewMode, addFocusedSession, setSidebarOpen, setViewMode } = useStore();
   const selectedSession = selectedNodeId ? sessions.get(selectedNodeId) : null;
-  const canOpenFocus = !!selectedSession || focusedSessionIds.length > 0;
+  const canOpenFocus = !!selectedSession || focusedSessionIds.length > 0 || pinnedSessionIds.some(id => sessions.has(id));
   const openFocus = () => {
     if (!canOpenFocus) return;
     if (selectedNodeId && selectedSession) addFocusedSession(selectedNodeId);

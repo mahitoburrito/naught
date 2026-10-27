@@ -36,6 +36,7 @@ export function SessionListPanel() {
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(40);
   const [selectionMode, setSelectionMode] = useState(false);
+  const [selectingForFocus, setSelectingForFocus] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<Menu | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -114,7 +115,7 @@ export function SessionListPanel() {
         if (inFocus) setFocusOpen(open => !open); else setSessionListOpen(!sessionListOpen);
       }
       if (event.key !== "Escape" || !showPanel) return;
-      if ((event.target as Element)?.closest?.(".chat-command-panel, .chat-model-picker, .pane-workspace-menu, dialog")) return;
+      if ((event.target as Element)?.closest?.(".chat-command-panel, .chat-model-picker, .pane-workspace-menu, .focus-layout-control, dialog")) return;
       event.preventDefault(); event.stopPropagation();
       if (menu) setMenu(null);
       else if (renaming) { if (!saving) { setRenaming(null); setError(""); } }
@@ -130,7 +131,7 @@ export function SessionListPanel() {
     if (selectionMode) { toggleSelected(nodeId); return; }
     store.setSelectedNodeId(nodeId); markSessionRead(nodeId);
     if (inFocus || beside) {
-      if (beside) store.openSessionInFocus(nodeId); else store.openSessionsInFocus([nodeId]);
+      store.openSessionInFocus(nodeId);
       if (!inFocus || window.innerWidth < 760) closePanel();
     } else store.setSidebarOpen(true);
   };
@@ -154,7 +155,7 @@ export function SessionListPanel() {
 
   return <>
     {inFocus && <div className="focus-corner-brand titlebar-drag"><ProbeLogo /></div>}
-    <WorkspaceRail chatsOpen={showPanel} triggerRef={triggerRef} toggleChats={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(!sessionListOpen)} searchChats={() => { if (inFocus) setFocusOpen(true); else setSessionListOpen(true); setSearchRequested(true); }} />
+    <WorkspaceRail addChats={() => { setFocusOpen(true); setQuery(""); setSelectingForFocus(true); setSelectionMode(true); setSelectedIds(new Set(store.focusedSessionIds.filter(id => sessions.has(id)))); }} chatsOpen={showPanel} triggerRef={triggerRef} toggleChats={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(!sessionListOpen)} searchChats={() => { if (inFocus) setFocusOpen(true); else setSessionListOpen(true); setSearchRequested(true); }} />
     {showPanel && <aside ref={panelRef} id="workspace-sessions" aria-label="Chats" className={`chat-list-panel ${inFocus ? "chat-list-panel-focus" : ""}`}>
       <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : "Chats"}</span><div>
         {!selectionMode && <button type="button" aria-label="Chat list options" onClick={event => openMenu(null, event.currentTarget)}><Codicon name="ellipsis" size={17} /></button>}
@@ -171,9 +172,9 @@ export function SessionListPanel() {
             const busy = ["running", "tool_calling", "creating"].includes(session.status);
             const attention = session.status === "waiting_input" || session.status === "error";
             const unread = (lastDone[nodeId] || 0) > (sessionReadAt[nodeId] || 0);
-            return <div key={nodeId} className="chat-list-item" data-selected={selectedNodeId === nodeId} data-editing={renaming === nodeId}>
+            return <div key={nodeId} className="chat-list-item" data-selected={selectedNodeId === nodeId} data-editing={renaming === nodeId} data-open={inFocus && store.focusedSessionIds.includes(nodeId)}>
               {renaming === nodeId ? <form className="chat-list-rename" onSubmit={event => { event.preventDefault(); void rename(entry); }}><input autoFocus aria-label="Chat title" maxLength={120} value={name} disabled={saving} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /><button type="submit" aria-label="Save title" disabled={saving || !name.trim()}><Codicon name="check" size={15} /></button><button type="button" aria-label="Cancel rename" disabled={saving} onClick={() => { setRenaming(null); setError(""); }}><Codicon name="close" size={14} /></button>{error && <p role="alert">{error}</p>}</form> : <>
-                <button type="button" className="chat-list-row" aria-label={`${title} ${statusLabel[session.status]}`} aria-current={selectedNodeId === nodeId ? "page" : undefined} aria-pressed={selectionMode ? selectedIds.has(nodeId) : undefined} title={`${title}\n${session.agentName} · ${projectFor(entry)} · ${statusLabel[session.status]}`} onClick={() => openChat(nodeId)} onDoubleClick={() => { if (!selectionMode) { setRenaming(nodeId); setName(title); } }}><span className="chat-list-title">{title}</span></button>
+                <button type="button" className="chat-list-row" aria-label={`${title} ${statusLabel[session.status]}`} aria-current={selectedNodeId === nodeId ? "page" : undefined} aria-pressed={selectionMode ? selectedIds.has(nodeId) : undefined} title={`${title}\n${session.agentName} · ${projectFor(entry)} · ${statusLabel[session.status]}`} onClick={() => openChat(nodeId)} onDoubleClick={() => { if (!selectionMode) { setRenaming(nodeId); setName(title); } }}><span className="chat-list-title">{title}</span>{inFocus && store.focusedSessionIds.includes(nodeId) && <span className="chat-list-open-mark" title="Open in Focus" aria-hidden="true" />}</button>
                 {selectionMode ? <input type="checkbox" checked={selectedIds.has(nodeId)} onChange={() => toggleSelected(nodeId)} aria-label={`Select ${title}`} /> : <>
                   {busy ? <span className="chat-list-working" role="status" aria-label="Working"><Codicon name="loading" size={12} /></span> : attention ? <span className="chat-list-attention" title={statusLabel[session.status]} aria-label={statusLabel[session.status]}><Codicon name="circle-outline" size={11} /></span> : unread ? <span className="chat-list-unread" aria-label="Unread reply" title="Unread reply" /> : null}
                   <button type="button" className="chat-list-more" aria-label={`Options for ${title}`} aria-haspopup="menu" onClick={event => openMenu(nodeId, event.currentTarget)}><Codicon name="ellipsis" size={15} /></button>
@@ -185,19 +186,19 @@ export function SessionListPanel() {
         {hasMore && <button type="button" className="chat-list-show-more" onClick={() => setVisibleCount(count => count + 40)}>Show more</button>}
       </nav>
       {notice && <p className="chat-list-notice" role="status">{notice}</p>}
-      {selectionMode && <footer className="chat-list-selection"><button type="button" disabled={!selectedIds.size} onClick={() => { store.openSessionsInFocus([...selectedIds]); setSelectionMode(false); setSelectedIds(new Set()); closePanel(); }}>Open together</button><button type="button" disabled={!selectedIds.size} onClick={() => store.requestDeleteSessions([...selectedIds])}>Delete selected</button></footer>}
+      {selectionMode && <footer className="chat-list-selection"><button type="button" disabled={!selectedIds.size} onClick={() => { store.openSessionsInFocus([...selectedIds]); store.setFocusLayout("grid"); setSelectionMode(false); setSelectedIds(new Set()); if (window.innerWidth < 760) closePanel(); }}>Open together</button>{!selectingForFocus && <button type="button" disabled={!selectedIds.size} onClick={() => store.requestDeleteSessions([...selectedIds])}>Delete selected</button>}</footer>}
     </aside>}
     {showPanel && menu && createPortal(<div ref={menuRef} role="menu" aria-label={menuEntry ? `Actions for ${titleFor(menuEntry)}` : "Chat list options"} className="chat-list-menu" style={{ left: menu.left, top: menu.top }} onKeyDown={event => { if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return; event.preventDefault(); const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button") || []); const at = buttons.indexOf(document.activeElement as HTMLButtonElement); buttons[event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (at + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus(); }}>
       {menuEntry ? <>
         <button role="menuitem" type="button" onClick={() => { togglePinnedSession(menuEntry.nodeId); setMenu(null); }}><Codicon name="pin" size={14} />{pinnedSessionIds.includes(menuEntry.nodeId) ? "Unpin chat" : "Pin chat"}</button>
         <button role="menuitem" type="button" onClick={() => { setRenaming(menuEntry.nodeId); setName(titleFor(menuEntry)); setError(""); setMenu(null); }}><Codicon name="edit" size={14} />Rename</button>
-        <button role="menuitem" type="button" onClick={() => { openChat(menuEntry.nodeId, true); setMenu(null); }}><Codicon name="split-horizontal" size={14} />Open beside</button>
+        <button role="menuitem" type="button" onClick={() => { openChat(menuEntry.nodeId, true); setMenu(null); }}><Codicon name="split-horizontal" size={14} />Add to Focus</button>
         <button role="menuitem" type="button" onClick={() => { navigator.clipboard.writeText(menuEntry.session.sessionId).then(() => setNotice("Chat ID copied"), () => setNotice("Could not copy the chat ID")); setMenu(null); }}><Codicon name="copy" size={14} />Copy chat ID</button>
         <button role="menuitem" type="button" onClick={() => { store.requestDeleteSessions([menuEntry.nodeId]); setMenu(null); }}><Codicon name="trash" size={14} />Delete chat…</button>
       </> : <>
         <button role="menuitemradio" aria-checked={sessionListGrouping === "recent"} type="button" onClick={() => { setSessionListGrouping("recent"); setMenu(null); }}><Codicon name="history" size={14} />Recent chats</button>
         <button role="menuitemradio" aria-checked={sessionListGrouping === "project"} type="button" onClick={() => { setSessionListGrouping("project"); setMenu(null); }}><Codicon name="folder" size={14} />Group by project</button>
-        <button role="menuitem" type="button" onClick={() => { setSelectionMode(true); setMenu(null); }}><Codicon name="checklist" size={14} />Select chats</button>
+        <button role="menuitem" type="button" onClick={() => { setSelectingForFocus(false); setSelectionMode(true); setMenu(null); }}><Codicon name="checklist" size={14} />Select chats</button>
       </>}
     </div>, document.body)}
   </>;

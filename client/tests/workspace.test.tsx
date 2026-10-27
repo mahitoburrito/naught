@@ -9,6 +9,7 @@ import { FocusMode } from "../src/components/FocusMode";
 import { BrowserView, normalizeUrl } from "../src/components/BrowserView";
 import { DeleteSessionsDialog } from "../src/components/DeleteSessionsDialog";
 import { SessionListPanel } from "../src/components/SessionListPanel";
+import { focusGrid } from "../src/utils/focusLayout";
 
 vi.mock("../src/components/Terminal", () => ({ Terminal: ({ sessionId }: { sessionId: string }) => <div>Terminal {sessionId}</div>, destroyCachedTerminal: vi.fn() }));
 vi.mock("../src/components/ResearchView", () => ({ ResearchView: () => null }));
@@ -65,14 +66,53 @@ describe("done-only notifications", () => {
 });
 
 describe("open chats together", () => {
+  it("fits four and five chats in balanced rows, and adapts to a narrow workspace", () => {
+    expect(focusGrid(4, 1400)).toEqual({ rows: 2, spans: [3, 3, 3, 3] });
+    expect(focusGrid(5, 1400)).toEqual({ rows: 2, spans: [2, 2, 2, 3, 3] });
+    expect(focusGrid(5, 800)).toEqual({ rows: 3, spans: [3, 3, 3, 3, 6] });
+    expect(focusGrid(5, 350)).toEqual({ rows: 5, spans: [6, 6, 6, 6, 6] });
+  });
+  it("adds a fifth chat from the rail and keeps all drafts through layout changes", () => {
+    useStore.setState({ sessions: new Map(["a", "b", "c", "d", "e"].map(id => [id, session(id)])) });
+    useStore.getState().openSessionsInFocus(["a", "b", "c", "d"]);
+    render(<><SessionListPanel /><FocusMode /></>);
+    fireEvent.change(screen.getByRole("textbox", { name: "Chat a" }), { target: { value: "Unsent draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add chats to Focus" }));
+    expect(screen.getByText("4 selected")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete selected" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Chat e" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open together" }));
+    expect(useStore.getState().focusedSessionIds).toEqual(["a", "b", "c", "d", "e"]);
+    expect(screen.getAllByRole("region", { name: /focus pane$/ })).toHaveLength(5);
+    for (const name of ["Chat columns", "Chat rows", "Tile chats"]) {
+      fireEvent.click(screen.getByRole("button", { name: "Arrange chats" }));
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect((screen.getByRole("textbox", { name: "Chat a" }) as HTMLInputElement).value).toBe("Unsent draft");
+      expect(screen.getAllByRole("region", { name: /focus pane$/ })).toHaveLength(5);
+    }
+  });
+  it("opens pinned chats on returning to Focus, while closing or unpinning keeps chat data", () => {
+    useStore.setState({ sessions: new Map([["a", session("a")], ["b", session("b")]]) });
+    const store = useStore.getState();
+    store.togglePinnedSession("b");
+    store.openSessionInFocus("a");
+    store.removeFocusedSession("b");
+    expect(useStore.getState().pinnedSessionIds).toEqual(["b"]);
+    store.setViewMode("canvas");
+    store.setViewMode("focus");
+    expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
+    store.togglePinnedSession("b");
+    expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
+    expect(useStore.getState().sessions.size).toBe(2);
+  });
   it("keeps one set of chat controls without the title badge or appearance palette", () => {
     useStore.setState({ sessions: new Map([["a", session("a")]]) });
     useStore.getState().openSessionsInFocus(["a"]);
     render(<FocusMode />);
-    expect(screen.getByRole("button", { name: "Terminal", exact: true }).closest("details")?.open).toBe(false);
-    fireEvent.click(screen.getByLabelText("More workspace tools"));
-    expect(screen.getAllByRole("button", { name: "Terminal", exact: true })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Chat a: Terminal" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Chat a: Terminal", exact: true }).closest("details")?.open).toBe(false);
+    fireEvent.click(screen.getByLabelText("Chat a: View options"));
+    expect(screen.getAllByRole("button", { name: "Chat a: Terminal", exact: true })).toHaveLength(1);
+    expect(document.querySelector(".focus-toolbar")).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Chat layout" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Switch chats" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
@@ -92,7 +132,7 @@ describe("open chats together", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Chat b Ready" }));
     expect(useStore.getState().selectedNodeId).toBe("b");
-    expect(useStore.getState().focusedSessionIds).toEqual(["b"]);
+    expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
     expect(screen.getByRole("textbox", { name: "Chat b" })).toBeTruthy();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
@@ -134,7 +174,7 @@ describe("open chats together", () => {
   it("changes one pane to Terminal while keeping both chats and their drafts mounted", () => {
     useStore.setState({ sessions: new Map([["a", session("a")], ["b", session("b")]]) });
     useStore.getState().openSessionsInFocus(["a", "b"]);
-    render(<FocusMode />);
+    render(<><SessionListPanel /><FocusMode /></>);
     fireEvent.change(screen.getByRole("textbox", { name: "Chat a" }), { target: { value: "Keep my draft" } });
     fireEvent.click(screen.getByLabelText("Chat a: View options"));
     fireEvent.click(screen.getByRole("button", { name: "Chat a: Terminal" }));
@@ -144,7 +184,8 @@ describe("open chats together", () => {
     fireEvent.click(screen.getByLabelText("Chat a: View options"));
     fireEvent.click(screen.getByRole("button", { name: "Chat a: Chat" }));
     expect((screen.getByRole("textbox", { name: "Chat a" }) as HTMLInputElement).value).toBe("Keep my draft");
-    fireEvent.change(screen.getByRole("combobox", { name: "Chat layout" }), { target: { value: "grid" } });
+    fireEvent.click(screen.getByRole("button", { name: "Arrange chats" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tile chats" }));
     expect(useStore.getState().focusLayout).toBe("grid");
   });
   it("selects all rows and opens them together from the list", () => {

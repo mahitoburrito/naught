@@ -35,11 +35,12 @@ describe("chat history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.getByRole("button", { name: "Fix checkout spinner Ready" })).toBeTruthy();
   });
-  it("pins durably without opening or closing any Focus panes", () => {
+  it("pins durably and adds to Focus without leaving Canvas", () => {
     useStore.setState({ focusedSessionIds: ["b"] }); render(<SessionListPanel />);
     options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Pin chat" }));
     expect(within(screen.getByRole("region", { name: "Pinned" })).getByRole("button", { name: "Fix checkout spinner Ready" })).toBeTruthy();
-    expect(useStore.getState().focusedSessionIds).toEqual(["b"]);
+    expect(useStore.getState().focusedSessionIds).toEqual(["b", "a"]);
+    expect(useStore.getState().viewMode).toBe("canvas");
     expect(JSON.parse(localStorage.getItem("openui-desktop-ui-state")!).pinnedSessionIds).toEqual(["a"]);
     options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Unpin chat" }));
     expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
@@ -76,14 +77,14 @@ describe("chat history", () => {
     act(() => useStore.setState({ agentActivityEvents: [{ id: "next", nodeId: "a", sessionId: "a", title: "Done", body: "", color: "", status: "idle", createdAt: Date.now() + 5000 }] }));
     expect(screen.getByLabelText("Unread reply")).toBeTruthy();
   });
-  it("switches one Focus chat on click and opens another beside it only on request", () => {
+  it("opens another Focus chat without discarding existing panels", () => {
     useStore.setState({ viewMode: "focus", focusedSessionIds: ["a"] }); render(<SessionListPanel />);
     expect(screen.getByRole("complementary")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review launch video Offline" }));
-    expect(useStore.getState().focusedSessionIds).toEqual(["b"]);
+    expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
     expect(screen.getByRole("complementary")).toBeTruthy();
-    options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
-    expect(useStore.getState().focusedSessionIds).toEqual(["b", "a"]);
+    options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Add to Focus" }));
+    expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
   });
   it("toggles with Command B and sends deletion through the existing review dialog", () => {
     render(<SessionListPanel />); fireEvent.keyDown(window, { key: "b", metaKey: true });

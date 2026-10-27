@@ -414,7 +414,7 @@ export function CommandPalette() {
         title: "Open focus mode",
         hint:
           focusedSessionIds.length > 0
-            ? `${focusedSessionIds.length} pinned session${focusedSessionIds.length === 1 ? "" : "s"}`
+            ? `${focusedSessionIds.length} open chat${focusedSessionIds.length === 1 ? "" : "s"}`
             : "Pin a session first",
         icon: "screen-full",
         surface: focusedSessionIds.length > 0,

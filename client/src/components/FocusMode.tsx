@@ -9,7 +9,7 @@ import { ResizableSplit } from "./ResizableSplit";
 import { SessionChat } from "./SessionChat";
 import { Terminal } from "./Terminal";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
-import { SquarePen } from "lucide-react";
+import { focusGrid } from "../utils/focusLayout";
 
 const statusConfig: Record<AgentStatus, { label: string; color: string }> = {
   creating: { label: "Creating…", color: "#818CF8" },
@@ -29,7 +29,8 @@ export function FocusMode() {
     setViewMode,
     focusedSessionIds,
     focusLayout,
-    setFocusLayout,
+    pinnedSessionIds,
+    togglePinnedSession,
     workspaceViews,
     setWorkspaceView: saveWorkspaceView,
     setSelectedNodeId,
@@ -37,12 +38,10 @@ export function FocusMode() {
     selectedNodeId,
     sessions,
     nodes,
-    setNewSessionModalOpen,
-    setNewSessionForNodeId,
-    browserPanelOpen,
-    setBrowserPanelOpen,
   } = useStore();
 
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const [layoutWidth, setLayoutWidth] = useState(1024);
   const [activePane, setActivePane] = useState<string | null>(null);
   const workspaceView = workspaceViews[activePane || focusedSessionIds[0]] || "chat";
   const setWorkspaceView = useCallback((view: WorkspaceView) => {
@@ -76,6 +75,17 @@ export function FocusMode() {
   );
 
   useEffect(() => {
+    const element = layoutRef.current;
+    if (!element) return;
+    const measure = () => { if (element.clientWidth > 0) setLayoutWidth(element.clientWidth); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [viewMode, researchPanelOpen, focusedSessions.length > 0]);
+  const grid = focusGrid(focusedSessions.length, layoutWidth);
+
+  useEffect(() => {
     if (selectedNodeId && focusedSessions.some((entry) => entry.nodeId === selectedNodeId)) {
       setActivePane(selectedNodeId);
       return;
@@ -87,7 +97,7 @@ export function FocusMode() {
 
   useEffect(() => {
     // Session data restores after the UI preference. Only leave focus when
-    // there are truly no pinned ids; an unresolved id may appear a moment
+    // there are truly no open ids; an unresolved id may appear a moment
     // before its live session during startup.
     if (viewMode === "focus" && focusedSessionIds.length === 0) {
       setViewMode("canvas");
@@ -139,7 +149,7 @@ export function FocusMode() {
 
   const renderSessionWorkspace = (
     entry: (typeof focusedSessions)[number],
-    showPaneHeader: boolean,
+    index: number,
   ) => {
     const info = entry.session!;
     const cwd = info.cwd || info.originalCwd || "~";
@@ -204,10 +214,12 @@ export function FocusMode() {
         ref={(element) => { if (element) paneRefs.current.set(entry.nodeId, element); else paneRefs.current.delete(entry.nodeId); }}
         onPointerDown={() => activatePane(entry.nodeId)}
         onFocusCapture={() => activatePane(entry.nodeId)}
-        className="flex h-full min-h-0 min-w-0 flex-col bg-[var(--focus-charcoal)]"
+        className="focus-session-pane flex h-full min-h-0 min-w-0 flex-col bg-[var(--focus-charcoal)]"
+        style={focusLayout === "grid" ? { gridColumn: `span ${grid.spans[index]}` } : undefined}
+        data-active={activePane === entry.nodeId}
         aria-label={`${title} focus pane`}
       >
-        {showPaneHeader && <header className="flex h-10 flex-shrink-0 items-center gap-2 border-b border-white/[0.055] px-3">
+        <header className="focus-pane-header titlebar-drag">
           <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-[6px] bg-white/[0.035]">
             <AgentIcon
               agentId={info.agentId}
@@ -216,30 +228,31 @@ export function FocusMode() {
               style={{ color }}
             />
           </span>
-          <strong className="pane-heading min-w-0 flex-1 truncate text-[11px] text-zinc-300">{title}</strong>
-          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: status.color }} />
-          <span className="text-[9px]" style={{ color: status.color }}>{status.label}</span>
-          <details className="pane-workspace-menu" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>
+          <strong title={title} className="pane-heading min-w-0 flex-1 truncate text-[11px] text-zinc-300">{title}</strong>
+          <span className="focus-pane-status" role="status" aria-label={status.label} title={status.label} style={{ backgroundColor: status.color }} />
+          <button type="button" className="focus-pane-pin titlebar-no-drag" aria-label={`${pinnedSessionIds.includes(entry.nodeId) ? "Unpin" : "Pin"} ${title}`} aria-pressed={pinnedSessionIds.includes(entry.nodeId)} title={pinnedSessionIds.includes(entry.nodeId) ? "Unpin chat" : "Pin chat in Focus"} onClick={() => togglePinnedSession(entry.nodeId)}><Codicon name="pin" size={12} /></button>
+          <details className="pane-workspace-menu titlebar-no-drag" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>
             <summary aria-label={`${title}: View options`}><Codicon name="ellipsis" size={16} /></summary>
             <div className="pane-workspace-options" onClick={event => { const details = event.currentTarget.closest("details"); if (details) details.open = false; }}>
               {(["chat", "terminal", "split"] as const).map(view => <button key={view} type="button" aria-pressed={paneView === view} aria-label={`${title}: ${view === "split" ? "Chat and terminal" : view === "chat" ? "Chat" : "Terminal"}`} onClick={() => { activatePane(entry.nodeId); saveWorkspaceView(entry.nodeId, view); }}><Codicon name={view === "chat" ? "comment-discussion" : view === "terminal" ? "terminal" : "layout-sidebar-right"} size={14} />{view === "chat" ? "Chat" : view === "terminal" ? "Console" : "Chat and console"}</button>)}
+              <button type="button" onClick={() => { if (researchPanelOpen) closeResearchPanel(); else { researchPanelDismissedRef.current = false; setResearchPanelOpen(true); } }}><Codicon name="graph-line" size={14} />Model training beside chat</button>
             </div>
           </details>
           <WorkspaceIconButton
             icon="close"
             label={`Close ${title}`}
             onClick={() => handleRemoveFocusedSession(entry.nodeId)}
-            className="h-6 w-6"
+            className="h-6 w-6 titlebar-no-drag"
             iconSize={11}
           />
-        </header>}
+        </header>
         <div className="min-h-0 flex-1">{content}</div>
       </section>
     );
   };
 
-  const sessionBody = <div className={`focus-session-layout focus-layout-${focusLayout}`} aria-label="Open chats">
-    {focusedSessions.map((entry) => renderSessionWorkspace(entry, focusedSessions.length > 1))}
+  const sessionBody = <div ref={layoutRef} className={`focus-session-layout focus-layout-${focusLayout}`} aria-label="Open chats" style={focusLayout === "grid" ? { gridTemplateRows: `repeat(${grid.rows}, minmax(min(320px, 100%), 1fr))` } : undefined}>
+    {focusedSessions.map((entry, index) => renderSessionWorkspace(entry, index))}
   </div>;
 
   const body = researchPanelOpen ? (
@@ -262,30 +275,6 @@ export function FocusMode() {
       transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
       className="focus-glass-stage absolute inset-0 z-30 flex flex-col overflow-hidden"
     >
-      <header className="focus-toolbar titlebar-drag">
-        <div className="pane-chat-identity">
-          <strong>{focusedSessions.length > 1 ? `${focusedSessions.length} chats` : (focusedSessions[0].session!.customName || focusedSessions[0].session!.agentName)}</strong>
-          <span>{(focusedSessions.find(entry => entry.nodeId === activePane) || focusedSessions[0]).session!.cwd?.split(/[\\/]/).filter(Boolean).pop()}</span>
-        </div>
-        <nav className="focus-toolbar-tools titlebar-no-drag" aria-label="Focus tools">
-          {focusedSessions.length === 1 && workspaceView !== "chat" && <WorkspaceIconButton icon="comment-discussion" label="Back to chat" onClick={() => setWorkspaceView("chat")} iconSize={16} />}
-          {focusedSessions.length > 1 && <select aria-label="Chat layout" value={focusLayout} onChange={event => setFocusLayout(event.target.value as "columns" | "grid")} className="mx-1 rounded bg-surface px-2 py-1 text-[11px] text-zinc-300"><option value="columns">Side by side</option><option value="grid">Grid</option></select>}
-          <details className="pane-workspace-menu" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>
-            <summary aria-label="More workspace tools"><Codicon name="ellipsis" size={18} /></summary>
-            <div className="pane-workspace-options" onClick={event => { const details = event.currentTarget.closest("details"); if (details) details.open = false; }}>
-              <button type="button" onClick={() => setWorkspaceView("chat")}><Codicon name="comment-discussion" size={15} />Chat</button>
-              <button type="button" aria-label="Terminal" onClick={() => setWorkspaceView("terminal")}><Codicon name="terminal" size={15} />Console</button>
-              <button type="button" onClick={() => setWorkspaceView("split")}><Codicon name="layout-sidebar-right" size={15} />Chat and console</button>
-              <button type="button" onClick={() => setViewMode("canvas")}><Codicon name="layout" size={15} />Canvas</button>
-              <button type="button" onClick={() => useStore.getState().setActivityCenterOpen(!useStore.getState().activityCenterOpen)}><Codicon name="bell" size={15} />Notifications</button>
-              <button type="button" onClick={() => { if (researchPanelOpen) closeResearchPanel(); else { researchPanelDismissedRef.current = false; setResearchPanelOpen(true); } }}><Codicon name="graph-line" size={15} />Model training</button>
-              <button type="button" onClick={() => setBrowserPanelOpen(!browserPanelOpen)}><Codicon name="globe" size={15} />Browser</button>
-            </div>
-          </details>
-          <button type="button" className="pane-new-chat" aria-label="New session" title="New chat (⌘N)" onClick={() => { setNewSessionForNodeId(null); setNewSessionModalOpen(true); }}><SquarePen size={17} strokeWidth={1.6} /></button>
-        </nav>
-      </header>
-
       <main className="min-h-0 min-w-0 flex-1 overflow-hidden">{body}</main>
     </motion.div>
   );

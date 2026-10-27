@@ -1,3 +1,4 @@
+import type { FocusLayout } from "../utils/focusLayout";
 import type { AppearanceMode } from "../theme/useColorScheme";
 import { create } from "zustand";
 import { cleanAgentSetup, type AgentSetup, type ChatAgentId } from "../utils/agentSetup";
@@ -226,15 +227,14 @@ interface AppState {
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
   openSessionsInFocus: (nodeIds: string[]) => void;
-  focusLayout: "columns" | "grid";
-  setFocusLayout: (layout: "columns" | "grid") => void;
+  focusLayout: FocusLayout;
+  setFocusLayout: (layout: FocusLayout) => void;
   workspaceViews: Record<string, "chat" | "terminal" | "split">;
   setWorkspaceView: (nodeId: string, view: "chat" | "terminal" | "split") => void;
-  focusedSessionIds: string[]; // Open Focus panes; separate from sidebar favorites.
+  focusedSessionIds: string[]; // Open Focus panes; new pins join this set.
   addFocusedSession: (nodeId: string) => void;
   removeFocusedSession: (nodeId: string) => void;
-  // Open exactly this session in focus view (the mockup's click-a-card
-  // behavior): selects it, closes the old sidebar, replaces the focus set.
+  // Select or add a chat without closing other Focus panes.
   openSessionInFocus: (nodeId: string) => void;
   setFocusedSessions: (nodeIds: string[]) => void;
   // Per-layout pane size ratios for resizable splitter (sum to 1)
@@ -325,7 +325,7 @@ function loadPersistedUIState(): Partial<AppState> {
           ? parsed.collapsedSessionGroups.slice(0, 100)
           : [],
         focusedSessionIds: Array.isArray(parsed.focusedSessionIds) ? [...new Set<string>(parsed.focusedSessionIds.filter((id: unknown) => typeof id === "string"))] : [],
-        focusLayout: parsed.focusLayout === "grid" ? "grid" : "columns",
+        focusLayout: ["grid", "columns", "rows"].includes(parsed.focusLayout) ? parsed.focusLayout as FocusLayout : "grid",
         workspaceViews: parsed.workspaceViews && typeof parsed.workspaceViews === "object" ? Object.fromEntries(Object.entries(parsed.workspaceViews).filter(([, view]) => ["chat", "terminal", "split"].includes(view as string))) as AppState["workspaceViews"] : {},
         splitRatios: parsed.splitRatios ?? {},
         openMarkdownFiles: parsed.openMarkdownFiles ?? [],
@@ -508,7 +508,17 @@ export const useStore = create<AppState>((set) => ({
   sessionListOpen: persisted.sessionListOpen ?? true,
   setSessionListOpen: (open) => set({ sessionListOpen: open }),
   pinnedSessionIds: persisted.pinnedSessionIds ?? [],
-  togglePinnedSession: (nodeId) => set((state) => ({ pinnedSessionIds: state.pinnedSessionIds.includes(nodeId) ? state.pinnedSessionIds.filter(id => id !== nodeId) : [...state.pinnedSessionIds, nodeId] })),
+  togglePinnedSession: (nodeId) => set((state) => {
+    if (!state.sessions.has(nodeId)) return {};
+    if (state.pinnedSessionIds.includes(nodeId)) return { pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== nodeId) };
+    return {
+      pinnedSessionIds: [...state.pinnedSessionIds, nodeId],
+      focusedSessionIds: [...new Set([...state.focusedSessionIds, nodeId])],
+      selectedNodeId: state.viewMode === "focus" ? nodeId : state.selectedNodeId,
+      // Keep a newly added fourth/fifth chat visible instead of off-screen.
+      focusLayout: "grid",
+    };
+  }),
   sessionListGrouping: persisted.sessionListGrouping ?? "recent",
   setSessionListGrouping: (sessionListGrouping) => set({ sessionListGrouping }),
   sessionReadAt: persisted.sessionReadAt ?? {},
@@ -532,18 +542,21 @@ export const useStore = create<AppState>((set) => ({
   setViewMode: (mode) =>
     set((state) => ({
       viewMode: mode,
+      ...(mode === "focus" && state.viewMode !== "focus" ? {
+        focusedSessionIds: [...new Set([...state.focusedSessionIds, ...state.pinnedSessionIds])].filter(id => state.sessions.has(id)),
+      } : {}),
       editorOpen: mode === "canvas" ? false : state.editorOpen,
       browserPanelOpen:
         mode === "focus" || mode === "research"
           ? state.browserPanelOpen
           : false,
     })),
-  focusLayout: persisted.focusLayout ?? "columns",
+  focusLayout: persisted.focusLayout ?? "grid",
   setFocusLayout: (layout) => set({ focusLayout: layout }),
   workspaceViews: persisted.workspaceViews ?? {},
   setWorkspaceView: (nodeId, view) => set((state) => ({ workspaceViews: { ...state.workspaceViews, [nodeId]: view } })),
   openSessionsInFocus: (nodeIds) => set((state) => {
-    const ids = [...new Set(nodeIds)].filter((id) => state.sessions.has(id));
+    const ids = [...new Set([...nodeIds, ...(state.viewMode === "focus" ? [] : state.pinnedSessionIds)])].filter((id) => state.sessions.has(id));
     return ids.length ? { focusedSessionIds: ids, selectedNodeId: ids[0], sidebarOpen: false, viewMode: "focus" } : {};
   }),
   focusedSessionIds: persisted.focusedSessionIds ?? [],
@@ -561,7 +574,7 @@ export const useStore = create<AppState>((set) => ({
     set((state) => ({
       selectedNodeId: nodeId,
       sidebarOpen: false,
-      focusedSessionIds: [...new Set([...state.focusedSessionIds, nodeId])],
+      focusedSessionIds: [...new Set([...state.focusedSessionIds, ...(state.viewMode === "focus" ? [] : state.pinnedSessionIds), nodeId])].filter(id => state.sessions.has(id)),
       viewMode: "focus",
     })),
   setFocusedSessions: (nodeIds) =>
