@@ -3,6 +3,7 @@ import { CommandDialog } from "./chat/CommandDialog";
 import { ChatContextPicker } from "./chat/ChatContextPicker";
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useChatAttachments } from "./chat/useChatAttachments";
+import { ChatHistoryRail } from "./chat/ChatHistoryRail";
 import { WorkTurn, conversationTurns } from "./chat/WorkTurn";
 import { useChatTransport } from "./chat/useChatTransport";
 import { ToolCallCard } from "./chat/ToolCallCard";
@@ -221,6 +222,7 @@ function SessionConversation({
 
   return (
     <section className="focus-chat-surface chat-conversation relative flex h-full min-h-0 flex-col overflow-hidden" data-empty={visibleMessages.length === 0 && !isAgentThinking}>
+      <div className="chat-history-region">
       <div ref={scrollRef} className="chat-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-8 sm:px-8" onScroll={() => {
         const scroll = scrollRef.current;
         if (!scroll) return;
@@ -280,6 +282,8 @@ function SessionConversation({
           )}
 
         </article>
+      </div>
+      <ChatHistoryRail turns={turns} scrollRef={scrollRef} contentRef={contentRef} onNavigate={() => { followingRef.current = false; setShowJump(true); }} />
       </div>
 
       <div className="chat-composer-region">

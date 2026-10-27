@@ -19,6 +19,13 @@ const messages:any[] = [
  { id:'tool',role:'tool',toolName:'Read',toolSummary:'Review the chat components',toolStatus:'complete',toolOutput:'Read the current chat layout.' },
  { id:'assistant2',role:'assistant',text:question ? 'One small choice before I continue:' : 'The layout is ready. Pick a chat from the list, or type **/** to see the available commands.' }
 ];
+if (params.has('history')) {
+ messages.splice(1, messages.length - 1, ...Array.from({length:36}, (_,i) => {
+  const turn = {id:`sample-${i}`,status:'complete',durationMs:3200 + i * 1000};
+  return [{id:`user-${i}`,role:'user',text:`${titles[i % titles.length]}. Keep the layout clear and easy to use.`,turn},
+   {id:`answer-${i}`,role:'assistant',phase:'final',text:`Step ${i + 1} is ready. The chat keeps the same text size and spacing throughout.`,turn}];
+ }).flat());
+}
 window.fetch = async (input,init) => {
  const url = String(input);
  if (url.includes('/command-action')) { question=false; messages.push({id:'answer',role:'assistant',text:'Got it. Canvas will stay the main view.'}); return new Response(JSON.stringify({success:true})); }

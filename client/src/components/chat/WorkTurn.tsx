@@ -69,10 +69,10 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
   const latest = work[work.length - 1];
   const latestComment = [...work].reverse().find(m => m.role === "assistant" && m.text);
   const date = turn.user?.timestamp;
-  return <div className="chat-turn">
+  return <div className="chat-turn" data-chat-turn={turn.id}>
     {showDate && date && Number.isFinite(Date.parse(date)) && <time className="chat-date" dateTime={date}>{new Date(date).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>}
     {turn.user && renderMessage(turn.user)}
-    {(work.length > 0 || running || stopped) && <section className="chat-work" aria-label="Agent work">
+    {(work.length > 0 || running || duration !== undefined || stopped) && <section className="chat-work" aria-label="Agent work">
       <button type="button" className="chat-work-trigger" disabled={!work.length} aria-expanded={expanded} aria-controls={detailsId}
         onClick={() => { onInspect(); setExpanded(value => !value); }}>
         <span>{label}</span>
