@@ -69,12 +69,15 @@ test('display status reflects ready, login, busy, and offline screens instead of
 
 test('Claude working footers stay in chat even when the Escape hint is absent', () => {
   const session = { ...make(), agentId: 'claude', claudeSessionId: 'native', createdAt: '2020-01-01', status: 'running' };
-  for (const footer of ['✻ Percolating… (4s · ↓ 50 tokens · thought for 4s)', '* Percolating... (14s · ↓ 50 tokens)', '✢ Thinking… (1m 2s · 100 tokens)']) {
+  for (const footer of ['✻ Percolating… (4s · ↓ 50 tokens · thought for 4s)', '* Percolating... (14s · ↓ 50 tokens)', '✢ Thinking… (1m 2s · 100 tokens)', '· Moonwalking… (2m 22s · ↓ 1.8k tokens)']) {
     const screen = `Earlier answer\n✻ Crunched for 13s · done 6:44 PM\n❯ Can we get started?\nRunning 1 shell command…\n${footer}\n  Tip: Name your conversations with /rename`;
     const control = classifyAgentScreen(session, screen);
     assert.equal(control.phase, 'working', footer);
     assert.equal(control.canStop, true, footer);
     assert.equal(control.canSend, false, 'the echoed user message is not an empty composer');
+    const withComposer = classifyAgentScreen(session, screen + '\n❯\n  ⌨️ here ⏳1 ● tracking\n  ⏵⏵ bypass permissions on · 1 shell · ← 1 agent');
+    assert.equal(withComposer.phase, 'working');
+    assert.equal(withComposer.canStop, true);
     for (const gate of ['Would you like to run this command?\n❯ 1. Yes\n2. No\nEnter to select', 'Login expired · Please run /login']) {
       assert.equal(classifyAgentScreen(session, screen + '\n' + gate).phase, 'attention', gate);
     }

@@ -53,7 +53,7 @@ export function classifyAgentScreen(session: Session, screen: string): AgentChat
   // Claude can omit its Escape hint while a tool runs. Its animated work line
   // still includes an ellipsis and elapsed time; completed “... for 13s” lines
   // do not. Keep real approval/menu checks above this work-only fallback.
-  const claudeWorking = session.agentId.includes("claude") && /^\s*[✢✳✶✻✽*]\s+[^\n]+(?:…|\.{3})\s*\(\d+(?:\.\d+)?[smh]\b[^\n]*\)\s*$/m.test(bottom);
+  const claudeWorking = session.agentId.includes("claude") && /^\s*[·✢✳✶✻✽*]\s+[^\n]+(?:…|\.{3})\s*\(\d+(?:\.\d+)?[smh]\b[^\n]*\)\s*$/m.test(bottom);
   const busy = claudeWorking || /esc to (?:interrupt|stop)|esc.*interrupt/i.test(bottom) || session.status === "tool_calling";
   if (busy && loaded) return result("working", "Working", "You can stop the current reply.", composer);
   if (composer && loaded) return result("ready", "Ready", "", true);

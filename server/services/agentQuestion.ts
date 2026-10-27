@@ -7,6 +7,15 @@ const numbered = /^\s*([›❯>])?\s*(\d+)[.)]\s+(?:(\[[ xX✓✔]\]|[☐☑◻�
 const footer = /^\s*(?:(?:enter|press enter|esc|escape|tab|↑|↓|←|→|space|ctrl\+|option \d+\/\d+).*(?:select|submit|confirm|cancel|navigate|notes|back|toggle|switch|question|interrupt)|[↑↓←→ /]+\s*(?:to )?(?:select|navigate)).*$/i;
 export function parseAgentQuestion(text: string, agentId: string) {
   let lines = text.split("\n");
+  // The tab strip is the boundary of Claude's question card. Old messages may
+  // contain numbered lists too; those must never become answer choices.
+  const tabs = agentId.includes("claude") ? lines.map(line => /^\s*←.*✔\s*Submit.*→\s*$/.test(line)).lastIndexOf(true) : -1;
+  const steps = tabs >= 0 ? [...lines[tabs].matchAll(/[☐☒]/g)].map(match => match[0]) : [];
+  if (tabs >= 0) lines = lines.slice(tabs + 1);
+  // Status hooks and animated timers below the controls are not part of the
+  // question. Keep every warning above the footer in the form and its version.
+  const end = lines.findIndex(line => /^\s*(?:Enter to (?:select|submit|confirm)|tab to add notes)\b/i.test(line));
+  if (end >= 0) lines = lines.slice(0, end + 1);
   const progressLine = agentId.includes("codex") ? lines.map(line => /^\s*Question \d+\/\d+/.test(line)).lastIndexOf(true) : -1;
   if (progressLine >= 0) lines = lines.slice(progressLine);
   const focused = lines.findIndex(line => /^\s*[›❯>]\s*(?:\d+[.)]\s+|(?:Submit|Next)\s*$)/.test(line));
@@ -44,6 +53,7 @@ export function parseAgentQuestion(text: string, agentId: string) {
       ...(/^(?:Type something\.?|Other(?:\s*\(.*\))?|None of the above)$/i.test(label) ? { input: true } : {}) };
   }) : [];
   const progress = text.match(/\bQuestion (\d+)\/(\d+)\b/i);
+  const claudeProgress = steps.length ? { current: Math.min(steps.filter(step => step === "☒").length + 1, steps.length), total: steps.length } : undefined;
   const codexQuestion = agentId.includes("codex") && Boolean(progress);
   const other = options.find(option => option.input);
   // These two CLIs expose different text fields: Codex notes, Claude's Other row.
@@ -55,7 +65,7 @@ export function parseAgentQuestion(text: string, agentId: string) {
   const question = lines.filter((line, index) => !(editorStart >= 0 && index >= editorStart && (editorEnd < 0 || index < editorEnd)) && !rowIndices.has(index) && !descriptionLines.has(index) && !footer.test(line)
     && !/^\s*(?:Question \d+\/\d+|←.*Submit.*→|[›❯>]?\s*(?:Submit|Next|Add notes|Type your answer(?: \(optional\))?)\s*$)/i.test(line)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return { question, options, multiSelect, inputMode, submitFocused,
-    ...(progress ? { progress: { current: Number(progress[1]), total: Number(progress[2]) } } : {}),
+    ...(progress ? { progress: { current: Number(progress[1]), total: Number(progress[2]) } } : claudeProgress ? { progress: claudeProgress } : {}),
     // Never infer a text field from an arbitrary stalled/working screen.
     textEntry: !options.length && /(?:enter (?:your |the )?(?:code|password|token|answer|reply)|type your (?:answer|response)|paste (?:your |the )?(?:code|token))\s*(?:\(optional\))?\s*:?/i.test(text),
     review,

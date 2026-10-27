@@ -137,6 +137,12 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
       return;
     }
 
+    // Claude writes compaction recaps and injected context as user records.
+    // They belong to the model's context, not the user's conversation. Do not
+    // let one create a new turn or relabel the reply that follows it.
+    if (record?.isCompactSummary || record?.isMeta || record?.isSidechain
+      || record?.promptSource === "system" || record?.origin?.kind === "task-notification") return;
+
     if (!startup.version && typeof record?.version === "string") startup.version = record.version;
     if (!startup.cwd && typeof record?.cwd === "string") startup.cwd = record.cwd;
     if (typeof record?.effort === "string") startup.effort = record.effort;

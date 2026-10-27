@@ -175,7 +175,7 @@ let imageDirectory, fileDirectory, socket;
   let decisionCursor = 0;
   let changedWarning = false;
   const decisionScreen = () => `Would you like to run this command?\r\n${changedWarning ? 'A DIFFERENT action now needs approval.' : 'This will delete files.'}\r\n${decisionCursor === 0 ? '›' : ' '} 1. Yes\r\n${decisionCursor === 1 ? '›' : ' '} 2. No\r\nenter select · esc back`;
-  session.pty.write = value => { writes.push(value); if (value === '\x1b[B') { decisionCursor = 1; recordAgentOutput(session, '\x1b[2J\x1b[H' + decisionScreen()); } };
+  session.pty.write = value => { writes.push(value); if (value === '\x1b[B') { decisionCursor = 1; recordAgentOutput(session, '\x1b[2J\x1b[H' + decisionScreen()); } if (value === '\r') recordAgentOutput(session, '\x1b[2J\x1b[HGPT-6-Astra\r\n› Ask Codex to do anything'); };
   recordAgentOutput(session, '\x1b[2J\x1b[H' + decisionScreen());
   let decisionView = await (await apiRoutes.request(`/sessions/${id}/command-view`)).json();
   let beforeDecision = writes.length;

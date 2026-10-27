@@ -68,3 +68,20 @@ test('warnings after an option list remain visible and invalidate the answer', (
  const view=commandView(session,screen);assert.match(view.question,/This will delete files/);
  assert.notEqual(view.question,commandView(session,screen.replace('delete files','grant access')).question);
 });
+
+test('Claude card ignores old numbered lists and live status changes but keeps warnings and progress', () => {
+ const claude = {...session, agentId:'claude'};
+ const screen = `Earlier answer\n1. A previous list\n2. More old text\n────────────────────────────────────\n←  ☐ View  ☐ Details  ✔ Submit  →\nWhich view?\n❯ 1. Canvas\n     See all chats\n  2. Focus\n     One chat\n  3. Type something.\n────────────────────────────────────\n  4. Chat about this\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel\n⌨️ here ⏳1 ● tracking`;
+ const first = commandView(claude, screen);
+ assert.equal(first.question, 'Which view?');
+ assert.deepEqual(first.progress, {current:1, total:2});
+ assert.deepEqual(first.options.map(o=>o.label), ['Canvas','Focus','Type something.','Chat about this']);
+ const repaint = screen.replace('⏳1', '⏳2').replace('❯ 1.', '  1.').replace('  2. Focus', '❯ 2. Focus');
+ assert.equal(first.version, commandView(claude, repaint).version);
+ const typedRow = screen.replace('❯ 1.', '  1.').replace('  3. Type', '❯ 3. Type')
+   .replace('Enter to select · Tab/Arrow keys to navigate · Esc to cancel', 'Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in VS Code · Esc\nto cancel');
+ assert.equal(first.version, commandView(claude, typedRow).version, '80-column Claude editor hint wraps when Other gains focus');
+ assert.notEqual(first.version, commandView(claude, screen.replace('Which view?', 'Which view?\nThis will close your chats.')).version);
+ assert.notEqual(first.version, commandView(claude, screen.replace('☐ View', '☒ View')).version);
+ assert.notEqual(first.version, commandView({...claude, pty:{pid:99}}, screen).version);
+});

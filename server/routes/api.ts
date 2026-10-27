@@ -1960,7 +1960,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
 
   try {
     const transcriptStat = statSync(transcriptFile);
-    const etag = `"chat-v3-${transcriptStat.mtimeMs}-${transcriptStat.size}-${controlVersion}"`;
+    const etag = `"chat-v4-${transcriptStat.mtimeMs}-${transcriptStat.size}-${controlVersion}"`;
     c.header("ETag", etag);
     c.header("Cache-Control", "private, no-cache");
     if (c.req.header("If-None-Match") === etag) return c.body(null, 304);

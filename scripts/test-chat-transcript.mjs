@@ -131,3 +131,21 @@ test("Claude native turn duration completes the work group when stop_reason is a
   assert.equal(parsed[1].turn.status, "complete");
   assert.equal(parsed[1].phase, "final");
 });
+
+test("Claude internal recaps and injected context do not become messages or reset the turn", () => {
+  const parsed = parseClaudeConversation(jsonl([
+    { type: "user", uuid: "u", message: { content: "Keep working on my project" } },
+    { type: "assistant", uuid: "a", message: { content: [{ type: "text", text: "Reading the project" }] } },
+    { type: "system", subtype: "compact_boundary" },
+    { type: "user", uuid: "summary", isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { content: "Internal recap of the old context" } },
+    { type: "user", uuid: "meta", isMeta: true, message: { content: [{ type: "text", text: "Internal setup" }] } },
+    { type: "user", uuid: "notification", promptSource: "system", origin: { kind: "task-notification" }, message: { content: "<task-notification>Background work finished</task-notification>" } },
+    { type: "assistant", uuid: "side", isSidechain: true, message: { content: [{ type: "text", text: "Separate helper task" }] } },
+    { type: "assistant", uuid: "b", message: { stop_reason: "end_turn", content: [{ type: "text", text: "Project finished" }] } },
+    { type: "user", uuid: "real-summary", message: { content: "This session is being continued from a previous conversation that ran out of context. My own pasted note." } },
+  ]));
+  assert.deepEqual(parsed.map(m => m.id), ["u", "a", "b", "real-summary"]);
+  assert.equal(parsed[2].turn.id, "u");
+  assert.equal(parsed[2].turn.status, "complete");
+  assert.match(parsed[3].text, /My own pasted note/);
+});

@@ -28,8 +28,12 @@ export function commandView(session: Session, screen: string, command = "") {
   const form = parseAgentQuestion(body.map(line => line.replace(/^\s*[│┃] ?/, "").replace(/\s*[│┃]\s*$/, "")).join("\n").trim(), session.agentId);
   const options = interactive && !control.menu && !browsing ? form.options : [];
   const question = options.length || form.textEntry || form.review ? form.question : text;
+  // A timer, status hook, or cursor repaint must not invalidate an answer.
+  // The full question, warnings, choices and process identity still do.
+  const identity = options.length ? [question, form.progress, form.multiSelect, form.review,
+    options.map(({ selected: _selected, checked: _checked, ...option }) => option)] : screen;
   return {
-    version: createHash("sha256").update(JSON.stringify([session.nodeId, session.pty?.pid, session.chatStartedAt, screen, command])).digest("hex").slice(0, 24),
+    version: createHash("sha256").update(JSON.stringify([session.nodeId, session.pty?.pid, session.chatStartedAt, identity, command])).digest("hex").slice(0, 24),
     control, text, question, options, commands, browsing, query: browsing ? prompt : "",
     navigation, submitFocused: form.submitFocused, multiSelect: form.multiSelect, inputMode: options.length ? form.inputMode : undefined,
     progress: form.progress, review: interactive && form.review,
