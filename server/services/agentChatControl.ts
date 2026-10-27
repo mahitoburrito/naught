@@ -1,6 +1,6 @@
 import { parseAgentMenu, type AgentMenu } from "./agentMenu";
 import { Terminal } from "@xterm/headless";
-import type { Session } from "../types";
+import type { AgentStatus, Session } from "../types";
 
 // Read the actual screen, not old warning text left in terminal scrollback.
 const screens = new WeakMap<Session, Terminal>();
@@ -59,6 +59,19 @@ export function classifyAgentScreen(session: Session, screen: string): AgentChat
 export async function readAgentControl(session: Session) {
   if (!session.pty || session.isRestored) return classifyAgentScreen(session, "");
   return classifyAgentScreen(session, await readAgentScreen(session));
+}
+
+/** A running CLI process can be idle or waiting for a login. */
+export async function readAgentDisplayStatus(session: Session): Promise<AgentStatus | "creating"> {
+  if (!/codex|claude/i.test(session.agentId)) return session.status;
+  const control = await readAgentControl(session);
+  switch (control.phase) {
+    case "ready": return "idle";
+    case "attention": return "waiting_input";
+    case "starting": return "creating";
+    case "offline": return "disconnected";
+    case "working": return session.status === "tool_calling" ? "tool_calling" : "running";
+  }
 }
 
 // Resume the exact native conversation. Never interpret an ID as shell code.

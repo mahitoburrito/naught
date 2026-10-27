@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyAgentScreen, readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from '../dist/electron/server/services/agentChatControl.js';
+import { classifyAgentScreen, readAgentControl, readAgentDisplayStatus, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from '../dist/electron/server/services/agentChatControl.js';
 const ready = '>_ OpenAI Codex\r\nGPT-6-Astra · ~\r\n› Ask Codex to do anything\r\n? for shortcuts';
 const make = () => ({ pty: {}, agentId: 'codex', status: 'idle', createdAt: new Date().toISOString(), outputBuffer: [ready] });
 test('native screen handles cursor replacement, not stale scrollback warnings', async () => {
@@ -40,4 +40,17 @@ test('resume uses the exact conversation id, rejects injected shell text', () =>
   assert.equal(resumeAgentCommand({ ...make(), command: 'codex', codexSessionId: id }), `codex resume ${id}`);
   assert.equal(resumeAgentCommand({ ...make(), agentId: 'claude', command: 'claude', claudeSessionId: id }), `claude --resume ${id}`);
   assert.throws(() => resumeAgentCommand({ ...make(), codexSessionId: '$(touch /tmp/unsafe)' }));
+});
+
+test('display status reflects ready, login, busy, and offline screens instead of a live process', async () => {
+ const session = { ...make(), status: 'running' };
+ assert.equal(await readAgentDisplayStatus(session), 'idle');
+ assert.equal(session.status, 'running', 'display status does not change runtime bookkeeping');
+ recordAgentOutput(session, '\x1b[2J\x1b[HSelect login method\r\n❯ 1. Claude account\r\nEnter to confirm');
+ assert.equal(await readAgentDisplayStatus(session), 'waiting_input');
+ recordAgentOutput(session, '\x1b[2J\x1b[HGPT-6-Astra\r\nWorking… esc to interrupt');
+ assert.equal(await readAgentDisplayStatus(session), 'running');
+ session.pty = null;
+ assert.equal(await readAgentDisplayStatus(session), 'disconnected');
+ resetAgentScreen(session);
 });

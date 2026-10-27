@@ -98,21 +98,17 @@ function getPluginDir(): string | null {
 // Inject --plugin-dir flag for Claude commands if plugin is available
 export function injectPluginDir(command: string, agentId: string): string {
   if (agentId !== "claude") return command;
-
+  const executable = command.match(/^\s*(?:command\s+)?claude(?=\s|$)/);
+  if (!executable) return command;
+  // Pane launches the CLI itself. Interactive shell aliases may add channels,
+  // extra approval gates, or unrelated wrappers to an otherwise plain launch.
+  const args = command.slice(executable[0].length);
+  const direct = `command claude${args}`;
   const pluginDir = getPluginDir();
-  if (!pluginDir) return command;
-
-  if (command.includes("--plugin-dir")) return command;
-
-  const parts = command.split(/\s+/);
-  if (parts[0] === "claude") {
-    parts.splice(1, 0, `--plugin-dir`, pluginDir);
-    const finalCmd = parts.join(" ");
-    log(`[plugin] Injecting plugin-dir: ${pluginDir}`);
-    return finalCmd;
-  }
-
-  return command;
+  if (!pluginDir || command.includes("--plugin-dir")) return direct;
+  const quoted = `'${pluginDir.replace(/'/g, `'\\''`)}'`;
+  log(`[plugin] Injecting plugin-dir: ${pluginDir}`);
+  return `command claude --plugin-dir ${quoted}${args}`;
 }
 
 // Get git branch for a directory

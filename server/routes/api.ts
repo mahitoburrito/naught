@@ -2,7 +2,7 @@ import { readAgentModels, validModelId, modelLaunchCommand } from "../services/a
 import { verifyForegroundHook } from "../services/claudeHookIdentity";
 import { parseAgentMenu } from "../services/agentMenu";
 import { readCommandView, commandInput } from "../services/agentCommandView";
-import { readAgentScreen, readAgentControl, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
+import { readAgentScreen, readAgentControl, readAgentDisplayStatus, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
 import { bodyLimit } from "hono/body-limit";
 import { submitSessionChat, drainSessionChat, enqueueSessionInput } from "../services/chatSubmission";
 import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatAttachments, saveChatFile, readChatFile } from "../services/chatAttachments";
@@ -1805,8 +1805,8 @@ apiRoutes.get("/agents", (c) => {
   return c.json(agents);
 });
 
-apiRoutes.get("/sessions", (c) => {
-  const sessionList = Array.from(sessions.entries()).filter(([, session]) => !session.pendingDelete).map(([id, session]) => ({
+apiRoutes.get("/sessions", async (c) => {
+  const sessionList = await Promise.all(Array.from(sessions.entries()).filter(([, session]) => !session.pendingDelete).map(async ([id, session]) => ({
     sessionId: id,
     nodeId: session.nodeId,
     agentId: session.agentId,
@@ -1821,7 +1821,7 @@ apiRoutes.get("/sessions", (c) => {
     cwd: session.cwd,
     originalCwd: session.originalCwd,
     gitBranch: session.gitBranch,
-    status: session.status,
+    status: await readAgentDisplayStatus(session).catch(() => session.status),
     customName: session.customName,
     customColor: session.customColor,
     notes: session.notes,
@@ -1830,7 +1830,7 @@ apiRoutes.get("/sessions", (c) => {
     ticketTitle: session.ticketTitle,
     worktreePaths: session.worktreePaths,
     launchCheckpoint: session.launchCheckpoint,
-  }));
+  })));
   return c.json(sessionList);
 });
 
