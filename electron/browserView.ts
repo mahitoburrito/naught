@@ -30,7 +30,13 @@ let host: BrowserWindow | null = null;
 let lastBounds: BrowserBounds | null = null;
 let currentUrl = "";
 let lastRequestedUrl = "";
+let openRequest = 0;
 let navigationError = "";
+let panelRequested = false;
+let pageReady = false;
+function syncPageVisibility() {
+  view?.setVisible(panelRequested && pageReady && !navigationError);
+}
 let browserActivity = "";
 let browserOwner = "";
 let browserOwnerId = "";
@@ -54,12 +60,14 @@ async function controlBrowser(input:BrowserAction) {
       const target=normalizeWebNavigationInput(input.url);
       if(!target) throw new Error("Use an http or https address.");
       browserOwner=input.label||"Local control";browserOwnerId=input.sessionId||"";browserActivity="Opening page";
+      const previousRequest = openRequest;
       // The renderer exposes the panel and supplies its bounds. It uses the same
       // native navigation path as a typed URL, including all existing guards.
       host?.webContents.send("browser:agent-open",target);
       const deadline=Date.now()+12000;
       while(Date.now()<deadline) {
-        if(view?.getVisible() && lastRequestedUrl===target) {completed=true;emitState();return browserSnapshot();}
+        if(openRequest>previousRequest && lastRequestedUrl===target && navigationError) throw new Error(navigationError);
+        if(openRequest>previousRequest && view?.getVisible() && lastRequestedUrl===target) {completed=true;emitState();return browserSnapshot();}
         await new Promise(resolve=>setTimeout(resolve,40));
       }
       throw new Error("Pane could not show the browser. Open its browser panel and try again.");
@@ -221,13 +229,17 @@ function ensureView(): WebContentsView {
       partition: BROWSER_PARTITION,
     },
   });
-
+  // Never expose Chromium's white, empty document above the dark loading panel.
+  view.setBackgroundColor("#090b0f");
+  view.setVisible(false);
   if (host) host.contentView.addChildView(view);
   const wc = view.webContents;
-  wc.on("did-start-navigation", (_event, url, _inPlace, mainFrame) => {
+  wc.on("did-start-navigation", (_event, url, inPlace, mainFrame) => {
     if (!mainFrame) return;
+    if (!inPlace) pageReady = false;
     currentUrl = safeWebNavigationUrl(url) || currentUrl;
     navigationError = "";
+    syncPageVisibility();
     emitState();
   });
   wc.on("did-fail-load", (_event, code, description, url, mainFrame) => {
@@ -235,12 +247,14 @@ function ensureView(): WebContentsView {
     if (safeWebNavigationUrl(url) !== currentUrl) return; // A superseded page failed late.
     currentUrl = safeWebNavigationUrl(url) || currentUrl;
     navigationError = description || "Page could not load";
-    view?.setVisible(false);
+    pageReady = false;
+    syncPageVisibility();
     emitState();
   });
   wc.on("render-process-gone", () => {
     navigationError = "This page stopped responding. Try reloading it.";
-    view?.setVisible(false);
+    pageReady = false;
+    syncPageVisibility();
     emitState();
   });
   wc.on("did-navigate", (_event, url) => {
@@ -249,13 +263,19 @@ function ensureView(): WebContentsView {
     emitState();
   });
   wc.on("did-navigate-in-page", (_event, url, mainFrame) => { if (mainFrame) currentUrl = safeWebNavigationUrl(url) || currentUrl; emitState(); });
+  wc.on("did-finish-load", () => {
+    pageReady = !navigationError && safeWebNavigationUrl(wc.getURL()) === currentUrl;
+    syncPageVisibility();
+    emitState();
+  });
   wc.on("did-start-loading", emitState);
   wc.on("did-stop-loading", emitState);
   wc.on("page-title-updated", emitState);
   wc.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown" || input.key !== "Escape" || input.isAutoRepeat) return;
     event.preventDefault();
-    view?.setVisible(false);
+    panelRequested = false;
+    syncPageVisibility();
     host?.webContents.send("browser:close-requested");
     host?.webContents.focus();
   });
@@ -309,15 +329,19 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
   ipcMain.handle("browser:open", async (_event, url: unknown) => {
     const target = normalizeWebNavigationInput(url);
     if (!target) return { ok: false };
+    openRequest++;
     lastRequestedUrl = target;
     const browserView = ensureView();
-    browserView.setVisible(true);
+    panelRequested = true;
     applyBounds();
     if (navigationError || target !== currentUrl || (!browserView.webContents.isLoading() && browserView.webContents.getURL() !== target)) {
+      pageReady = false;
       currentUrl = target;
       navigationError = "";
+      syncPageVisibility();
       await browserView.webContents.loadURL(target).catch(() => undefined);
     }
+    syncPageVisibility();
     emitState();
     return { ok: !navigationError, error: navigationError };
   });
@@ -332,11 +356,14 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
   ipcMain.handle("browser:navigate", async (_event, url: unknown) => {
     const target = normalizeWebNavigationInput(url);
     if (!target) return { ok: false };
+    openRequest++;
     lastRequestedUrl = target;
     const browserView = ensureView();
-    browserView.setVisible(true);
+    panelRequested = true;
+    pageReady = false;
     currentUrl = target;
     navigationError = "";
+    syncPageVisibility();
     await browserView.webContents.loadURL(target).catch(() => undefined);
     emitState();
     return { ok: true };
@@ -344,7 +371,9 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
 
   ipcMain.handle("browser:reload", () => {
     navigationError = "";
-    view?.setVisible(true);
+    panelRequested = true;
+    pageReady = false;
+    syncPageVisibility();
     view?.webContents.reload();
     return { ok: true };
   });
@@ -352,7 +381,7 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
   ipcMain.handle("browser:back", () => {
     if (view?.webContents.navigationHistory.canGoBack()) {
       navigationError = "";
-      view.setVisible(true);
+      panelRequested = true;
       view.webContents.navigationHistory.goBack();
     }
     return { ok: true };
@@ -361,14 +390,15 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
   ipcMain.handle("browser:forward", () => {
     if (view?.webContents.navigationHistory.canGoForward()) {
       navigationError = "";
-      view.setVisible(true);
+      panelRequested = true;
       view.webContents.navigationHistory.goForward();
     }
     return { ok: true };
   });
 
   ipcMain.handle("browser:hide", () => {
-    view?.setVisible(false);
+    panelRequested = false;
+    syncPageVisibility();
     return { ok: true };
   });
 
@@ -410,4 +440,6 @@ export function destroyBrowserView() {
   currentUrl = "";
   lastRequestedUrl = "";
   navigationError = "";
+  panelRequested = false;
+  pageReady = false;
 }

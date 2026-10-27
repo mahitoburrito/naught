@@ -17,7 +17,13 @@ const { registerBrowserViewIpc, destroyBrowserView } = require('../dist/electron
 let server, window;
 async function run() {
   await app.whenReady();
+  let releaseSlow, slowRequests = 0;
   server = createServer((request, response) => {
+    if (request.url === '/slow') {
+      slowRequests++;
+      releaseSlow = () => { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<title>Slow page</title><p>Ready</p>'); };
+      return;
+    }
     if (request.url === '/redirect') { response.writeHead(302, { Location: '/second' }); response.end(); return; }
     response.writeHead(200, { 'Content-Type': 'text/html' });
     response.end(`<title>${request.url}</title><p>Browser test</p><input aria-label="Test field"><button onclick="this.textContent='Clicked successfully'">Test button</button>`);
@@ -30,6 +36,17 @@ async function run() {
   registerBrowserViewIpc(window);
   const call = (name, ...args) => handlers.get(`browser:${name}`)({ sender: window.webContents }, ...args);
   await call('setBounds', { x: 100, y: 50, width: 500, height: 400 });
+  const slowOpen = call('open', `${base}/slow`);
+  await until(() => releaseSlow);
+  const loadingView = window.contentView.children.find(child => child.webContents);
+  assert.equal(loadingView.getVisible(), false, 'blank page must stay behind the loading panel');
+  await call('hide');
+  releaseSlow();
+  await slowOpen;
+  assert.equal(loadingView.getVisible(), false, 'a late load must not reopen a closed panel');
+  await call('open', `${base}/slow`);
+  assert.equal(loadingView.getVisible(), true);
+  assert.equal(slowRequests, 1, 'reopening a ready page must not reload it');
   assert.equal((await call('open', `${base}/first`)).ok, true);
   assert.equal(states.at(-1).title, '/first');
   assert.equal((await call('open', 'javascript:alert(1)')).ok, false);
@@ -65,6 +82,9 @@ async function run() {
   const failed = await call('open', `http://127.0.0.1:${offlinePort}/`);
   assert.equal(failed.ok, false);
   assert.ok(states.at(-1).error);
+  assert.equal(loadingView.getVisible(), false, 'failed pages must stay hidden');
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(loadingView.getVisible(), false, 'failed pages must not flash back into view');
   await call('open', `${base}/recovered`);
   assert.equal(states.at(-1).error, '');
   assert.equal(states.at(-1).title, '/recovered');

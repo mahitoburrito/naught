@@ -474,12 +474,11 @@ export function BrowserView() {
   return (
     <motion.div
       ref={panelRef}
-      initial={{ x: "100%", opacity: 0 }}
+      initial={isNativeBrowser ? false : { x: "100%", opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
       exit={{ x: "100%", opacity: 0 }}
-      // Short tween instead of a spring: the native WebContentsView follows
-      // via onUpdate, and a spring's overshoot makes it visibly rubber-band.
-      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      // A native child view cannot share a DOM opacity/slide animation.
+      transition={{ duration: isNativeBrowser ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
       className="absolute bottom-0 right-0 top-0 z-30 flex flex-col overflow-hidden border-l border-white/[0.075] bg-[var(--focus-charcoal)] shadow-[-18px_0_48px_oklch(0.03_0.005_255/.24)]"
       style={{ width: browserPanelWidth }}
       onUpdate={syncNativeBounds}
