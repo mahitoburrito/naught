@@ -217,7 +217,7 @@ function SessionConversation({
     : chatState === "unsupported" ? "Chat is not supported for this agent. Use Terminal."
     : chatState === "unavailable" ? "Could not refresh messages. Retrying…"
     : chatState === "connecting" ? "Connecting to the conversation…"
-    : sharedAccount ? transport.sending || optimisticMessages.some(item => item.delivery === "accepted") ? "Updating chat…" : "Live chat · replies update automatically" : "";
+    : "";
 
   return (
     <section className="focus-chat-surface chat-conversation relative flex h-full min-h-0 flex-col overflow-hidden" data-empty={visibleMessages.length === 0 && !isAgentThinking}>
@@ -393,7 +393,7 @@ function ConversationMessage({
         <div className="chat-user-bubble">
           {!!message.attachments?.length && <div className="chat-sent-images">{message.attachments.map((image) => image.kind === "file" ? <span className="pane-file-chip" key={image.id}><Codicon name="file-text" size={14} />{image.name}</span> : <button key={image.id} type="button" aria-label={`Preview ${image.name}`} onClick={() => onPreviewImage(image)}><img src={image.url} alt={image.name} /></button>)}</div>}
           <p className="m-0 whitespace-pre-wrap break-words">{message.text}</p>
-          {message.delivery && <span className="chat-delivery">{message.delivery === "sending" ? "Sending…" : message.delivery === "accepted" ? "Sent · syncing…" : message.delivery === "failed" ? "Not sent" : "Send not confirmed"}{message.delivery === "failed" && <button type="button" onClick={onEdit}>Edit and retry</button>}</span>}
+          {(message.delivery === "failed" || message.delivery === "uncertain") && <span className="chat-delivery">{message.delivery === "failed" ? "Not sent" : "Send not confirmed"}{message.delivery === "failed" && <button type="button" onClick={onEdit}>Edit and retry</button>}</span>}
         </div>
       </div>
     );

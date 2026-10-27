@@ -2,9 +2,9 @@
 
 Use the user's Codex and Claude chat screenshots from 2026-10-26 as the visual reference. Keep this a quiet conversation view: a centered reading column, regular sans-serif text, muted expandable work details, and a compact composer with controls below the draft.
 
-- Focus uses locally bundled Inter: 15px body text, 400 weight, 1.65 line height. UI headings use 500 weight; semantic bold inside answers remains available.
+- Chat uses locally bundled Inter: 16px body and input text, 400 weight, 26px line height. Question prompts and typed answers share that scale; option labels and Focus sidebar rows are 14px, controls 13px and metadata 12px. UI headings use 500 weight; semantic bold inside answers remains available.
 - Keep the existing light/dark colors, blue user bubbles, model picker, permission controls, and chat layout. Avoid adding decorative cards or extra branding.
-- Scope appearance changes to `.focus-glass-stage`. Canvas keeps its system font, layout, and role as the startup view.
+- Scope reading type to `.chat-conversation` and Focus navigation. Canvas nodes keep their system font, layout, and role as the startup view.
 - The Dock icon is three overlapping, hollow, sharp-cornered squares. Its rounded outer tile is the macOS app shape. `resources/pane-mark.svg` is the source; regenerate app assets with `scripts/generate-pane-icons.cjs`.
 - The Probe triangle logo stays inside the app and in its favicon. Never copy the Dock mark into those locations.
 
@@ -12,7 +12,7 @@ Use the user's Codex and Claude chat screenshots from 2026-10-26 as the visual r
 
 On desktop, an open Focus sidebar sits beside the chat and stays open while switching chats. Narrow windows use a dismissible overlay.
 
-Follow the Codex/Claude sidebar references supplied on 2026-10-26: single-line titles, regular 13px text, a quiet selected row, small activity indicators, and actions under an ellipsis. Keep New chat and Search easy to reach.
+Follow the Codex/Claude sidebar references supplied on 2026-10-26: single-line titles, regular 14px Focus text, a quiet selected row, small activity indicators, and actions under an ellipsis. Keep New chat and Search easy to reach.
 
 - Default to Pinned and Recents. Offer project grouping in the list options. Include offline chats; Canvas status filters must not hide history.
 - Pins are saved favorites, separate from the open Focus panes. A Focus row switches chats; Open beside and Open together explicitly create multiple panes. Canvas row clicks keep the map and open its chat preview.
@@ -42,3 +42,5 @@ Focus's sidebar starts open on desktop and remembers closing it. Its scroll, sea
 The question panel replaces only that chat's composer temporarily; the composer stays mounted so drafts and attached files survive. Clicking a choice only selects it. Submit sends it. Hiding a panel does not answer or cancel it, and polling must not reopen a hidden question. Advanced still reveals unusual native screens on demand. Question fields never steal focus from another pane. Resize observation keeps the latest reply visible when the panel opens, while respecting a user who has scrolled up.
 
 `client/tests/chat-shell-preview.html?question` is an isolated synthetic preview; `?dark` checks dark appearance. It does not send to any real agent. Live behavior remains covered by the versioned question adapter tests.
+
+Routine message delivery is silent: sending/accepted bubbles have no status caption. Keep the message visible while history catches up. Failed and unconfirmed sends still show their existing recovery state; do not change acknowledgement, retry or reconciliation logic to hide a label.
