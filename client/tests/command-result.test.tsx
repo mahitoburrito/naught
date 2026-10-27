@@ -15,3 +15,9 @@ it('leaves unfamiliar output and warnings fully visible', () => {
  render(<CommandResult command="/status" text={status + '\nWARNING: Action required'} />);
  expect(screen.getByText(/WARNING: Action required/).closest('details')).toBeNull();
 });
+it('keeps resumed Codex server details out of the main status view', () => {
+ const resumed = status.replace('\n\n', '\n  Server: ws://127.0.0.1:12345/ (v0.162.1)\n\n');
+ render(<CommandResult command="/status" text={resumed} />);
+ expect(screen.getByText('GPT-6')).toBeTruthy();
+ expect(screen.getByText('ws://127.0.0.1:12345/ (v0.162.1)').closest('details')?.open).toBe(false);
+});

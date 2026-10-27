@@ -35,6 +35,18 @@ test('expired login at an empty prompt allows /login, while a sign-in menu stays
   assert.equal(classifyAgentScreen(session, 'Login expired · Please run /login\n❯ \n? for shortcuts').canSend, true);
   assert.equal(classifyAgentScreen(session, 'Login expired · Please run /login\nSelect login method\n❯ 1. Claude account\nEnter to confirm').canSend, false);
 });
+test('signed-out status allows login at the current prompt without bypassing login menus', () => {
+  const session = { ...make(), agentId: 'claude' };
+  const warning = 'Not logged in · Run /login · ✔ Update installed · Restart to update';
+  const control = classifyAgentScreen(session, warning + '\n❯ \n  ⏵⏵ auto mode on');
+  assert.equal(control.title, 'Sign in to continue');
+  assert.equal(control.canSend, true);
+  for (const screen of [
+    '❯ \n' + warning,
+    warning + '\n❯ /model',
+    warning + '\n❯ \nSelect login method\n❯ 1. Claude account\nEnter to confirm',
+  ]) assert.equal(classifyAgentScreen(session, screen).canSend, false, screen);
+});
 test('resume uses the exact conversation id, rejects injected shell text', () => {
   const id = '019a2000-0000-7000-8000-000000000000';
   assert.equal(resumeAgentCommand({ ...make(), command: 'codex', codexSessionId: id }), `codex resume ${id}`);

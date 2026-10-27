@@ -1,5 +1,5 @@
 const visible = new Set(['Model', 'Permissions', 'Context window', '5h limit', 'Weekly limit', 'Credits']);
-const known = new Set([...visible, 'Model provider', 'Directory', 'Agents.md', 'Account', 'Thread name', 'Collaboration mode', 'Session']);
+const known = new Set([...visible, 'Server', 'Model provider', 'Directory', 'Agents.md', 'Account', 'Thread name', 'Collaboration mode', 'Session']);
 
 /** Recognize only the complete known status shape. Unknown text stays visible. */
 export function statusFields(text: string) {

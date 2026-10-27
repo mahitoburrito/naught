@@ -37,9 +37,10 @@ export function classifyAgentScreen(session: Session, screen: string): AgentChat
   const promptMatch = [...bottom.matchAll(/^[ \t]*[›❯>][ \t]*(.*)$/gm)].at(-1);
   const prompt = promptMatch?.[1]?.trim();
   const composer = prompt !== undefined && /^(?:$|Ask Codex|Try ["“'])/.test(prompt);
-  // An expired-login error returns to the normal prompt. Let /login run there;
+  // Login warnings can return to the normal prompt. Let /login run there;
   // actual sign-in choices still block the composer until the user finishes.
-  if (/login expired.*(?:run|use)\s*\/login/i.test(bottom) && composer && (promptMatch?.index ?? -1) > bottom.toLowerCase().lastIndexOf("login expired") && !/enter to (?:confirm|select)|select login method/i.test(bottom)) return result("attention", "Sign in to continue", "Type /login, or choose Continue to sign in.", true);
+  const loginWarning = [...bottom.matchAll(/(?:login expired|not logged in)[^\n]*(?:run|use)\s*\/login/gi)].at(-1);
+  if (loginWarning && composer && (promptMatch?.index ?? -1) > (loginWarning.index ?? -1) && !/enter to (?:confirm|select)|select login method/i.test(bottom)) return result("attention", "Sign in to continue", "Type /login, or choose Continue to sign in.", true);
   if (/login expired|not logged in|sign in with|sign in to|select login method|OAuth.*(?:expired|error)/i.test(bottom)) return result("attention", "Sign in to continue", "Choose Continue to finish signing in. Your draft is saved.");
   if (/loading development channels|local development.*(?:only|use)|trust (?:this|the)|do you trust|would you like to (?:run|approve|allow)|allow this|requires approval|permission required/i.test(bottom)) return result("attention", "The agent needs your choice", "Choose Continue to see the full question. Your draft is saved.");
   if (/enter.*continue.*esc.*skip/i.test(bottom)) return result("attention", "An update is waiting", "Choose Continue to review the update.");
