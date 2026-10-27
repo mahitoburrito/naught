@@ -225,6 +225,25 @@ describe("batch delete and undo", () => {
 });
 
 describe("browser recovery", () => {
+  it("does not replay an old page event over an agent navigation and reopens the current page", async () => {
+    const listeners = new Map<string, (...args: any[]) => void>();
+    const invoke = vi.fn().mockResolvedValue({ ok: true });
+    window.electronAPI = { isElectron: true, invoke, on: (name: string, fn: (...args: any[]) => void) => listeners.set(name, fn), removeAllListeners: (name: string) => listeners.delete(name) } as any;
+    useStore.setState({ browserPanelOpen: false, browserUrl: "https://old.example/" });
+    render(<BrowserView />); await flush();
+    act(() => listeners.get("browser:agent-open")?.("https://new.example/")); await flush();
+    expect(invoke).toHaveBeenCalledWith("browser:open", "https://new.example/");
+    invoke.mockClear();
+    act(() => listeners.get("browser:state")?.({ url: "https://old.example/", error: "ERR_CONNECTION_REFUSED", loading: false })); await flush();
+    expect(invoke).not.toHaveBeenCalledWith("browser:open", "https://old.example/");
+    expect(invoke).not.toHaveBeenCalledWith("browser:hide");
+    act(() => listeners.get("browser:state")?.({ url: "https://new.example/redirected", title: "New page", loading: false })); await flush();
+    expect((screen.getByRole("combobox", { name: "Web address" }) as HTMLInputElement).value).toBe("https://new.example/redirected");
+    expect(invoke).not.toHaveBeenCalledWith("browser:open", "https://new.example/redirected");
+    act(() => useStore.getState().setBrowserPanelOpen(false)); await flush();
+    act(() => useStore.getState().setBrowserPanelOpen(true)); await flush();
+    expect(invoke).toHaveBeenLastCalledWith("browser:open", "https://new.example/redirected");
+  });
   it("normalizes local previews and rejects unsafe addresses", () => {
     expect(normalizeUrl("localhost:3000/path?q=1")).toBe("http://localhost:3000/path?q=1");
     expect(normalizeUrl("[::1]:3000")).toBe("http://[::1]:3000/");

@@ -68,6 +68,11 @@ async function run() {
   await call('open', `${base}/recovered`);
   assert.equal(states.at(-1).error, '');
   assert.equal(states.at(-1).title, '/recovered');
+  const recoveredView = window.contentView.children.find(child => child.webContents);
+  recoveredView.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', `http://127.0.0.1:${offlinePort}/`, true);
+  assert.equal(recoveredView.getVisible(), true);
+  assert.equal((await runPaneBrowser({action:'status'})).url, `${base}/recovered`);
+  assert.equal((await runPaneBrowser({action:'status'})).error, '');
   await call('reload');
   await until(() => states.at(-1).title === '/recovered' && !states.at(-1).loading);
   assert.equal((await call('setBounds', { x: NaN, y: 0, width: 0, height: 0 })).ok, false);

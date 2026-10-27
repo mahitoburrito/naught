@@ -232,6 +232,7 @@ function ensureView(): WebContentsView {
   });
   wc.on("did-fail-load", (_event, code, description, url, mainFrame) => {
     if (!mainFrame || code === -3) return; // A newer navigation cancelled this one.
+    if (safeWebNavigationUrl(url) !== currentUrl) return; // A superseded page failed late.
     currentUrl = safeWebNavigationUrl(url) || currentUrl;
     navigationError = description || "Page could not load";
     view?.setVisible(false);

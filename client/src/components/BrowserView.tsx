@@ -74,6 +74,8 @@ export function BrowserView() {
 
   const overlayOpen = useStore((s) => !!s.deleteSelection.length || s.activityCenterOpen || s.addAgentModalOpen || s.newSessionModalOpen || s.commandPaletteOpen);
   const addressFocusedRef = useRef(false);
+  const nativeUrlRef = useRef("");
+  const lastNativeNavigationKey = useRef(-1);
   const [navigationError, setNavigationError] = useState("");
   const isNativeBrowser = Boolean(window.electronAPI?.isElectron);
   const [input, setInput] = useState(browserUrl);
@@ -183,6 +185,9 @@ export function BrowserView() {
   }, [isNativeBrowser]);
 
   useEffect(() => {
+    // Native page events update the saved address, but are not new navigation
+    // requests. Replaying them can send a just-opened page back to the old URL.
+    if (isNativeBrowser && browserUrl === nativeUrlRef.current) return;
     if (!addressFocusedRef.current) setInput(browserUrl);
 
     const nextSrc = browserUrl ? normalizeUrl(browserUrl) : "";
@@ -193,7 +198,7 @@ export function BrowserView() {
     setLoadFailed(false);
     loadedRef.current = false;
     setLoadKey((k) => k + 1);
-  }, [browserUrl, externalHandoff, isNativeBrowser, nativeState.url, src]);
+  }, [browserUrl, externalHandoff, isNativeBrowser, src]);
 
   useEffect(() => {
     if (!isNativeBrowser || !window.electronAPI) return;
@@ -201,6 +206,7 @@ export function BrowserView() {
       setNativeState(state);
       setNavigationError(state.error || "");
       if (state.url && /^https?:\/\//i.test(state.url)) {
+        nativeUrlRef.current = state.url;
         setExternalHandoff(null);
         if (!addressFocusedRef.current) setInput(state.url);
         setBrowserUrl(state.url);
@@ -302,17 +308,20 @@ export function BrowserView() {
     }
     scheduleNativeBoundsSync();
     let cancelled = false;
-    void window.electronAPI.invoke("browser:open", src).then((result) => {
+    // Reopening a dock must keep its current page after a redirect or Back.
+    // A new explicit request (including re-entering the same URL) uses src.
+    const target = lastNativeNavigationKey.current === loadKey ? nativeUrlRef.current || src : src;
+    lastNativeNavigationKey.current = loadKey;
+    void window.electronAPI.invoke("browser:open", target).then((result) => {
       if (cancelled) return;
       if (result?.external) setExternalHandoff({ url: src, reason: "oauth" });
       if (result?.ok === false) setNavigationError(result.error || "Page could not load. Try again.");
     }).catch(() => { if (!cancelled) setNavigationError("Browser could not connect. Try again."); });
     return () => { cancelled = true; };
-  }, [overlayOpen, browserPanelOpen, externalHandoff?.url, isNativeBrowser, scheduleNativeBoundsSync, src]);
+  }, [overlayOpen, browserPanelOpen, externalHandoff?.url, isNativeBrowser, scheduleNativeBoundsSync, src, loadKey]);
 
-  useEffect(() => {
-    if (navigationError && isNativeBrowser) void window.electronAPI?.invoke("browser:hide").catch(() => {});
-  }, [navigationError, isNativeBrowser]);
+  // The native view hides its own failed page. Repeating that asynchronously
+  // from an old error event can hide a newer page that has already loaded.
 
   useEffect(() => {
     scheduleNativeBoundsSync();
