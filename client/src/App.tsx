@@ -162,7 +162,6 @@ function AppContent() {
     newSessionForNodeId,
     setNewSessionForNodeId,
     sessions,
-    sessionListOpen,
     viewMode,
     browserPanelOpen,
     browserPanelWidth,
@@ -600,10 +599,9 @@ function AppContent() {
           {/* Session List Panel (left sidebar) */}
           <SessionListPanel />
 
-          {/* Canvas area — shifts right when session list is open */}
+          {/* Canvas stays edge to edge; navigation and chats float above it. */}
           <div
             className="canvas-atmosphere absolute inset-0 transition-all duration-300"
-            style={{ left: sessionListOpen ? "calc(var(--workspace-rail-width) + var(--chat-list-width))" : "var(--workspace-rail-width)" }}
           >
             <ReactFlow
               nodes={canvasNodes}

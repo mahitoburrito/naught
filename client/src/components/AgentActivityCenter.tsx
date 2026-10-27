@@ -69,7 +69,7 @@ function ActivityRow({ event }: { event: AgentActivityEvent }) {
   };
 
   return (
-    <div className="group border-b border-white/[0.055] px-3 py-2.5 transition-colors hover:bg-white/[0.035]">
+    <div className="activity-row group px-3 py-2.5 transition-colors">
       <div className="flex items-start gap-3">
         <div
           className="mt-0.5 h-8 w-8 flex-shrink-0 rounded-md flex items-center justify-center"
@@ -172,7 +172,7 @@ export function AgentActivityCenter() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[84] bg-zinc-950/35 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[84] bg-black/15"
             onClick={() => setActivityCenterOpen(false)}
           />
           <motion.aside
@@ -182,10 +182,10 @@ export function AgentActivityCenter() {
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             className="workspace-glass-strong fixed bottom-3 right-3 top-14 z-[85] flex w-[min(440px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl"
           >
-            <div className="flex-shrink-0 border-b border-white/[0.065] px-4 py-3">
+            <div className="flex-shrink-0 border-b border-[var(--line-soft)] px-4 py-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white">Notifications</div>
+                  <div className="text-sm font-medium text-zinc-100">Notifications</div>
                   <div className="mt-0.5 text-xs text-zinc-400">
                     Only when a reply is finished
                   </div>

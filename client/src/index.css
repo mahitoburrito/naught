@@ -22,9 +22,9 @@
   --ink-soft: oklch(76% 0.009 255);
   --ink-muted: oklch(57% 0.01 255);
   --line-soft: oklch(70% 0.012 255 / 0.09);
-  --glass-surface: oklch(16% 0.008 255 / 0.18);
-  --glass-surface-strong: oklch(12% 0.007 255 / 0.26);
-  --glass-surface-hover: oklch(30% 0.012 255 / 0.2);
+  --glass-surface: var(--surface);
+  --glass-surface-strong: var(--surface);
+  --glass-surface-hover: var(--surface-hover);
   --glass-border: oklch(92% 0.006 255 / 0.09);
   --glass-highlight: oklch(98% 0.004 255 / 0.075);
   --glass-shadow: 0 18px 54px oklch(3% 0.005 255 / 0.16), 0 3px 12px oklch(3% 0.005 255 / 0.08);
@@ -45,7 +45,7 @@
   --code-bg: #17181a;
   --link: #85b7ff;
   --error: #f98080;
-  --glass-menu: oklch(13.5% 0.008 255 / 0.9);
+  --glass-menu: var(--surface);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -90,51 +90,26 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
-/* One shared material for floating workspace chrome. The native window owns
-   the blur; these translucent washes keep text readable over it. */
+/* Floating panels use one opaque, matte surface in either theme. The canvas
+   keeps its native background without reflecting through panel content. */
 .workspace-glass {
   position: relative;
-  border: 1px solid var(--glass-border);
-  background:
-    linear-gradient(180deg, var(--glass-highlight), transparent 38%),
-    var(--glass-surface);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 oklch(99% 0.003 255 / 0.055);
-  -webkit-backdrop-filter: blur(16px) saturate(132%);
-  backdrop-filter: blur(16px) saturate(132%);
 }
-
-.workspace-glass-strong {
+.workspace-glass,
+.workspace-glass-strong,
+.workspace-glass-menu,
+.command-palette-surface {
   border: 1px solid var(--glass-border);
-  background:
-    linear-gradient(180deg, oklch(99% 0.003 255 / 0.075), transparent 30%),
-    var(--glass-surface-strong);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 oklch(99% 0.003 255 / 0.05);
-  -webkit-backdrop-filter: blur(20px) saturate(128%);
-  backdrop-filter: blur(20px) saturate(128%);
+  background: var(--surface);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .workspace-glass-segment {
   border: 1px solid oklch(96% 0.004 255 / 0.06);
   background: var(--focus-charcoal-deep);
-  box-shadow: inset 0 1px 0 oklch(98% 0.004 255 / 0.035);
-}
-
-.workspace-glass-menu {
-  border: 1px solid var(--glass-border);
-  background: var(--glass-menu);
-  box-shadow: 0 22px 60px oklch(3% 0.005 255 / 0.34), inset 0 1px 0 oklch(98% 0.004 255 / 0.05);
-  -webkit-backdrop-filter: blur(26px) saturate(125%);
-  backdrop-filter: blur(26px) saturate(125%);
-}
-
-/* Cmd+K needs stronger contrast than the passive canvas chrome. It keeps the
-   native color reflection, but the page below no longer competes with text. */
-.command-palette-surface {
-  background:
-    linear-gradient(180deg, oklch(98% 0.004 255 / 0.055), transparent 28%),
-    var(--glass-menu);
-  -webkit-backdrop-filter: blur(24px) saturate(120%);
-  backdrop-filter: blur(24px) saturate(120%);
+  box-shadow: none;
 }
 
 .workspace-icon-button {
@@ -521,8 +496,8 @@ select:focus-visible {
   --surface: #fff; --surface-hover: #f1f1f3; --surface-active: #e8e8ec;
   --ink: #202124; --ink-soft: #44464c; --ink-muted: #666971;
   --line-soft: #e5e5e8; --line-strong: #c8c9ce;
-  --glass-surface: rgb(255 255 255 / .8); --glass-surface-strong: rgb(255 255 255 / .94);
-  --glass-surface-hover: rgb(20 20 30 / .055); --glass-border: rgb(30 30 40 / .12);
+  --glass-surface: var(--surface); --glass-surface-strong: var(--surface);
+  --glass-surface-hover: var(--surface-hover); --glass-border: rgb(30 30 40 / .12);
   --glass-highlight: rgb(255 255 255 / .7); --glass-menu: #fff;
   --glass-shadow: 0 12px 36px rgb(25 25 40 / .08), 0 2px 8px rgb(25 25 40 / .04);
   --focus-charcoal: #fff; --focus-charcoal-raised: #f5f5f6; --focus-charcoal-deep: #f7f7f8;
@@ -1180,3 +1155,24 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 }
 .workspace-shell-fullscreen .focus-toolbar { padding-left:12px; }
 .workspace-shell[data-view="research"] > div > div > .research-surface { left:48px; }
+
+/* Canvas has floating controls, not the reading frame used by Focus. */
+.workspace-shell[data-view="canvas"] .workspace-topbar,
+.workspace-shell[data-view="canvas"] .workspace-rail { background:transparent; border:0; box-shadow:none; }
+.workspace-shell[data-view="canvas"] .workspace-topbar-title { display:none; }
+.workspace-shell[data-view="canvas"] .canvas-atmosphere { inset:0; border:0; border-radius:0; }
+.workspace-shell[data-view="canvas"] .workspace-rail { pointer-events:none; }
+.workspace-shell[data-view="canvas"] .workspace-rail button { pointer-events:auto; }
+.workspace-shell[data-view="canvas"] .workspace-rail-divider { border-color:transparent; }
+.workspace-shell[data-view="canvas"] .workspace-rail-dot { box-shadow:none; }
+.workspace-shell[data-view="canvas"] .workspace-rail button[aria-current="page"] { background:transparent; color:var(--ink-soft); }
+.workspace-shell[data-view="canvas"] :is(.workspace-rail button, .workspace-view-switch, .pane-new-chat) { border-radius:9px; transition:background-color .15s, color .15s, box-shadow .15s, transform .15s; }
+.workspace-shell[data-view="canvas"] :is(.workspace-rail button, .workspace-view-switch, .pane-new-chat):is(:hover, :focus-visible):not(:disabled) { background:var(--surface); color:var(--ink); box-shadow:0 3px 10px #0002; transform:translateY(-1px); }
+.workspace-shell[data-view="canvas"] .workspace-rail button[data-active="true"] { background:var(--surface); color:var(--ink); }
+.workspace-shell[data-view="canvas"] :is(.workspace-rail button, .workspace-view-switch, .pane-new-chat):active:not(:disabled) { transform:translateY(0); }
+.workspace-shell[data-view="canvas"] .chat-list-panel { top:56px; left:56px; bottom:8px; border:1px solid var(--line-soft); border-radius:12px; background:var(--surface); box-shadow:var(--glass-shadow); padding-top:6px; }
+.activity-row { border-bottom:1px solid var(--line-soft); }
+.activity-row:hover { background:var(--surface-hover); }
+@media (prefers-reduced-motion:reduce) {
+  .workspace-shell[data-view="canvas"] :is(.workspace-rail button, .workspace-view-switch, .pane-new-chat):is(:hover, :focus-visible):not(:disabled) { transform:none; }
+}

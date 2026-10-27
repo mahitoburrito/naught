@@ -3,6 +3,8 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { FocusMode } from '../src/components/FocusMode';
 import { SessionListPanel } from '../src/components/SessionListPanel';
+import { Header } from '../src/components/Header';
+import { AgentActivityCenter } from '../src/components/AgentActivityCenter';
 import { useStore } from '../src/stores/useStore';
 import { useApplyColorScheme } from '../src/theme/useColorScheme';
 import '../src/index.css';
@@ -47,6 +49,17 @@ class SampleSocket { static OPEN=1; static CLOSED=3; readyState=0; onopen?:()=>v
 window.WebSocket=SampleSocket as unknown as typeof WebSocket;
 if(params.has('collapsed')) localStorage.setItem('pane-focus-sidebar','closed'); else localStorage.removeItem('pane-focus-sidebar');
 const sessions=titles.map((title,i)=>[String(i),{id:String(i),sessionId:String(i),agentId:i===0?agentId:i%2?'claude':'codex',agentName:i===0?agentName:i%2?'Claude Code':'Codex',customName:title,command:'codex',color:'#999',cwd:'/projects/probe',createdAt:'2026-10-26',lastActivityAt:1000-i,status:(working&&i===0)||i===2?'running':'idle'}] as const);
-useStore.setState({viewMode:'focus',focusedSessionIds:['0'],selectedNodeId:'0',sessions:new Map(sessions) as any,nodes:[],workspaceViews:{},pinnedSessionIds:['1','3'],sessionListGrouping:'recent',collapsedSessionGroups:[],sessionReadAt:{},agentActivityEvents:[],browserPanelOpen:false,appearanceMode:params.has('dark')?'dark':'light'});
-function Preview(){useApplyColorScheme();return <div className="workspace-shell relative flex h-screen w-screen flex-col overflow-hidden" data-view="focus" style={{background:'var(--app-chrome)'}}><div className="flex-1 relative min-h-0"><FocusMode/><SessionListPanel/></div></div>}
+useStore.setState({viewMode:params.has('canvas')?'canvas':'focus',focusedSessionIds:['0'],selectedNodeId:'0',sessions:new Map(sessions) as any,nodes:[],workspaceViews:{},pinnedSessionIds:['1','3'],sessionListGrouping:'recent',sessionListOpen:false,collapsedSessionGroups:[],sessionReadAt:{},agentActivityEvents:params.has('notifications') ? titles.slice(0,6).map((title,i)=>({id:`event-${i}`,nodeId:String(i),sessionId:String(i),agentId:'codex',agentName:'Codex',title,body:`${title} has finished`,status:'idle' as const,color:'#999',createdAt:Date.now()-i*3600000,repoPath:'/projects/probe'})) : [],activityCenterOpen:params.has('notifications'),browserPanelOpen:false,appearanceMode:params.has('dark')?'dark':'light'});
+function Preview(){
+ useApplyColorScheme();
+ const view = useStore(state=>state.viewMode);
+ return <div className="workspace-shell relative flex h-screen w-screen flex-col overflow-hidden" data-view={view} style={{background:view==='focus'?'var(--app-chrome)':'var(--workspace-bg)'}}>
+  {view!=='focus'&&<Header/>}
+  <div className="flex-1 relative min-h-0">
+   {view==='focus'?<FocusMode/>:<div className="canvas-atmosphere absolute inset-0"><div className="absolute rounded-lg border border-[var(--line-soft)] bg-[var(--surface)] p-4 text-sm" style={{left:"35%",top:"35%"}}>Refine the chat experience<div className="mt-1 text-xs text-zinc-500">Ready · Probe</div></div></div>}
+   <SessionListPanel/>
+  </div>
+  <AgentActivityCenter/>
+ </div>;
+}
 createRoot(document.getElementById('root')!).render(<Preview/>);
