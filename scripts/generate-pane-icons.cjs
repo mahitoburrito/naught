@@ -17,7 +17,7 @@ async function main() {
   ${mark.replace('<svg ', '<svg x="128" y="128" width="768" height="768" ')}
 </svg>\n`;
   fs.writeFileSync(path.join(root, 'resources/icon.svg'), icon);
-  fs.writeFileSync(path.join(root, 'client/public/favicon.svg'), mark.replace('>\n', '>\n  <style>@media (prefers-color-scheme: dark) { svg { fill: #f5f6f8; } }</style>\n') + '\n');
+  fs.writeFileSync(path.join(root, 'client/public/favicon.svg'), mark.replace('>\n', '>\n  <style>@media (prefers-color-scheme: dark) { svg { color: #f5f6f8; } }</style>\n') + '\n');
   const render = size => sharp(Buffer.from(icon)).resize(size, size).png().toBuffer();
   fs.writeFileSync(path.join(root, 'resources/icon.png'), await render(1024));
 
