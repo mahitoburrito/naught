@@ -159,8 +159,8 @@ export function SessionListPanel() {
       <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : "Chats"}</span><div>
         {!selectionMode && <button type="button" aria-label="Chat list options" onClick={event => openMenu(null, event.currentTarget)}><Codicon name="ellipsis" size={17} /></button>}
       </div></header>
-      {!selectionMode && <button type="button" className="chat-list-new" onClick={() => { closePanel(); openNewAgentDialog(); }}><Codicon name="edit" size={16} /><span>New chat</span><kbd>{newAgentShortcutLabel()}</kbd></button>}
-      <label className="chat-list-search"><Codicon name="search" size={14} /><input ref={searchRef} aria-label="Search chats" placeholder="Search chats" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); searchRef.current?.focus(); }}><Codicon name="close" size={12} /></button>}</label>
+      {!selectionMode && <button type="button" className="chat-list-new" onClick={() => { closePanel(); openNewAgentDialog(); }}><Codicon name="edit" size={14} /><span>New chat</span><kbd>{newAgentShortcutLabel()}</kbd></button>}
+      <label className="chat-list-search"><Codicon name="search" size={13} /><input ref={searchRef} aria-label="Search chats" placeholder="Search chats" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); searchRef.current?.focus(); }}><Codicon name="close" size={12} /></button>}</label>
       {selectionMode && <div className="chat-list-selection"><button type="button" onClick={() => setSelectedIds(new Set(filtered.map(entry => entry.nodeId)))}>Select all</button><button type="button" onClick={() => { setSelectionMode(false); setSelectedIds(new Set()); }}>Done</button></div>}
       <nav className="chat-list-scroll" aria-label="Chat history" onScroll={() => setMenu(null)}>
         {filtered.length === 0 && <p className="chat-list-empty">{query ? "No chats found." : "Your chats will appear here."}</p>}

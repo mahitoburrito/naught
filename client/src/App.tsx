@@ -603,7 +603,7 @@ function AppContent() {
           {/* Canvas area — shifts right when session list is open */}
           <div
             className="canvas-atmosphere absolute inset-0 transition-all duration-300"
-            style={{ left: sessionListOpen ? 308 : 48 }}
+            style={{ left: sessionListOpen ? "calc(var(--workspace-rail-width) + var(--chat-list-width))" : "var(--workspace-rail-width)" }}
           >
             <ReactFlow
               nodes={canvasNodes}
