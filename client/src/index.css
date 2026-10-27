@@ -912,3 +912,59 @@ select:focus-visible {
 .chat-command-details { margin-top:18px; }
 .chat-command-details summary { cursor:pointer; color:var(--ink-muted); font-size:12px; }
 @media (max-width:420px) { .chat-command-facts > div { grid-template-columns:90px 1fr; gap:10px; } }
+
+/* Focus follows the quiet chat reference. Keep Canvas typography unchanged. */
+@font-face {
+  font-family: "Pane Inter";
+  src: url("/fonts/inter/InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+.focus-glass-stage,
+body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-dialog, .pane-context-dialog) {
+  --font-ui: "Pane Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-ui);
+  font-optical-sizing: auto;
+  font-weight: 400;
+}
+.focus-glass-stage .pane-heading,
+.focus-glass-stage .pane-display,
+.focus-glass-stage .pane-chat-heading,
+.focus-glass-stage .pane-chat-identity strong {
+  font-weight: 500;
+  letter-spacing: -.015em;
+}
+.focus-glass-stage .chat-empty .pane-chat-heading {
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -.025em;
+}
+.focus-glass-stage .chat-message-markdown,
+.focus-glass-stage .chat-user-bubble,
+.focus-glass-stage .chat-composer textarea {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.65;
+  letter-spacing: normal;
+}
+.focus-glass-stage .chat-message-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 500;
+  letter-spacing: -.015em;
+}
+.focus-glass-stage .chat-composer {
+  border-radius: 20px;
+  padding: 12px 14px 10px;
+  box-shadow: 0 2px 12px #00000005;
+}
+.focus-glass-stage .chat-composer textarea { min-height: 38px; }
+.focus-glass-stage .chat-composer textarea::placeholder { opacity: .8; }
+.focus-glass-stage .chat-work-trigger { font-size: 12px; }
+.focus-glass-stage .chat-date { font-size: 11px; }
+.focus-glass-stage .pane-agent-state strong,
+.focus-glass-stage .chat-native-menu header strong,
+.focus-glass-stage .chat-native-options button strong { font-weight: 500; }
+/* Portaled menus are outside the stage but still belong to the Focus chat. */
+body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-dialog, .pane-context-dialog) strong {
+  font-weight: 500;
+}
