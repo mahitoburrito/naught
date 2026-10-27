@@ -503,3 +503,14 @@ it("starts sign-in from the sign-in button while keeping the user's chat draft",
  expect(screen.getByRole('region', { name: 'Codex commands' })).toBeTruthy();
  expect(screen.queryByTestId('live-command-terminal')).toBeNull();
 });
+
+it('keeps a generic attention screen from taking over the chat composer', async () => {
+ vi.mocked(fetch).mockResolvedValue({ ok:true, json:async () => ({ state:'ready', messages:[{id:'answer',role:'assistant',text:'Saved reply'}], control:{phase:'attention',title:'The agent needs attention',detail:'Open details to see what is waiting. Your draft is saved.',canSend:false,canStop:false,canResume:false} }) } as Response);
+ localStorage.setItem('openui-chat-draft:unknown-screen','Keep my next idea');
+ render(<SessionChat {...props} sessionId="unknown-screen" />); await flush();
+ expect(screen.queryByRole('region', {name:'Codex commands'})).toBeNull();
+ expect(screen.getByText('Saved reply')).toBeTruthy();
+ expect((screen.getByRole('textbox', {name:'Message Codex'}) as HTMLTextAreaElement).value).toBe('Keep my next idea');
+ expect(screen.getByRole('button', {name:'Open details'})).toBeTruthy();
+ expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
+});

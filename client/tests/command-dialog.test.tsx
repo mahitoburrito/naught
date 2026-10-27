@@ -120,3 +120,36 @@ it('renders in the conversation without a modal or trapping focus', async () => 
  expect(screen.getByRole('region', { name:'Codex question' })).toBeTruthy();
  expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
 });
+
+it.each(['ready', 'working'])('never dumps terminal history into a generic %s panel', async phase => {
+ const close = vi.fn();
+ view = { ...view, text: 'Earlier answer\n❯ Next message\n✻ Percolating… (4s · 50 tokens)', control: { ...ready, phase } };
+ const { container } = render(<CommandDialog sessionId="test" command="Command" agentName="Claude Code" color="blue" cwd="/tmp" onClose={close} />);
+ await flush();
+ expect(close).toHaveBeenCalled();
+ expect(container.textContent).toBe('');
+ expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
+});
+it('returns to chat when a question finishes outside this form', async () => {
+ const close = vi.fn(); view = question();
+ render(<CommandDialog sessionId="test" command="/model" agentName="Codex" color="blue" cwd="/tmp" onClose={close} />); await flush();
+ expect(screen.getByRole('radio', { name:'Focus' })).toBeTruthy();
+ view = { ...view, control: ready, options: [], canReply: false, text: 'Old terminal output' };
+ await act(async () => { await vi.advanceTimersByTimeAsync(710); });
+ expect(close).toHaveBeenCalled();
+ expect(screen.queryByText('Old terminal output')).toBeNull();
+});
+it('keeps an unknown screen behind details while retaining full output for inspection', async () => {
+ view = { ...view, control: { ...ready, phase:'attention', canSend:false, title:'The agent needs attention' }, text:'Unrecognized terminal output' };
+ render(<CommandDialog sessionId="test" command="Command" agentName="Claude Code" color="blue" cwd="/tmp" onClose={vi.fn()} />); await flush();
+ expect(screen.getByText('Unrecognized terminal output').closest('details')?.open).toBe(false);
+ expect(screen.getByText('Show agent output')).toBeTruthy();
+ expect(screen.queryByText('Agent details')).toBeNull();
+});
+it('keeps an unrecognized approval warning visible until the user acts', async () => {
+ view = { ...view, control: { ...ready, phase:'attention', canSend:false, title:'The agent needs your choice' }, text:'This action permanently deletes a file.' };
+ const close = vi.fn();
+ render(<CommandDialog sessionId="test" command="Command" agentName="Claude Code" color="blue" cwd="/tmp" onClose={close} />); await flush();
+ expect(screen.getByText('This action permanently deletes a file.').closest('details')).toBeNull();
+ expect(close).not.toHaveBeenCalled();
+});

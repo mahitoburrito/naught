@@ -30,6 +30,7 @@ export function CommandDialog({ sessionId, command, agentName, color, cwd, onClo
   const generation = useRef(0);
   const alive = useRef(true);
   const initializedSearch = useRef(false);
+  const hadQuestion = useRef(false);
   const nodeId = useStore(state => [...state.sessions.entries()].find(([, session]) => session.sessionId === sessionId)?.[0] || sessionId);
   const base = `/api/sessions/${encodeURIComponent(sessionId)}`;
   const refresh = async (name = activeCommand) => {
@@ -88,11 +89,18 @@ export function CommandDialog({ sessionId, command, agentName, color, cwd, onClo
     (menu?.options || view?.options || []).map(({ selected: _selected, ...option }) => { const { checked: _checked, ...stable } = option as AnswerOption; return stable; })]);
   const waiting = busy || submitted === formKey;
   const hasQuestion = Boolean(menu || view?.options?.length || view?.canReply || view?.review);
-  useEffect(() => {
-    if (!submitted || !view || hasQuestion || view.browsing || !["ready", "working"].includes(view.control.phase)) return;
-    onClose();
-  }, [submitted, view?.control.phase, hasQuestion, view?.browsing]);
-  const title = menu?.title || (view?.browsing ? "Commands" : hasQuestion ? "Your answer" : activeCommand === "Command" ? "Agent details" : activeCommand.split(/\s/)[0]);
+  useEffect(() => { if (hasQuestion) hadQuestion.current = true; }, [hasQuestion]);
+  // Attention panels belong only to a live question. Once work resumes, return
+  // to the transcript even if it was answered in the native/Advanced view.
+  // Explicit read-only results such as /status stay open for the user to read.
+  const returnToChat = !advanced && !!view && !hasQuestion && !view.browsing
+    && (view.control.phase === "working" || (view.control.phase === "ready"
+      && (activeCommand === "Command" || !!submitted || hadQuestion.current)));
+  useEffect(() => { if (returnToChat) onClose(); }, [returnToChat]);
+  const unrecognized = activeCommand === "Command" && !hasQuestion && !view?.browsing
+    && view?.control.title === "The agent needs attention";
+  const title = menu?.title || (view?.browsing ? "Commands" : hasQuestion ? "Your answer" : activeCommand === "Command" ? view?.control.title || "Checking agent…" : activeCommand.split(/\s/)[0]);
+  if (returnToChat) return null;
   return <section ref={panel} className="chat-command-panel" aria-label={`${agentName} ${hasQuestion ? "question" : "commands"}`} onKeyDown={event => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
     <header><span><Codicon name={hasQuestion ? "comment-discussion" : "symbol-event"} size={15} /><strong>{title}</strong><small>{agentName}</small></span><button type="button" aria-label="Hide question or command" onClick={onClose}><Codicon name="close" size={18} /></button></header>
     {advanced ? <div className="chat-command-terminal"><Terminal sessionId={sessionId} nodeId={nodeId} color={color} cwd={cwd} autoFocus restoreOnUnmount /></div> : <div className="chat-command-content" aria-busy={busy}>
@@ -112,7 +120,10 @@ export function CommandDialog({ sessionId, command, agentName, color, cwd, onClo
         {!view.review && (!!view.options?.length || view.canReply) ? <QuestionForm key={formKey} question={view.question || view.text} options={view.options || []}
           canWrite={view.canReply || (!!view.inputMode)} multiple={view.multiSelect} secret={/password|secret|token/i.test(view.text)} busy={waiting} progress={view.progress}
           onSubmit={answer => void act({ action: answer.text ? view.options?.length ? "answer" : "reply" : "option", ...answer })} />
-          : <CommandResult command={activeCommand} text={(view.review ? view.question : view.text) || (view.control.phase === "working" ? "Working… You can return to chat." : "Done. You can return to chat.")} />}
+          : unrecognized ? <>
+            <p className="chat-command-note">{agentName} needs a check. Your conversation and draft are saved.</p>
+            <details className="chat-command-details"><summary>Show agent output</summary><CommandResult command={activeCommand} text={view.text} /></details>
+          </> : <CommandResult command={activeCommand} text={(view.review ? view.question : view.text) || "Done. You can return to chat."} />}
         {view.review && <div className="chat-question-submit"><button type="button" disabled={waiting} onClick={() => void act({ action: "option", optionId: view.options?.find(option => option.label === "Submit answers")?.id })}>Submit answers</button></div>}
         {submitted === formKey && <p className="chat-command-note" role="status">Answer sent. Waiting for the agent…</p>}
         {!hasQuestion && view.control.phase === "attention" && <p className="chat-command-note">This screen needs the agent’s full controls. <button type="button" onClick={() => setAdvanced(true)}>Open full controls</button></p>}

@@ -74,7 +74,7 @@ function SessionConversation({
   const [contextOpen, setContextOpen] = useState(false);
   const [commandDialog, setCommandDialog] = useState<string | null>(null);
   const [dismissedAttention, setDismissedAttention] = useState("");
-  const attentionKey = transport.control?.phase === "attention" && transport.control.title !== "Sign in to continue" ? JSON.stringify([transport.control.title, transport.control.detail, transport.control.menu?.kind, transport.control.menu?.title]) : "";
+  const attentionKey = transport.control?.phase === "attention" && !["Sign in to continue", "The agent needs attention"].includes(transport.control.title) ? JSON.stringify([transport.control.title, transport.control.detail, transport.control.menu?.kind, transport.control.menu?.title]) : "";
   // Reading a question never sends input or changes permissions. Keep it in its own chat.
   useEffect(() => {
     if (!sharedAccount && attentionKey && attentionKey !== dismissedAttention && commandDialog === null) setCommandDialog("Command");

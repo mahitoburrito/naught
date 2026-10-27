@@ -8,17 +8,27 @@ import { useApplyColorScheme } from '../src/theme/useColorScheme';
 import '../src/index.css';
 import '@vscode/codicons/dist/codicon.css';
 const params = new URLSearchParams(location.search);
+const working = params.has('working');
+const agentId = params.has('claude') ? 'claude' : 'codex';
+const agentName = agentId === 'claude' ? 'Claude Code' : 'Codex';
 const ready = { phase:'ready', title:'Ready', detail:'', canSend:true, canStop:false, canResume:false };
 let question = params.has('question');
-const control = () => question ? { ...ready, phase:'attention', title:'The agent needs your answer', canSend:false } : ready;
+const control = () => question ? { ...ready, phase:'attention', title:'The agent needs your answer', canSend:false } : working ? { ...ready, phase:'working', title:'Working', canSend:false, canStop:true } : ready;
 const titles = ['Refine the chat experience', 'Review the launch plan', 'Fix the connection spinner', 'Design the project sidebar', 'Check model settings', 'Build the onboarding flow', 'Find the latest design notes', 'Review the landing page', 'Plan the next release', 'Add keyboard shortcuts', 'Improve file previews', 'Read the customer feedback', 'Compare the two layouts', 'Clean up old sessions', 'Test the new composer', 'Prepare a product update'];
 const messages:any[] = [
- { id:'system', role:'system', startup:{ agentName:'Codex', model:'GPT-6 Astra', effort:'High', permissionMode:'on-request', cwd:'/projects/probe',notices:[] } },
+ { id:'system', role:'system', startup:{ agentName, model:agentId === 'claude' ? 'Opus' : 'GPT-6 Astra', effort:'High', permissionMode:'on-request', cwd:'/projects/probe',notices:[] } },
  { id:'user',role:'user',text:'Keep the chat simple. I want to find a conversation, read the replies, and answer questions in the same place.' },
  { id:'assistant',role:'assistant',text:'I’ll keep the chat list on the left and the conversation in the center. Commands and questions will stay next to the message box.\n\nYour drafts will stay saved when you switch chats.' },
  { id:'tool',role:'tool',toolName:'Read',toolSummary:'Review the chat components',toolStatus:'complete',toolOutput:'Read the current chat layout.' },
  { id:'assistant2',role:'assistant',text:question ? 'One small choice before I continue:' : 'The layout is ready. Pick a chat from the list, or type **/** to see the available commands.' }
 ];
+if (working) {
+ const turn = {id:'work-preview',startedAt:new Date(Date.now()-4000).toISOString(),status:'working'};
+ messages.splice(1,messages.length-1,
+  {id:'request',role:'user',text:'Check the chat layout and keep the commands out of the way.',turn},
+  {id:'progress',role:'assistant',text:'I’m checking the chat layout. Replies will stay here, with the work tucked below one small line.',turn},
+  {id:'command',role:'tool',toolName:'Bash',toolSummary:'Running a command',toolStatus:'running',toolInput:'npm run check',turn});
+}
 if (params.has('history')) {
  messages.splice(1, messages.length - 1, ...Array.from({length:36}, (_,i) => {
   const turn = {id:`sample-${i}`,status:'complete',durationMs:3200 + i * 1000};
@@ -30,13 +40,13 @@ window.fetch = async (input,init) => {
  const url = String(input);
  if (url.includes('/command-action')) { question=false; messages.push({id:'answer',role:'assistant',text:'Got it. Canvas will stay the main view.'}); return new Response(JSON.stringify({success:true})); }
  if (url.includes('/command-view')) return new Response(JSON.stringify({version:'sample',control:control(),text:'Which view should open first?',question:'Which view should open first?',options:question?[{id:'1',label:'Canvas',description:'See all your chats together.'},{id:'2',label:'Focus',description:'Read one conversation at a time.'},{id:'3',label:'Other',input:true}]:[],inputMode:question?'inline':undefined,commands:[],browsing:false,query:'',canReply:false,canBack:question,progress:{current:1,total:1}}));
- if (url.includes('/messages')) return new Response(JSON.stringify({state:'ready',messages,working:false,control:control()}));
+ if (url.includes('/messages')) return new Response(JSON.stringify({state:'ready',messages,working,control:control()}));
  return new Response('{}',{status:404});
 };
 class SampleSocket { static OPEN=1; static CLOSED=3; readyState=0; onopen?:()=>void; onclose?:()=>void; constructor(){setTimeout(()=>{this.readyState=1;this.onopen?.()},25)} close(){this.readyState=3;this.onclose?.()} send(){} }
 window.WebSocket=SampleSocket as unknown as typeof WebSocket;
 if(params.has('collapsed')) localStorage.setItem('pane-focus-sidebar','closed'); else localStorage.removeItem('pane-focus-sidebar');
-const sessions=titles.map((title,i)=>[String(i),{id:String(i),sessionId:String(i),agentId:i%2?'claude':'codex',agentName:i%2?'Claude Code':'Codex',customName:title,command:'codex',color:'#999',cwd:'/projects/probe',createdAt:'2026-10-26',lastActivityAt:1000-i,status:i===2?'running':'idle'}] as const);
+const sessions=titles.map((title,i)=>[String(i),{id:String(i),sessionId:String(i),agentId:i===0?agentId:i%2?'claude':'codex',agentName:i===0?agentName:i%2?'Claude Code':'Codex',customName:title,command:'codex',color:'#999',cwd:'/projects/probe',createdAt:'2026-10-26',lastActivityAt:1000-i,status:(working&&i===0)||i===2?'running':'idle'}] as const);
 useStore.setState({viewMode:'focus',focusedSessionIds:['0'],selectedNodeId:'0',sessions:new Map(sessions) as any,nodes:[],workspaceViews:{},pinnedSessionIds:['1','3'],sessionListGrouping:'recent',collapsedSessionGroups:[],sessionReadAt:{},agentActivityEvents:[],browserPanelOpen:false,appearanceMode:params.has('dark')?'dark':'light'});
 function Preview(){useApplyColorScheme();return <div className="workspace-shell relative flex h-screen w-screen flex-col overflow-hidden" data-view="focus" style={{background:'var(--app-chrome)'}}><div className="flex-1 relative min-h-0"><FocusMode/><SessionListPanel/></div></div>}
 createRoot(document.getElementById('root')!).render(<Preview/>);
