@@ -9,6 +9,7 @@ import { ResizableSplit } from "./ResizableSplit";
 import { SessionChat } from "./SessionChat";
 import { Terminal } from "./Terminal";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
+import { PaneMark } from "./PaneMark";
 
 const statusConfig: Record<AgentStatus, { label: string; color: string }> = {
   creating: { label: "Creating…", color: "#818CF8" },
@@ -264,6 +265,7 @@ export function FocusMode() {
     >
       <header className="focus-toolbar titlebar-drag">
         <div className="pane-chat-identity">
+          <PaneMark />
           <strong>{focusedSessions.length > 1 ? `${focusedSessions.length} chats` : focusedSessions[0].session!.agentName}</strong>
           <span>{(focusedSessions.find(entry => entry.nodeId === activePane) || focusedSessions[0]).session!.cwd?.split(/[\\/]/).filter(Boolean).pop()}</span>
         </div>

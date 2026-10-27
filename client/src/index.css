@@ -676,11 +676,13 @@ select:focus-visible {
 .focus-pane-split .focus-pane-terminal { border-top:1px solid var(--line-strong); }
 
 
-/* Pane uses the Mac system face. Only titles use the heavy display weight. */
-.pane-wordmark { font-family: var(--font-ui); font-size: 19px; font-weight: 800; letter-spacing: -.055em; color: var(--ink); margin-right: 8px; }
-.pane-heading, .pane-display, .pane-chat-heading { font-family: var(--font-ui); font-weight: 800; letter-spacing: -.035em; color: var(--ink); }
+/* Pane uses the Mac system face with quiet, semibold titles. */
+.pane-mark { display: inline-block; flex: 0 0 auto; width: 24px; height: 24px; background: currentColor; mask: url("/pane-mark.svg") center / contain no-repeat; -webkit-mask: url("/pane-mark.svg") center / contain no-repeat; }
+.pane-chat-identity > .pane-mark { width: 22px; height: 22px; color: var(--ink); }
+.pane-wordmark { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-ui); font-size: 19px; font-weight: 600; letter-spacing: -.035em; color: var(--ink); margin-right: 8px; }
+.pane-heading, .pane-display, .pane-chat-heading { font-family: var(--font-ui); font-weight: 600; letter-spacing: -.035em; color: var(--ink); }
 .pane-welcome { width: min(520px, calc(100vw - 64px)); padding: 32px; }
-.pane-eyebrow { display: block; margin-bottom: 18px; color: var(--ink-muted); font-size: 11px; font-weight: 700; letter-spacing: .18em; }
+.pane-eyebrow { display: block; margin-bottom: 18px; color: var(--ink-muted); font-size: 11px; font-weight: 600; letter-spacing: .18em; }
 .pane-display { margin: 0; font-size: clamp(26px, 3.2vw, 38px); line-height: 1.13; }
 .pane-welcome-copy { margin: 15px 0 28px; font-size: 14px; line-height: 1.6; font-weight: 400; color: var(--ink-soft); }
 .pane-agent-choices { display: flex; justify-content: center; gap: 12px; }
@@ -716,7 +718,7 @@ select:focus-visible {
 .pane-context-dialog { position: fixed; inset: 0; width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; margin: auto; padding: 22px; border: 1px solid #8885; border-radius: 14px; color: var(--ink); background: var(--focus-charcoal, #202024); box-shadow: 0 20px 80px #0007; font: 13px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; }
 .pane-context-dialog::backdrop { background: #0008; }
 .pane-context-dialog header, .pane-context-dialog footer, .pane-context-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.pane-context-dialog header strong { font-size: 19px; font-weight: 800; }
+.pane-context-dialog header strong { font-size: 19px; font-weight: 600; }
 .pane-context-dialog p, .pane-context-dialog small, .pane-context-dialog footer span, .pane-context-actions span { color: var(--ink-soft); }
 .pane-context-dialog input:not([hidden]), .pane-context-dialog textarea { display: block; width: 100%; margin: 12px 0; padding: 9px; border: 1px solid #8885; border-radius: 7px; background: #8881; color: inherit; }
 .pane-context-dialog textarea { min-height: 100px; resize: vertical; }
@@ -789,7 +791,7 @@ select:focus-visible {
 .chat-command-dialog::backdrop { background:#0005; backdrop-filter:blur(5px); }
 .chat-command-dialog header { display:flex; justify-content:space-between; align-items:center; padding:18px 22px; border-bottom:1px solid var(--line-soft); }
 .chat-command-dialog header span { display:flex; align-items:baseline; gap:12px; }
-.chat-command-dialog header strong { font-size:17px; font-weight:800; }
+.chat-command-dialog header strong { font-size:17px; font-weight:600; }
 .chat-command-dialog header small { color:var(--ink-muted); font-size:12px; }
 .chat-command-dialog button { padding:7px 10px; border-radius:8px; font-size:12px; }
 .chat-command-dialog button:hover { background:var(--surface-hover); }
@@ -812,8 +814,8 @@ select:focus-visible {
 
 /* Quiet chat chrome. The terminal is an explicit workspace choice. */
 .focus-toolbar { height:54px; flex-basis:54px; padding-right:20px; gap:20px; }
-.pane-chat-identity { flex:1; min-width:0; display:flex; align-items:baseline; gap:10px; }
-.pane-chat-identity strong { font-size:14px; font-weight:650; letter-spacing:-.02em; color:var(--ink); }
+.pane-chat-identity { flex:1; min-width:0; display:flex; align-items:center; gap:10px; }
+.pane-chat-identity strong { font-size:14px; font-weight:600; letter-spacing:-.02em; color:var(--ink); }
 .pane-chat-identity > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--ink-muted); }
 .focus-toolbar-tools { height:auto; gap:5px; padding:0; border:0; background:transparent; overflow:visible; }
 .focus-toolbar-tools .workspace-icon-button { height:30px; width:30px; border-radius:8px; }
@@ -830,7 +832,7 @@ select:focus-visible {
 .chat-conversation[data-empty="true"] .chat-scroll { flex:0 1 auto; padding-top:24px; padding-bottom:16px; }
 .chat-empty { padding:16px 0 0; }
 .chat-empty-agent { display:none; }
-.chat-empty .pane-chat-heading { font-size:29px; font-weight:750; letter-spacing:-.045em; margin:0; }
+.chat-empty .pane-chat-heading { font-size:29px; font-weight:600; letter-spacing:-.045em; margin:0; }
 .chat-empty p { font-size:13px; margin:10px 0 0; color:var(--ink-muted); }
 .chat-composer { border-radius:22px; padding:15px 14px 11px; box-shadow:0 5px 28px #00000005, 0 1px 4px #00000006; }
 .chat-composer:focus-within { border-color:var(--line-strong); }
