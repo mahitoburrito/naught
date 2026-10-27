@@ -72,6 +72,13 @@ function SessionConversation({
   const fileInput = useRef<HTMLInputElement>(null);
   const [contextOpen, setContextOpen] = useState(false);
   const [commandDialog, setCommandDialog] = useState<string | null>(null);
+  const [dismissedAttention, setDismissedAttention] = useState("");
+  const attentionKey = transport.control?.phase === "attention" && transport.control.title !== "Sign in to continue" ? JSON.stringify([transport.control.title, transport.control.detail, transport.control.menu?.kind, transport.control.menu?.title]) : "";
+  // Reading a question never sends input or changes permissions. Keep it in its own chat.
+  useEffect(() => {
+    if (!sharedAccount && attentionKey && attentionKey !== dismissedAttention && commandDialog === null) setCommandDialog("Command");
+    if (!attentionKey) setDismissedAttention("");
+  }, [attentionKey, dismissedAttention, commandDialog, sharedAccount]);
   const [dragging, setDragging] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ name: string; url: string } | null>(null);
   const { messages, pending: optimisticMessages, state: chatState, connected, working: transcriptWorking, startupPrompt, error: sendError } = transport;
@@ -125,6 +132,7 @@ function SessionConversation({
       if (followingRef.current) jumpToLatest();
     });
     observer.observe(content);
+    if (scrollRef.current) observer.observe(scrollRef.current);
     return () => observer.disconnect();
   }, []);
 
@@ -277,8 +285,9 @@ function SessionConversation({
       <div className="chat-composer-region">
       {transport.goal && !transport.accessEnded && <GoalProgress goal={transport.goal} fresh={connected && chatState === "ready" && transport.goalState === "live"} working={transcriptWorking === true} />}
       {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
-      {!sharedAccount && <AgentConnection sessionId={sessionId} control={transport.control} onRefresh={transport.retry} onContinue={() => { if (transport.control?.title === "Sign in to continue" && transport.control.canSend) transport.send("/login", [], () => setCommandDialog("/login")); else setCommandDialog("Command"); }} />}
-      <form onSubmit={send} className="chat-composer-wrap"
+      {!sharedAccount && commandDialog === null && <AgentConnection sessionId={sessionId} control={transport.control} onRefresh={transport.retry} onContinue={() => { if (transport.control?.title === "Sign in to continue" && transport.control.canSend) transport.send("/login", [], () => setCommandDialog("/login")); else setCommandDialog("Command"); }} />}
+      {commandDialog !== null && <CommandDialog sessionId={sessionId} command={commandDialog} agentName={agentName} color={agentColor} cwd={directory} onClose={() => { setDismissedAttention(attentionKey); setCommandDialog(null); transport.retry(); }} />}
+      <form hidden={commandDialog !== null} onSubmit={send} className="chat-composer-wrap"
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
         onDrop={(event) => { event.preventDefault(); setDragging(false); images.add(Array.from(event.dataTransfer.files)); }}>
@@ -320,7 +329,6 @@ function SessionConversation({
       </form>
       </div>
       {contextOpen && <ChatContextPicker sessionId={sessionId} onAttach={file => images.add([file])} onClose={() => setContextOpen(false)} />}
-      {commandDialog !== null && <CommandDialog sessionId={sessionId} command={commandDialog} agentName={agentName} color={agentColor} cwd={directory} onClose={() => { setCommandDialog(null); transport.retry(); }} />}
       {previewImage && <ImagePreview image={previewImage} onClose={() => setPreviewImage(null)} />}
     </section>
   );

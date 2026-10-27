@@ -264,10 +264,11 @@ export function FocusMode() {
     >
       <header className="focus-toolbar titlebar-drag">
         <div className="pane-chat-identity">
-          <strong>{focusedSessions.length > 1 ? `${focusedSessions.length} chats` : focusedSessions[0].session!.agentName}</strong>
+          <strong>{focusedSessions.length > 1 ? `${focusedSessions.length} chats` : (focusedSessions[0].session!.customName || focusedSessions[0].session!.agentName)}</strong>
           <span>{(focusedSessions.find(entry => entry.nodeId === activePane) || focusedSessions[0]).session!.cwd?.split(/[\\/]/).filter(Boolean).pop()}</span>
         </div>
         <nav className="focus-toolbar-tools titlebar-no-drag" aria-label="Focus tools">
+          <button type="button" className="pane-return-canvas" onClick={() => setViewMode("canvas")}><Codicon name="layout" size={15} /><span>Canvas</span></button>
           {focusedSessions.length === 1 && workspaceView !== "chat" && <WorkspaceIconButton icon="comment-discussion" label="Back to chat" onClick={() => setWorkspaceView("chat")} iconSize={16} />}
           {focusedSessions.length > 1 && <select aria-label="Chat layout" value={focusLayout} onChange={event => setFocusLayout(event.target.value as "columns" | "grid")} className="mx-1 rounded bg-surface px-2 py-1 text-[11px] text-zinc-300"><option value="columns">Side by side</option><option value="grid">Grid</option></select>}
           <details className="pane-workspace-menu" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>

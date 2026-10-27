@@ -8,6 +8,7 @@ function chat(id: string, name: string, at: number, status: AgentSession["status
 }
 const response = (ok = true) => ({ ok, json: async () => ok ? { success: true } : { error: "offline" } }) as Response;
 beforeEach(() => {
+  localStorage.clear();
   useStore.setState({ sessions: new Map([["a", chat("a", "Fix checkout spinner", 200)], ["b", chat("b", "Review launch video", 300, "disconnected")]]), nodes: [], viewMode: "canvas", sidebarOpen: false, sessionListOpen: true, selectedNodeId: null, focusedSessionIds: [], pinnedSessionIds: [], sessionListGrouping: "recent", collapsedSessionGroups: [], sessionReadAt: {}, agentActivityEvents: [], statusFilter: "all", deleteSelection: [] });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response()));
 });
@@ -77,7 +78,7 @@ describe("chat history", () => {
   });
   it("switches one Focus chat on click and opens another beside it only on request", () => {
     useStore.setState({ viewMode: "focus", focusedSessionIds: ["a"] }); render(<SessionListPanel />);
-    fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+    expect(screen.getByRole("complementary")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review launch video Offline" }));
     expect(useStore.getState().focusedSessionIds).toEqual(["b"]);
     expect(screen.getByRole("complementary")).toBeTruthy();
@@ -91,4 +92,26 @@ describe("chat history", () => {
     options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Delete chat…" }));
     expect(useStore.getState().deleteSelection).toEqual(["a"]); expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+it("remembers a collapsed Focus sidebar and keeps IDs out of its rows", () => {
+  useStore.setState({ viewMode:"focus", focusedSessionIds:["a"] });
+  const first = render(<SessionListPanel />);
+  fireEvent.click(screen.getByRole("button", { name:"Sessions" }));
+  first.unmount(); render(<SessionListPanel />);
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name:"Sessions" }));
+  fireEvent.doubleClick(screen.getByRole("button", { name:"Fix checkout spinner Ready" }));
+  expect((screen.getByRole("textbox", { name:"Chat title" }) as HTMLInputElement).value).toBe("Fix checkout spinner");
+});
+
+it("copies the stable chat ID only when asked", async () => {
+  const copy=vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:copy}});
+  render(<SessionListPanel />);
+  expect(copy).not.toHaveBeenCalled();
+  options("Review launch video");
+  fireEvent.click(screen.getByRole("menuitem",{name:"Copy chat ID"}));
+  await waitFor(()=>expect(screen.getByRole("status").textContent).toBe("Chat ID copied"));
+  expect(copy).toHaveBeenCalledWith("b");
 });

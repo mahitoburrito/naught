@@ -79,7 +79,7 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
   const permission = startup?.permissionMode;
   // An approval policy does not tell us whether the sandbox grants full access.
   const permissionLabel = ({ "on-request": "Ask when needed", "on-failure": "Ask on failure", "never": "No prompts", "untrusted": "Ask before running", "default": "Default permissions", "acceptEdits": "Allow edits", "plan": "Plan mode", "bypassPermissions": "Bypass permissions", "auto": "Automatic" } as Record<string, string>)[permission || ""] || permission || "Permissions";
-  const model = (startup?.model && !/[<>]/.test(startup.model) ? startup.model : "Model").replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|luna|terra)\b/gi, (_, name: string) => ` ${name[0].toUpperCase()}${name.slice(1)}`);
+  const model = (startup?.model && !/[<>]/.test(startup.model) ? startup.model : "Model").replace(/^claude-(opus|sonnet|haiku)-(\d+)-(\d+)$/i, (_, name: string, major: string, minor: string) => `${name[0].toUpperCase()}${name.slice(1)} ${major}.${minor}`).replace(/^gpt-/i, "GPT-").replace(/-(astra|sol|luna|terra)\b/gi, (_, name: string) => ` ${name[0].toUpperCase()}${name.slice(1)}`);
   const nativeMenu = control?.menu;
   return <div className="chat-inline-controls" onKeyDown={event => { if (event.key === "Escape") { setMenu(null); setModelsOpen(false); event.stopPropagation(); } }}>
     <div className="chat-composer-footer">
@@ -103,8 +103,8 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
       }}><Codicon name="export" size={14} />Export chat</button>
     </div>}
     {showCommands && <div className="pane-command-list chat-command-popover" aria-label="Agent commands">
+      {filtered.map(([label, cmd], index) => <button type="button" key={cmd} data-focused={index === selection ? "true" : undefined} ref={element => { if (index === selection) element?.scrollIntoView?.({ block: "nearest" }); }} onClick={() => chooseCommand(cmd)}><span><code>{cmd}</code><small>{label}</small></span></button>)}
       <button type="button" className="chat-all-commands" disabled={!canUseCommands} onClick={() => { setMenu(null); setDismissedDraft(draft); onNativeCommand("/"); }}><span>Browse all commands & skills</span><Codicon name="arrow-right" size={14} /></button>
-      {filtered.map(([label, cmd], index) => <button type="button" key={cmd} data-focused={index === selection ? "true" : undefined} ref={element => { if (index === selection) element?.scrollIntoView?.({ block: "nearest" }); }} onClick={() => chooseCommand(cmd)}><span>{label}</span><code>{cmd}</code></button>)}
       {!filtered.length && <small>Press Enter to run {draft}. The agent will show its result.</small>}
       <small>↑ ↓ choose · Tab completes · Enter runs</small></div>}
     {(error || commandError) && <p className="chat-send-error" role="alert">{error || commandError}</p>}

@@ -23,8 +23,22 @@ Follow the Codex/Claude sidebar references supplied on 2026-10-26: single-line t
 
 ## Questions and command choices
 
-Use one modal question form for Claude and Codex, opened by **Answer question** or a slash command. Keep the full warning and option descriptions. Options are radio cards or checkboxes; clicking them only changes the local draft. **Submit** (or Cmd/Ctrl+Enter) sends the answer. Show the custom answer field immediately when the native prompt supports one. Plain chat drafts and unknown screens must not become generic answer fields.
+Use one inline question panel for Claude and Codex, attached to the bottom of its conversation. Attention prompts open there automatically; sign-in stays explicit. A slash command uses the same panel. Never dim or lock the rest of the workspace for an agent question. Keep the full warning and option descriptions. Options are compact radio rows or checkboxes; clicking them only changes the local draft. **Submit** (or Cmd/Ctrl+Enter) sends the answer. Show the custom answer field immediately when the native prompt supports one. Plain chat drafts and unknown screens must not become generic answer fields.
 
 Claude's `Other` field supports typed answers alongside checkboxes; its separate native Submit row and final review are verified before acceptance. Codex's `None of the above` uses its notes editor, with native question progress. Every action checks the live screen version and verifies navigation, text entry, and the target prompt. Changed warnings stop submission. Completed questions return to chat; raw terminal controls are under Advanced.
 
 Validation: `npm --prefix client run test:chat`, `node --test scripts/test-agent-command-view.mjs scripts/test-agent-chat-control.mjs scripts/test-agent-menu.mjs`, and `ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron scripts/test-agent-question-answer.cjs`. The latter runs with temporary state and a simulated CLI; the installed Claude 2.1.311 adapter was also checked using sample single-choice, multi-choice, custom-text, and review prompts with no file/shell tools enabled. Codex form behavior follows the official request_user_input snapshots and is covered by isolated route checks. Unsupported terminal-only screens remain available through Advanced; this is not a claim of complete native feature parity.
+
+## Reference-backed chat shell (2026-10-26)
+
+The user's Codex/Claude screenshots are the visual baseline. These open-source implementations were read as behavioral references, without copying vendor source or swapping out Pane's live agent transport:
+
+- [LibreChat navigation](https://www.librechat.ai/docs/features/navigation): steady desktop navigation, pinned conversations, a single recent list, project grouping and actions under an ellipsis.
+- [Open WebUI ChatItem source](https://github.com/open-webui/open-webui/blob/main/src/lib/components/layout/Sidebar/ChatItem.svelte): title-first rows, subtle selection, hover/focus actions, stable chat IDs beneath presentation, double-click rename, small unread indicators.
+- [assistant-ui thread list](https://www.assistant-ui.com/elements/thread-list) and [question flow](https://www.assistant-ui.com/elements/question-flow): questions belong to their conversation, compact options, clear progress, and asynchronous submission that preserves input on failure.
+
+Focus's sidebar starts open on desktop and remembers closing it. Its scroll, search, pins, status dots and title edits remain in place while switching chats. IDs can be searched or copied from the row menu; never use them as visible chat titles. The top bar shows the conversation title and a direct return to Canvas. Canvas remains the startup view.
+
+The question panel replaces only that chat's composer temporarily; the composer stays mounted so drafts and attached files survive. Clicking a choice only selects it. Submit sends it. Hiding a panel does not answer or cancel it, and polling must not reopen a hidden question. Advanced still reveals unusual native screens on demand. Question fields never steal focus from another pane. Resize observation keeps the latest reply visible when the panel opens, while respecting a user who has scrolled up.
+
+`client/tests/chat-shell-preview.html?question` is an isolated synthetic preview; `?dark` checks dark appearance. It does not send to any real agent. Live behavior remains covered by the versioned question adapter tests.

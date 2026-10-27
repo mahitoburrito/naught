@@ -112,3 +112,11 @@ it('returns to chat after the agent accepts the final answer', async () => {
  await act(async () => { await vi.advanceTimersByTimeAsync(900); });
  expect(close).toHaveBeenCalled();
 });
+
+it('renders in the conversation without a modal or trapping focus', async () => {
+ view = question(); const { container } = show(); await flush();
+ expect(container.querySelector('.chat-command-panel')).toBeTruthy();
+ expect(document.querySelector('dialog')).toBeNull();
+ expect(screen.getByRole('region', { name:'Codex question' })).toBeTruthy();
+ expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
+});

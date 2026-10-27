@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Terminal } from "../Terminal";
 import { QuestionForm, type AnswerOption } from "./QuestionForm";
 import { CommandResult } from "./CommandResult";
@@ -19,7 +18,7 @@ type View = {
 export function CommandDialog({ sessionId, command, agentName, color, cwd, onClose }: {
   sessionId: string; command: string; agentName: string; color: string; cwd: string; onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const [view, setView] = useState<View>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,7 +45,7 @@ export function CommandDialog({ sessionId, command, agentName, color, cwd, onClo
   useEffect(() => {
     alive.current = true;
     const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.showModal();
+
     return () => { alive.current = false; generation.current++; if (previous?.isConnected) previous.focus(); };
   }, []);
   useEffect(() => {
@@ -94,8 +93,8 @@ export function CommandDialog({ sessionId, command, agentName, color, cwd, onClo
     onClose();
   }, [submitted, view?.control.phase, hasQuestion, view?.browsing]);
   const title = menu?.title || (view?.browsing ? "Commands" : hasQuestion ? "Your answer" : activeCommand === "Command" ? "Agent details" : activeCommand.split(/\s/)[0]);
-  return createPortal(<dialog ref={dialog} className="chat-command-dialog" aria-label={`${agentName} ${hasQuestion ? "question" : "commands"}`} onCancel={event => { event.preventDefault(); onClose(); }} onKeyDown={event => event.stopPropagation()}>
-    <header><span><strong>{title}</strong><small>{agentName}</small></span><button type="button" aria-label="Back to chat" onClick={onClose}><Codicon name="close" size={18} /></button></header>
+  return <section ref={panel} className="chat-command-panel" aria-label={`${agentName} ${hasQuestion ? "question" : "commands"}`} onKeyDown={event => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
+    <header><span><Codicon name={hasQuestion ? "comment-discussion" : "symbol-event"} size={15} /><strong>{title}</strong><small>{agentName}</small></span><button type="button" aria-label="Hide question or command" onClick={onClose}><Codicon name="close" size={18} /></button></header>
     {advanced ? <div className="chat-command-terminal"><Terminal sessionId={sessionId} nodeId={nodeId} color={color} cwd={cwd} autoFocus restoreOnUnmount /></div> : <div className="chat-command-content" aria-busy={busy}>
       {!view && !error && <p role="status">Loading…</p>}
       {menu ? <>
@@ -121,6 +120,6 @@ export function CommandDialog({ sessionId, command, agentName, color, cwd, onClo
       </>}
     </div>}
     {error && <p className="chat-command-error" role="alert">{error} <button type="button" onClick={() => { setError(""); void refresh().catch(error => setError(error.message)); }}>Retry</button></p>}
-    <footer><button type="button" className="chat-command-advanced" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>{advanced ? "Back to question" : "Advanced"}</button><button type="button" onClick={onClose}>Back to chat</button></footer>
-  </dialog>, document.body);
+    <footer><button type="button" className="chat-command-advanced" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>{advanced ? "Back to question" : "Advanced"}</button></footer>
+  </section>;
 }

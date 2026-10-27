@@ -20,6 +20,7 @@ const finished = () => response({ state: "ready", messages: [{ role: "assistant"
 async function flush() { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); }
 
 beforeEach(() => {
+  localStorage.removeItem("pane-focus-sidebar");
   vi.useFakeTimers();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(finished()));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -83,8 +84,7 @@ describe("open chats together", () => {
     render(<><SessionListPanel /><FocusMode /></>);
     const toggle = screen.getByRole("button", { name: "Sessions", exact: true });
     fireEvent.focus(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const panel = screen.getByRole("complementary", { name: "Sessions" });
     fireEvent.pointerLeave(toggle);
     fireEvent.pointerLeave(panel);
@@ -101,7 +101,6 @@ describe("open chats together", () => {
     useStore.setState({ sessions: new Map([["a", session("a", "disconnected")], ["b", session("b", "disconnected")]]), statusFilter: "running" });
     useStore.getState().openSessionsInFocus(["a"]);
     render(<><SessionListPanel /><FocusMode /></>);
-    fireEvent.click(screen.getByRole("button", { name: "Sessions", exact: true }));
     expect(screen.queryByText("No online sessions")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Chat b Offline" }));
     expect(useStore.getState().selectedNodeId).toBe("b");
@@ -113,7 +112,6 @@ describe("open chats together", () => {
     useStore.getState().openSessionsInFocus(["a"]);
     render(<SessionListPanel />);
     const toggle = screen.getByRole("button", { name: "Sessions", exact: true });
-    fireEvent.click(toggle);
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);

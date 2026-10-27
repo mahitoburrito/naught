@@ -332,11 +332,11 @@ it("choosing a command preserves an existing draft and does not send anything", 
   fireEvent.change(input, { target: { value: "My unfinished idea" } });
   fireEvent.click(screen.getByRole("button", { name: "Chat tools" }));
   fireEvent.click(screen.getByRole("button", { name: "Commands /" }));
-  fireEvent.click(screen.getByRole("button", { name: "Model & effort /model" }));
+  fireEvent.click(screen.getByRole("button", { name: "/model Model & effort" }));
   expect((input as HTMLTextAreaElement).value).toBe("My unfinished idea");
   expect(Socket.instances[0].sent).toHaveLength(0);
   fireEvent.change(input, { target: { value: "/mo" } });
-  fireEvent.click(screen.getByRole("button", { name: "Model & effort /model" }));
+  fireEvent.click(screen.getByRole("button", { name: "/model Model & effort" }));
   expect((input as HTMLTextAreaElement).value).toBe("/model ");
 });
 
@@ -377,12 +377,12 @@ it("keeps a rejected command draft and opens real command controls only after ac
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   act(() => socket.receive({ type: "chat-input-accepted", requestId: JSON.parse(socket.sent[1]).requestId }));
   expect((input as HTMLTextAreaElement).value).toBe("");
-  expect(screen.getByRole("dialog", { name: "Codex commands" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Codex commands" })).toBeTruthy();
   expect(screen.queryByTestId("live-command-terminal")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
   expect(screen.getByTestId("live-command-terminal").textContent).toBe("command-result");
   expect(screen.queryByText("Sent · syncing…")).toBeNull();
-  fireEvent.click(screen.getAllByRole("button", { name: "Back to chat" })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Hide question or command" })[0]);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(socket.sent).toHaveLength(2); // Closing never approves or cancels a CLI choice.
 });
@@ -398,7 +398,7 @@ it("opens the full installed command list without replacing an unfinished chat d
   expect(JSON.parse(socket.sent[0]).data).toBe("/");
   act(() => socket.receive({ type: "chat-input-accepted", requestId: JSON.parse(socket.sent[0]).requestId }));
   expect((input as HTMLTextAreaElement).value).toBe("Keep this draft");
-  expect(screen.getByRole("dialog", { name: "Codex commands" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Codex commands" })).toBeTruthy();
 });
 
 it("reloads the full chat after startup interrupts an ETag snapshot", async () => {
@@ -465,9 +465,11 @@ it("keeps model choices inside chat and sends a versioned choice", async () => {
   ] };
   vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [], commands: [], control: { phase: "attention", canSend: false, menu } }) } as Response);
   useStore.setState({ workspaceViews: { "model-test": "chat" } });
+  localStorage.setItem("openui-chat-draft:model-test", "Keep my thought");
   render(<SessionChat {...props} sessionId="model-test" />); await flush();
-  const input = screen.getByRole("textbox"); fireEvent.change(input, { target: { value: "Keep my thought" } });
-  fireEvent.click(screen.getByRole("button", { name: "Answer question" })); await flush();
+  const input = screen.getByLabelText("Message Codex");
+  expect(screen.getByRole("region", { name: "Codex question" })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("radio", { name: "GPT-6-Astra Frontier model." }));
   expect(vi.mocked(fetch).mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Submit" })); await flush();
@@ -475,6 +477,10 @@ it("keeps model choices inside chat and sends a versioned choice", async () => {
   expect(useStore.getState().workspaceViews["model-test"]).toBe("chat");
   expect((input as HTMLTextAreaElement).value).toBe("Keep my thought");
   expect(screen.queryByRole("button", { name: "Open agent" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name:"Hide question or command" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+  expect(screen.queryByRole("region", { name:"Codex question" })).toBeNull();
+  expect((screen.getByRole("textbox", { name:"Message Codex" }) as HTMLTextAreaElement).value).toBe("Keep my thought");
 });
 it("restores a draft after the browser session ends", async () => {
   const first = render(<SessionChat {...props} sessionId="saved-across-restart" />); await flush();
@@ -494,6 +500,6 @@ it("starts sign-in from the sign-in button while keeping the user's chat draft",
  expect((input as HTMLTextAreaElement).value).toBe('Keep my idea');
  expect(screen.queryByRole('dialog')).toBeNull();
  act(() => socket.receive({ type: 'chat-input-accepted', requestId: JSON.parse(socket.sent[0]).requestId }));
- expect(screen.getByRole('dialog')).toBeTruthy();
+ expect(screen.getByRole('region', { name: 'Codex commands' })).toBeTruthy();
  expect(screen.queryByTestId('live-command-terminal')).toBeNull();
 });
