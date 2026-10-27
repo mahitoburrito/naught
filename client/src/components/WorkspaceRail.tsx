@@ -1,5 +1,6 @@
+import { agentWorkingDirectory } from "../utils/agentLauncher";
 import type { RefObject } from "react";
-import { Bell, Globe, LayoutGrid, LineChart, MessagesSquare, Search, Users } from "lucide-react";
+import { Code2, Bell, Globe, LayoutGrid, LineChart, MessagesSquare, Search, Users } from "lucide-react";
 import { useStore } from "../stores/useStore";
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 
@@ -19,6 +20,7 @@ export function WorkspaceRail({ chatsOpen, toggleChats, searchChats, triggerRef 
     <button type="button" aria-label="Find a chat" title="Search chats" onClick={searchChats}><Search size={18} strokeWidth={1.6} /></button>
     <span className="workspace-rail-divider" />
     <button type="button" aria-label="Web preview" title="Web preview" data-active={store.browserPanelOpen} onClick={() => store.setBrowserPanelOpen(!store.browserPanelOpen)}><Globe size={18} strokeWidth={1.6} /></button>
+    <button type="button" aria-label="Code editor" title="Code editor · /editor" data-active={store.editorOpen} onClick={() => store.editorOpen ? store.setEditorOpen(false) : store.openEditor(agentWorkingDirectory())}><Code2 size={18} strokeWidth={1.6} /></button>
     <button type="button" aria-label="Agent activity" title="Agent activity" data-active={store.activityCenterOpen} onClick={() => store.setActivityCenterOpen(!store.activityCenterOpen)}><Bell size={18} strokeWidth={1.6} />{unread && <span className="workspace-rail-dot" />}</button>
     <div className="workspace-rail-bottom">
       <button type="button" aria-label="Model training" title="Model training" aria-current={store.viewMode === "research" ? "page" : undefined} onClick={() => { store.setSidebarOpen(false); store.setViewMode(store.viewMode === "research" ? "canvas" : "research"); }}><LineChart size={18} strokeWidth={1.6} /></button>

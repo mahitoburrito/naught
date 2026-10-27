@@ -1,3 +1,5 @@
+import { runPaneBrowser, validateBrowserAction } from "./services/paneBrowser";
+import { workspaceFileRoutes } from "./services/workspaceFiles";
 import { resizeAgentScreen } from "./services/agentChatControl";
 import { submitSessionChat, drainSessionChat } from "./services/chatSubmission";
 import { localChatBlocked } from "./services/localChatFence";
@@ -64,6 +66,21 @@ app.use("*", async (c, next) => {
   }
   await next();
 });
+app.route("/api/workspace-files", workspaceFileRoutes);
+app.get("/api/pane-browser", async c => {
+  try {return c.json(await runPaneBrowser({action:"status"}));} catch(error) {return c.json({error:(error as Error).message},503);}
+});
+app.post("/api/pane-browser", async c => {
+  try {
+    const raw=await c.req.text();if(raw.length>80000) throw new Error("Browser request too large.");
+    const input=validateBrowserAction(JSON.parse(raw));
+    const session=input.sessionId?sessions.get(input.sessionId):undefined;
+    if(input.sessionId && (!session || session.isRestored || session.pendingDelete)) throw new Error("This local agent session is not running.");
+    input.label=session ? `${session.agentName}${session.customName ? ` · ${session.customName}` : ""}` : "Local control";
+    return c.json(await runPaneBrowser(input));
+  } catch(error) {return c.json({error:(error as Error).message},400);}
+});
+
 let multiplayerRuntime: ReturnType<typeof startMultiplayer> | undefined;
 let nativeFileSync: NativeFileSync | undefined;
 let desktopConnections: DesktopConnections | undefined;

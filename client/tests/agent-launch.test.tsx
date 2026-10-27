@@ -13,7 +13,7 @@ const keyboard = (overrides = {}) => ({ key: "n", code: "KeyN", metaKey: true, c
 
 beforeEach(() => {
   Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
-  useStore.setState({ agents, sessions: new Map(), nodes: [], launchCwd: "/work/project", selectedNodeId: null,
+  useStore.setState({ agents, agentSetups:{}, lastChatAgent:"claude", recentWorkingDirectories:[], sessions: new Map(), nodes: [], launchCwd: "/work/project", selectedNodeId: null,
     launchingAgents: [], agentLaunchError: null, focusedSessionIds: [], workspaceViews: {}, viewMode: "canvas",
     addAgentModalOpen: false, newSessionModalOpen: false, commandPaletteOpen: false, newSessionForNodeId: null, deleteSelection: [] });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ sessionId: "real-session", cwd: "/work/project" })));
@@ -33,10 +33,10 @@ describe("quick agent chats", () => {
   });
 
   it("uses the current chat's project and keeps already-open chats", async () => {
-    const session = { id: "old", sessionId: "old-session", cwd: "/work/worktree", originalCwd: "/work/original" } as AgentSession;
+    const session = { id: "old", sessionId: "old-session", cwd: "/work/worktree", originalCwd: "/work/original", command:"claude", agentId:"claude" } as AgentSession;
     useStore.setState({ sessions: new Map([["old", session]]), selectedNodeId: "old", focusedSessionIds: ["old"] });
     const nodeId = await launchAgentChat("claude");
-    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]!.body)).cwd).toBe("/work/original");
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]!.body)).cwd).toBe("/work/worktree");
     expect(useStore.getState().focusedSessionIds).toEqual(["old", nodeId]);
   });
 

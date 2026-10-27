@@ -1,4 +1,4 @@
-// Integration test of our Electron browser IPC with an isolated, hidden window.
+// Integration test of our Electron browser IPC with an isolated test window.
 // It never loads the user's app state or starts an agent session.
 const { app, BrowserWindow, ipcMain } = require('electron');
 const assert = require('node:assert/strict');
@@ -12,6 +12,7 @@ app.setName('OpenUI browser check');
 const handlers = new Map();
 const originalHandle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (name, handler) => { handlers.set(name, handler); originalHandle(name, handler); };
+const {runPaneBrowser}=require("../dist/electron/server/services/paneBrowser.js");
 const { registerBrowserViewIpc, destroyBrowserView } = require('../dist/electron/electron/browserView.js');
 let server, window;
 async function run() {
@@ -19,13 +20,13 @@ async function run() {
   server = createServer((request, response) => {
     if (request.url === '/redirect') { response.writeHead(302, { Location: '/second' }); response.end(); return; }
     response.writeHead(200, { 'Content-Type': 'text/html' });
-    response.end(`<title>${request.url}</title><p>Browser test</p>`);
+    response.end(`<title>${request.url}</title><p>Browser test</p><input aria-label="Test field"><button onclick="this.textContent='Clicked successfully'">Test button</button>`);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  window = new BrowserWindow({ show: false, width: 900, height: 600 });
+  window = new BrowserWindow({ show: true, width: 900, height: 600 });
   const states = [];
-  window.webContents.send = (channel, state) => { if (channel === 'browser:state') states.push(state); };
+  window.webContents.send = (channel, state) => { if (channel === 'browser:state') states.push(state); if(channel==='browser:agent-open') void handlers.get('browser:open')({},state); };
   registerBrowserViewIpc(window);
   const call = (name, ...args) => handlers.get(`browser:${name}`)({ sender: window.webContents }, ...args);
   await call('setBounds', { x: 100, y: 50, width: 500, height: 400 });
@@ -39,6 +40,24 @@ async function run() {
   await until(() => states.at(-1).url === `${base}/first` && !states.at(-1).loading);
   await call('forward');
   await until(() => states.at(-1).url === `${base}/second` && !states.at(-1).loading);
+  await runPaneBrowser({action:'open',url:base+'/controls',label:'Test agent',sessionId:'test'});
+  await until(()=>!states.at(-1).loading);
+  let page=await runPaneBrowser({action:'read',label:'Test agent',sessionId:'test'});
+  if(!page.locked) {
+  const button=page.page.elements.find(e=>e.label==='Test button');assert.ok(button);console.log('Browser fixture viewport:',JSON.stringify({viewport:page.viewport,button}));
+  await runPaneBrowser({action:'click',x:button.x,y:button.y,sessionId:'test'});
+  await new Promise(resolve=>setTimeout(resolve,100));
+  page=await runPaneBrowser({action:'read',sessionId:'test'});assert.match(page.page.text,/Clicked successfully/);
+  const field=page.page.elements.find(e=>e.label==='Test field');
+  await runPaneBrowser({action:'click',x:field.x,y:field.y,sessionId:'test'});
+  await runPaneBrowser({action:'type',text:'Pane test',sessionId:'test'});
+  const native=window.contentView.children.find(child=>child.webContents);
+  assert.equal(await native.webContents.executeJavaScript('document.querySelector("input").value'),'Pane test');
+  console.log('Browser agent input passed: read, click, and type.');
+  const shot=await runPaneBrowser({action:'screenshot',sessionId:'test'});assert.ok(shot.png.length>100);
+  await assert.rejects(runPaneBrowser({action:'click',x:2,y:2,sessionId:'other'}),/Another agent/);
+  await call('hide');await assert.rejects(runPaneBrowser({action:'read',sessionId:'test'}),/closed or covered/);
+  } else console.log('SKIP browser input and screenshots: computer is locked. Open/read still verified.');
   const offline = createServer();
   await new Promise(resolve => offline.listen(0, '127.0.0.1', resolve));
   const offlinePort = offline.address().port;

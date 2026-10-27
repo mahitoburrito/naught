@@ -23,7 +23,7 @@ app.setPath("userData", existingUserData);
 app.setPath("sessionData", existingSessionData);
 
 function installPaneMenu() {
-  const startChat = (agent: "choose" | "claude" | "codex") => {
+  const startChat = (agent: "choose" | "claude" | "codex" | "again") => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.show();
     mainWindow.webContents.focus();
@@ -33,6 +33,7 @@ function installPaneMenu() {
     ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
     { label: "File", submenu: [
       { label: "New Agent…", accelerator: "CmdOrCtrl+N", click: () => startChat("choose") },
+      { label: "New Chat with Last Setup", accelerator: "CmdOrCtrl+Shift+N", click: () => startChat("again") },
       { label: "New Claude Code Chat", accelerator: "CmdOrCtrl+Shift+1", click: () => startChat("claude") },
       { label: "New Codex Chat", accelerator: "CmdOrCtrl+Shift+2", click: () => startChat("codex") },
       { type: "separator" }, { role: process.platform === "darwin" ? "close" : "quit" },
@@ -57,6 +58,9 @@ function loadDefaultConfig() {
   }
 }
 loadDefaultConfig();
+const paneBrowserMcp = app.isPackaged ? join(process.resourcesPath,"bin","pane-browser-mcp") : join(app.getAppPath(),"bin","pane-browser-mcp.cjs");
+if(existsSync(paneBrowserMcp)) process.env.PANE_BROWSER_MCP = paneBrowserMcp;
+
 
 let mainWindow: BrowserWindow | null = null;
 let serverPort = Number(process.env.PORT) || 6968;
@@ -144,7 +148,7 @@ function createWindow() {
 
   mainWindow.webContents.on("before-input-event", (event, input) => {
     const primary = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
-    const agentKey = !input.shift && input.key.toLowerCase() === "n"
+    const agentKey = input.key.toLowerCase() === "n"
       || input.shift && ["Digit1", "Digit2"].includes(input.code);
     if (input.type === "keyDown" && input.isAutoRepeat && primary && !input.alt && agentKey) event.preventDefault();
   });

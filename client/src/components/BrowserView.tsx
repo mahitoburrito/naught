@@ -50,6 +50,8 @@ interface NativeBrowserState {
   canGoForward: boolean;
   loading: boolean;
   error?: string;
+  owner?: string;
+  activity?: string;
 }
 
 interface ExternalBrowserHandoff {
@@ -210,6 +212,7 @@ export function BrowserView() {
 
   useEffect(() => {
     if (!isNativeBrowser || !window.electronAPI) return;
+    window.electronAPI.on("browser:agent-open", (url: string) => navigate(url));
     window.electronAPI.on("browser:open-requested", (url: string) => navigate(url));
     window.electronAPI.on("browser:close-requested", closeBrowser);
     window.electronAPI.on("browser:external-opened", (handoff: ExternalBrowserHandoff) => {
@@ -221,6 +224,7 @@ export function BrowserView() {
     });
     return () => {
       window.electronAPI?.removeAllListeners("browser:open-requested");
+      window.electronAPI?.removeAllListeners("browser:agent-open");
       window.electronAPI?.removeAllListeners("browser:close-requested");
       window.electronAPI?.removeAllListeners("browser:external-opened");
     };
@@ -482,6 +486,7 @@ export function BrowserView() {
         <div className="absolute left-[3px] top-1/2 h-12 w-[2px] -translate-y-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-zinc-400" />
       </div>
 
+      <div className="pane-browser-identity"><span>Pane browser</span><span title={nativeState.owner}>{nativeState.owner ? `${nativeState.owner} · ${nativeState.activity || "Ready"}` : "Your browser"}</span></div>
       {/* Top bar */}
       <div className="relative z-30 flex h-12 min-w-0 flex-shrink-0 items-center gap-1.5 border-b border-white/[0.065] bg-[var(--focus-charcoal)] px-2.5">
         <MicroButton

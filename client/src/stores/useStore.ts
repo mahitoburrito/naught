@@ -1,5 +1,6 @@
 import type { AppearanceMode } from "../theme/useColorScheme";
 import { create } from "zustand";
+import { cleanAgentSetup, type AgentSetup, type ChatAgentId } from "../utils/agentSetup";
 import { Node } from "@xyflow/react";
 import {
   DEFAULT_APPEARANCE,
@@ -156,6 +157,13 @@ interface AppState {
   setLaunchCwd: (cwd: string) => void;
   recentWorkingDirectories: string[];
   rememberWorkingDirectory: (cwd: string) => void;
+  agentSetups: Partial<Record<ChatAgentId, AgentSetup>>;
+  lastChatAgent: ChatAgentId;
+  rememberAgentSetup: (agent: ChatAgentId, setup: AgentSetup) => void;
+  editorRoot: string;
+  editorOpen: boolean;
+  openEditor: (root: string) => void;
+  setEditorOpen: (open: boolean) => void;
 
   // Agents
   agents: Agent[];
@@ -374,6 +382,8 @@ function loadPersistedUIState(): Partial<AppState> {
               )
               .slice(0, 5)
           : [],
+        agentSetups: { claude: cleanAgentSetup(parsed.agentSetups?.claude), codex: cleanAgentSetup(parsed.agentSetups?.codex) },
+        lastChatAgent: parsed.lastChatAgent === "codex" ? "codex" as const : "claude" as const,
       };
     }
   } catch {
@@ -398,6 +408,17 @@ const persisted = loadPersistedUIState();
 export const useStore = create<AppState>((set) => ({
   // Config
   launchCwd: "",
+  agentSetups: persisted.agentSetups ?? {},
+  lastChatAgent: persisted.lastChatAgent ?? "claude",
+  rememberAgentSetup: (agent, setup) => set(state => {
+    const next = { ...state.agentSetups[agent], ...cleanAgentSetup(setup) };
+    if (JSON.stringify(next) === JSON.stringify(state.agentSetups[agent])) return state;
+    return {agentSetups:{...state.agentSetups,[agent]:next}};
+  }),
+  editorRoot: "",
+  editorOpen: false,
+  openEditor: (root) => set({editorRoot:root,editorOpen:true,browserPanelOpen:false,browserPanelWidth:560}),
+  setEditorOpen: (open) => set({editorOpen:open}),
   setLaunchCwd: (cwd) => set({ launchCwd: cwd }),
   recentWorkingDirectories: persisted.recentWorkingDirectories ?? [],
   rememberWorkingDirectory: (cwd) =>
@@ -511,6 +532,7 @@ export const useStore = create<AppState>((set) => ({
   setViewMode: (mode) =>
     set((state) => ({
       viewMode: mode,
+      editorOpen: mode === "canvas" ? false : state.editorOpen,
       browserPanelOpen:
         mode === "focus" || mode === "research"
           ? state.browserPanelOpen
@@ -584,9 +606,10 @@ export const useStore = create<AppState>((set) => ({
     browserUrl: url,
     browserPanelOpen: true,
     browserAutoOpened: source === "chat-auto",
+    editorOpen: false,
   }),
   browserPanelOpen: (persisted.browserPanelOpen as boolean) ?? false,
-  setBrowserPanelOpen: (open) => set({ browserPanelOpen: open }),
+  setBrowserPanelOpen: (open) => set(state => ({ browserPanelOpen: open, editorOpen: open ? false : state.editorOpen })),
   browserPanelWidth: clampBrowserPanelWidth(persisted.browserPanelWidth),
   setBrowserPanelWidth: (width) => set({ browserPanelWidth: clampBrowserPanelWidth(width) }),
   browserAutoOpened: false,
@@ -737,6 +760,8 @@ useStore.subscribe((state) => {
         launchPromptTemplates: state.launchPromptTemplates.filter((template) => !template.builtIn),
         canvasLayoutSnapshots: state.canvasLayoutSnapshots,
         recentWorkingDirectories: state.recentWorkingDirectories,
+        agentSetups: state.agentSetups,
+        lastChatAgent: state.lastChatAgent,
       })
     );
   } catch {

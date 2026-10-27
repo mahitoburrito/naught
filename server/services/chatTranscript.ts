@@ -36,6 +36,7 @@ type ClaudeChatEntry = {
     effort?: string;
     cwd?: string;
     permissionMode?: string;
+    sandboxMode?: string;
     notices: string[];
   };
   timestamp?: string;
@@ -108,6 +109,7 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
     effort: undefined as string | undefined,
     cwd: undefined as string | undefined,
     permissionMode: undefined as string | undefined,
+    sandboxMode: undefined as string | undefined,
     notices: [] as string[],
     timestamp: undefined as string | undefined,
   };
@@ -137,7 +139,7 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
 
     if (!startup.version && typeof record?.version === "string") startup.version = record.version;
     if (!startup.cwd && typeof record?.cwd === "string") startup.cwd = record.cwd;
-    if (!startup.effort && typeof record?.effort === "string") startup.effort = record.effort;
+    if (typeof record?.effort === "string") startup.effort = record.effort;
     if (!startup.timestamp && typeof record?.timestamp === "string") startup.timestamp = record.timestamp;
     if (record?.type === "permission-mode" && typeof record.permissionMode === "string") {
       startup.permissionMode = record.permissionMode;
@@ -262,6 +264,7 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
         effort: startup.effort,
         cwd: startup.cwd,
         permissionMode: startup.permissionMode,
+          sandboxMode: startup.sandboxMode,
         notices: startup.notices,
       },
       timestamp: startup.timestamp,
@@ -321,6 +324,7 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
     effort: undefined as string | undefined,
     cwd: undefined as string | undefined,
     permissionMode: undefined as string | undefined,
+    sandboxMode: undefined as string | undefined,
     timestamp: undefined as string | undefined,
   };
   let working = false;
@@ -363,6 +367,7 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
       if (typeof payload.model === "string") startup.model = payload.model;
       if (typeof payload.effort === "string") startup.effort = payload.effort;
       if (typeof payload.approval_policy === "string") startup.permissionMode = payload.approval_policy;
+      if (typeof payload.sandbox_policy?.type === "string") startup.sandboxMode = payload.sandbox_policy.type;
     }
     if (record?.type === "event_msg") {
       if (payload.type === "thread_goal_updated" && (!threadId || payload.threadId === threadId)) {
@@ -456,6 +461,7 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
           effort: startup.effort,
           cwd: startup.cwd,
           permissionMode: startup.permissionMode,
+          sandboxMode: startup.sandboxMode,
           notices: [],
         },
         timestamp: startup.timestamp,

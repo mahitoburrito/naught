@@ -1,3 +1,4 @@
+import { isWorkspaceCommand, runWorkspaceCommand } from "../utils/workspaceCommands";
 import { AgentConnection, ChatControls } from "./chat/ChatControls";
 import { CommandDialog } from "./chat/CommandDialog";
 import { ChatContextPicker } from "./chat/ChatContextPicker";
@@ -145,6 +146,20 @@ function SessionConversation({
   const sessionUnavailable = ["offline", "disconnected", "error"].some((state) =>
     statusLabel.toLowerCase().includes(state),
   );
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const workspaceInFlight = useRef(false);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const workspaceCommand = !sharedAccount && isWorkspaceCommand(draft);
+  const canRunWorkspace = workspaceCommand && !workspaceBusy && images.images.length === 0;
+  const selectedNodeId = useStore(state => state.selectedNodeId);
+  const startup = [...messages].reverse().find(message => message.startup)?.startup;
+  useEffect(() => {
+    const store=useStore.getState();
+    if(sharedAccount || !startup || store.sessions.get(selectedNodeId || "")?.sessionId !== sessionId || !["claude","codex"].includes(agentId)) return;
+    store.rememberAgentSetup(agentId as "claude"|"codex", startup);
+    store.rememberWorkingDirectory(directory);
+    useStore.setState({lastChatAgent:agentId as "claude"|"codex"});
+  },[selectedNodeId,sessionId,startup?.model,startup?.effort,startup?.permissionMode,startup?.sandboxMode]);
   const commandWithFiles = isNativeMenuCommand(draft.trim()) && images.images.length > 0;
   const canSend = !commandWithFiles && connected && chatState === "ready" && !(transport.control ? !transport.control.canSend : sessionUnavailable || Boolean(startupPrompt)) && !transport.sending && !images.blocked;
   const hasRunningTool = visibleMessages.some(
@@ -194,7 +209,14 @@ function SessionConversation({
   const send = (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim() || (images.attachments.length ? "Please use the attached files as context." : "");
-    if (!text || text.length > 12_000 || !canSend) return;
+    if (!text || text.length > 12_000) return;
+    if(workspaceCommand) {
+      if(!canRunWorkspace || workspaceInFlight.current) return;
+      workspaceInFlight.current=true;setWorkspaceBusy(true);setWorkspaceError("");
+      void runWorkspaceCommand(text,directory).then(()=>setDraft(current=>current.trim()===text?"":current)).catch(e=>setWorkspaceError(e.message)).finally(()=>{workspaceInFlight.current=false;setWorkspaceBusy(false);});
+      return;
+    }
+    if(!canSend) return;
     if (!sharedAccount && isNativeMenuCommand(text)) {
       // Keep the draft until the CLI accepts the command. A rejected command
       // must be recoverable even though it has no optimistic chat bubble.
@@ -311,12 +333,12 @@ function SessionConversation({
               event.preventDefault(); event.stopPropagation(); event.currentTarget.form?.requestSubmit();
             }
           }} rows={1} placeholder={`Work with ${agentName}`} />
-          {!sharedAccount ? <ChatControls sessionId={sessionId} agentId={agentId} control={transport.control} messages={messages} draft={draft} thinking={isAgentThinking}
+          {!sharedAccount ? <ChatControls sessionId={sessionId} agentId={agentId} control={transport.control} messages={messages} draft={draft} thinking={isAgentThinking} workspaceCommand={workspaceCommand}
             textarea={textareaRef} nativeControlsHidden={commandDialog !== null}
             onCommand={command => { setDraft(command); textareaRef.current?.focus(); }}
             onNativeCommand={command => { if (canSend) transport.send(command, [], () => setCommandDialog(command)); }}
             onContext={() => setContextOpen(true)} onRefresh={transport.retry} canUseCommands={canSend}
-            sendDisabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} sending={transport.sending}
+            sendDisabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !(workspaceCommand ? canRunWorkspace : canSend)} sending={transport.sending || workspaceBusy}
             onShare={onShare || (() => useMultiplayerUI.getState().share({ id: sessionId, name: String(useStore.getState().nodes.find(node => node.data.sessionId === sessionId)?.data.customName || agentName), local: true }))}>
             <button type="button" className="chat-attach" aria-label={sharedAccount ? "Attach images" : "Attach files"} title="Add images, text, code, or PDFs" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
           </ChatControls> : <div className="chat-composer-footer">
@@ -327,6 +349,7 @@ function SessionConversation({
           </div>}
 
         </div>
+        {workspaceError && <p className="chat-send-error" role="alert">{workspaceError}</p>}
         {commandWithFiles && <p className="chat-send-error" role="alert">Remove attachments before running a command. Your files will stay in this draft until you remove them.</p>}
         {images.error && <p className="chat-send-error" role="alert">{images.error}</p>}
         {(sendError || draft.trim().length > 12_000) && <p className="chat-send-error" role="alert">{draft.trim().length > 12_000 ? "Message is too long. Please use 12,000 characters or fewer." : sendError}</p>}

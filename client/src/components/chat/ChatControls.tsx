@@ -1,3 +1,4 @@
+import { workspaceCommands } from "../../utils/workspaceCommands";
 import { ModelPicker } from "./ModelPicker";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useStore } from "../../stores/useStore";
@@ -38,18 +39,18 @@ export function AgentConnection({ sessionId, control, onRefresh, onContinue }: {
   </div>;
 }
 
-export function ChatControls({ sessionId, agentId, control, messages, draft, thinking, onCommand, onNativeCommand, onContext, onShare, onRefresh, canUseCommands, sendDisabled, sending, children, textarea, nativeControlsHidden }: {
+export function ChatControls({ sessionId, agentId, control, messages, draft, thinking, onCommand, onNativeCommand, onContext, onShare, onRefresh, canUseCommands, sendDisabled, sending, children, textarea, nativeControlsHidden, workspaceCommand }: {
   sessionId: string; agentId: string; control?: ChatResponse["control"]; messages: ChatMessage[]; draft: string; thinking: boolean;
   onCommand: (command: string) => void; onNativeCommand: (command: string) => void; onContext: () => void; onShare: () => void; onRefresh: () => void;
   canUseCommands: boolean; sendDisabled: boolean; sending: boolean; children: ReactNode;
-  textarea?: RefObject<HTMLTextAreaElement>; nativeControlsHidden?: boolean;
+  textarea?: RefObject<HTMLTextAreaElement>; nativeControlsHidden?: boolean; workspaceCommand?: boolean;
 }) {
   const [menu, setMenu] = useState<"tools" | "commands" | null>(null);
   const [commandError, setCommandError] = useState("");
   const [modelsOpen, setModelsOpen] = useState(false);
   const modelButton = useRef<HTMLButtonElement>(null);
   const { busy, error, action } = useAgentAction(sessionId, onRefresh);
-  const commands = agentId.includes("claude") ? claudeCommands : codexCommands;
+  const commands = [...(agentId.includes("claude") ? claudeCommands : codexCommands), ...workspaceCommands];
   const startup = [...messages].reverse().find(message => message.startup)?.startup;
   const slash = /^\/[\w.:-]*$/.test(draft);
   const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
@@ -88,7 +89,7 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
       <span className="chat-composer-spacer" />
       <button type="button" ref={modelButton} className="chat-setting chat-model" aria-label={`Model & effort: ${model}${startup?.effort ? ` · ${startup.effort}` : ""}`} aria-expanded={modelsOpen} title="Claude and Codex models" onClick={() => { setModelsOpen(!modelsOpen); setMenu(null); }}><span>{model}</span>{startup?.effort && <small>{startup.effort}</small>}<Codicon name="chevron-down" size={11} /></button>
       <button type="button" className="chat-attach" aria-label="Chat tools" title="Commands, context, and sharing" aria-expanded={menu !== null} onClick={() => setMenu(menu ? null : "tools")}><Codicon name="ellipsis" size={19} /></button>
-      {(thinking || control?.canStop) ? <button type="button" className="chat-send chat-stop" disabled={busy} aria-label="Stop response" title="Stop response" onClick={() => void action("stop")}><span /></button>
+      {(!workspaceCommand && (thinking || control?.canStop)) ? <button type="button" className="chat-send chat-stop" disabled={busy} aria-label="Stop response" title="Stop response" onClick={() => void action("stop")}><span /></button>
         : <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={sendDisabled} aria-label="Send message"><Codicon name={sending ? "loading" : "arrow-up"} size={18} /></button>}
     </div>
     {modelsOpen && <ModelPicker anchor={modelButton} sessionId={sessionId} agentId={agentId} currentModel={startup?.model} draft={draft} canChangeCurrent={!thinking && (canUseCommands || nativeMenu?.kind === "model")} onRefresh={onRefresh} onClose={() => setModelsOpen(false)} onNativeSettings={() => { setModelsOpen(false); onNativeCommand(agentId.includes("claude") ? "/effort" : "/model"); }} />}

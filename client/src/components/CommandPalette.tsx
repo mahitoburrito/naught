@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useReactFlow } from "@xyflow/react";
 import { useStore } from "../stores/useStore";
 import { Codicon } from "./Codicon";
-import { CHAT_AGENTS, agentShortcutLabel, launchAgentChat, newAgentShortcutLabel, openNewAgentDialog } from "../utils/agentLauncher";
+import { CHAT_AGENTS, agentWorkingDirectory, lastAgentId, repeatAgentShortcutLabel, agentShortcutLabel, launchAgentChat, newAgentShortcutLabel, openNewAgentDialog } from "../utils/agentLauncher";
 import {
   buildTitleClusterCanvasLayout,
   fetchTitleClusterPlan,
@@ -270,6 +270,8 @@ export function CommandPalette() {
     };
 
     const base: Command[] = [
+      {id:"repeat-agent", title:"New chat with last setup", hint:`${repeatAgentShortcutLabel()} · ${agentWorkingDirectory()}`, icon:"add",surface:true,keywords:"/agent repeat spawn last folder",run:async()=>{await launchAgentChat(lastAgentId());}},
+      {id:"code-editor", title:"Open code editor", hint:agentWorkingDirectory(), icon:"code",surface:true,keywords:"/editor files IDE code",run:()=>useStore.getState().openEditor(agentWorkingDirectory())},
       {
         id: "new-agent",
         title: "New agent",
@@ -281,10 +283,10 @@ export function CommandPalette() {
       ...CHAT_AGENTS.map((agent): Command => ({
         id: `new-${agent.id}-chat`,
         title: `New ${agent.name} chat`,
-        hint: `${agentShortcutLabel(agent.shortcut)} · Start in the current folder`,
+        hint: `${agentShortcutLabel(agent.shortcut)} · ${agentWorkingDirectory().split("/").pop()} · saved setup`,
         icon: "comment-discussion",
         surface: true,
-        keywords: `spawn launch agent ${agent.id === "codex" ? "chatgpt openai" : "anthropic claude"}`,
+        keywords: `/${agent.id} spawn launch agent ${agent.id === "codex" ? "chatgpt openai" : "anthropic claude"}`,
         run: async () => { await launchAgentChat(agent.id); },
       })),
       {
@@ -347,7 +349,7 @@ export function CommandPalette() {
         hint: "Probe Research experiments and runs",
         icon: "graph-line",
         surface: true,
-        keywords: "probe research model training experiments runs metrics tracking",
+        keywords: "/research probe research model training experiments runs metrics tracking",
         run: () => {
           setBrowserUrl(PROBE_TRACKING_URL);
           setBrowserPanelOpen(true);
@@ -393,7 +395,7 @@ export function CommandPalette() {
               : "Pin a session to focus mode first",
         icon: "globe",
         surface: Boolean(browserUrl || browserPanelOpen),
-        keywords: "browser preview headless web localhost",
+        keywords: "/browser browser preview headless web localhost",
         run: () => {
           if (viewMode !== "focus") {
             if (selectedNodeId && sessions.has(selectedNodeId)) {

@@ -18,3 +18,21 @@ test('model names cannot inject flags, shell commands, newlines, or quotes', () 
  assert.throws(() => modelLaunchCommand('shell','opus'));
  assert.ok(claudeModels.every(model=>validModelId(model.id)));
 });
+
+import {agentLaunchCommand,withPaneBrowser} from '../dist/electron/server/services/agentModels.js';
+import {execFileSync} from 'node:child_process';
+test('saved settings keep approval and sandbox separate, and reject injected or wrong-provider flags',()=>{
+ assert.equal(agentLaunchCommand('codex',{model:'gpt-test',effort:'high',permissionMode:'never',sandboxMode:'read-only'}),`codex --model 'gpt-test' -c 'model_reasoning_effort="high"' --ask-for-approval never --sandbox read-only`);
+ assert.equal(agentLaunchCommand('claude',{effort:'max',permissionMode:'acceptEdits'}),'claude --effort max --permission-mode acceptEdits');
+ for(const data of [{effort:'high;id'},{permissionMode:'never'},{sandboxMode:'danger-full-access'}])assert.throws(()=>agentLaunchCommand('claude',data));
+ assert.throws(()=>agentLaunchCommand('codex',{permissionMode:'bypassPermissions'}));
+});
+test('browser MCP attaches per launch without changing existing config; shell quoting keeps paths literal',()=>{
+ const path="/tmp/Pane's tools/$(not-a-command)";
+ for(const agent of ['claude','codex']) {
+  const command=withPaneBrowser(`${agent} --model opus`,agent,path);
+  const args=JSON.parse(execFileSync('/bin/sh',['-c',`${agent}() { node -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "$@"; }; ${command}`],{encoding:'utf8'}));
+  assert.ok(args.some(arg=>arg.includes(path)));assert.equal(withPaneBrowser(command,agent,path),command);
+ }
+ assert.equal(withPaneBrowser('echo hi','shell',path),'echo hi');
+});

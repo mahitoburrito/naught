@@ -1,6 +1,7 @@
 // Isolated visual fixture: synthetic chats, no live agent or API writes.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { CodeEditorPanel } from '../src/components/CodeEditorPanel';
 import { FocusMode } from '../src/components/FocusMode';
 import { SessionListPanel } from '../src/components/SessionListPanel';
 import { Header } from '../src/components/Header';
@@ -40,6 +41,10 @@ if (params.has('history')) {
 }
 window.fetch = async (input,init) => {
  const url = String(input);
+ if(url.includes('/workspace-files/list')) return new Response(JSON.stringify({entries:[{name:'app.ts',path:'app.ts',directory:false},{name:'README.md',path:'README.md',directory:false}]}));
+ if(url.includes('/workspace-files/read')) return new Response(JSON.stringify({root:'/projects/probe',path:new URL(url,location.origin).searchParams.get('path'),content:'// Your project, beside your chat.\nexport function greeting(name: string) {\n  return `Hello, ${name}`;\n}\n',revision:'sample'}));
+ if(url.includes('/workspace-files/save')) return new Response(JSON.stringify({...JSON.parse(String(init?.body)),revision:'saved'}));
+
  if (url.includes('/command-action')) { question=false; messages.push({id:'answer',role:'assistant',text:'Got it. Canvas will stay the main view.'}); return new Response(JSON.stringify({success:true})); }
  if (url.includes('/command-view')) return new Response(JSON.stringify({version:'sample',control:control(),text:'Which view should open first?',question:'Which view should open first?',options:question?[{id:'1',label:'Canvas',description:'See all your chats together.'},{id:'2',label:'Focus',description:'Read one conversation at a time.'},{id:'3',label:'Other',input:true}]:[],inputMode:question?'inline':undefined,commands:[],browsing:false,query:'',canReply:false,canBack:question,progress:{current:1,total:1}}));
  if (url.includes('/messages')) return new Response(JSON.stringify({state:'ready',messages,working,control:control()}));
@@ -53,11 +58,13 @@ useStore.setState({viewMode:params.has('canvas')?'canvas':'focus',focusedSession
 function Preview(){
  useApplyColorScheme();
  const view = useStore(state=>state.viewMode);
+ const editorOpen = useStore(state=>state.editorOpen);
  return <div className="workspace-shell relative flex h-screen w-screen flex-col overflow-hidden" data-view={view} style={{background:view==='focus'?'var(--app-chrome)':'var(--workspace-bg)'}}>
   {view!=='focus'&&<Header/>}
   <div className="flex-1 relative min-h-0">
-   {view==='focus'?<FocusMode/>:<div className="canvas-atmosphere absolute inset-0"><div className="absolute rounded-lg border border-[var(--line-soft)] bg-[var(--surface)] p-4 text-sm" style={{left:"35%",top:"35%"}}>Refine the chat experience<div className="mt-1 text-xs text-zinc-500">Ready · Probe</div></div></div>}
+   {view==='focus'?<div className="absolute inset-0" style={{right:editorOpen?560:0}}><FocusMode/></div>:<div className="canvas-atmosphere absolute inset-0"><div className="absolute rounded-lg border border-[var(--line-soft)] bg-[var(--surface)] p-4 text-sm" style={{left:"35%",top:"35%"}}>Refine the chat experience<div className="mt-1 text-xs text-zinc-500">Ready · Probe</div></div></div>}
    <SessionListPanel/>
+   <CodeEditorPanel/>
   </div>
   <AgentActivityCenter/>
  </div>;

@@ -56,6 +56,7 @@ export function ModelPicker({ sessionId, agentId, currentModel, draft, canChange
         const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/model`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }) });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "The model could not change.");
+        useStore.getState().rememberAgentSetup(provider, {model});
         onRefresh();
       }
       onClose();

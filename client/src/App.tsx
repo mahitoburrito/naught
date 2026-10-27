@@ -1,3 +1,4 @@
+import { CodeEditorPanel } from "./components/CodeEditorPanel";
 import { NativeMultiplayer } from "./components/NativeMultiplayer";
 import { NativeSyncNotice } from "./components/NativeSyncNotice";
 import { MultiplayerNode, MultiplayerCanvasNavigation, canvasNodesForArea, saveMultiplayerLayout, useMultiplayerUI } from "./components/MultiplayerCanvas";
@@ -164,6 +165,7 @@ function AppContent() {
     sessions,
     viewMode,
     browserPanelOpen,
+    editorOpen,
     browserPanelWidth,
   } = useStore();
 
@@ -181,7 +183,7 @@ function AppContent() {
     "linear-gradient(180deg, oklch(98% 0.004 255 / 0.025), oklch(10% 0.006 255 / 0.07))";
   const positionUpdateTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasRestoredRef = useRef(false);
-  const browserDockOpen = browserPanelOpen;
+  const browserDockOpen = browserPanelOpen || editorOpen;
 
   // Initialize PRBE IPC listeners
   usePRBEIPC();
@@ -662,6 +664,7 @@ function AppContent() {
 
         {/* Regular web browser dock. */}
         <BrowserView />
+        <CodeEditorPanel />
       </div>
 
       <NewSessionModal

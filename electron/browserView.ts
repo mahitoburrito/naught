@@ -1,4 +1,5 @@
-import { BrowserWindow, WebContentsView, ipcMain, session, shell } from "electron";
+import { registerPaneBrowser, type BrowserAction } from "../server/services/paneBrowser";
+import { BrowserWindow, WebContentsView, ipcMain, session, shell, powerMonitor } from "electron";
 import {
   chromeUserAgentFor,
   decideWindowOpen,
@@ -28,7 +29,78 @@ let view: WebContentsView | null = null;
 let host: BrowserWindow | null = null;
 let lastBounds: BrowserBounds | null = null;
 let currentUrl = "";
+let lastRequestedUrl = "";
 let navigationError = "";
+let browserActivity = "";
+let browserOwner = "";
+let browserOwnerId = "";
+let controlling = false;
+function browserSnapshot() {
+  const wc=view?.webContents;
+  return {browser:"Pane browser",locked:powerMonitor.getSystemIdleState(1)==="locked",url:currentUrl,error:navigationError,title:wc&&!wc.isDestroyed()?wc.getTitle():"",visible:!!view?.getVisible(),loading:!!wc&&!wc.isDestroyed()&&wc.isLoading(),owner:browserOwner,activity:browserActivity,viewport:view?.getBounds() ? {width:view.getBounds().width,height:view.getBounds().height}:null};
+}
+async function browserDeadline<T>(action:Promise<T>):Promise<T> {
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{return await Promise.race([action,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error("The browser did not respond. Keep Pane visible and try again.")),8000);})]);}
+  finally{if(timer)clearTimeout(timer);}
+}
+async function controlBrowser(input:BrowserAction) {
+  if(input.action==="status") return browserSnapshot();
+  if(controlling) throw new Error("The browser is busy. Try again after the current action.");
+  controlling=true;
+  let completed=false;
+  try {
+    if(input.action==="open") {
+      const target=normalizeWebNavigationInput(input.url);
+      if(!target) throw new Error("Use an http or https address.");
+      browserOwner=input.label||"Local control";browserOwnerId=input.sessionId||"";browserActivity="Opening page";
+      // The renderer exposes the panel and supplies its bounds. It uses the same
+      // native navigation path as a typed URL, including all existing guards.
+      host?.webContents.send("browser:agent-open",target);
+      const deadline=Date.now()+12000;
+      while(Date.now()<deadline) {
+        if(view?.getVisible() && lastRequestedUrl===target) {completed=true;emitState();return browserSnapshot();}
+        await new Promise(resolve=>setTimeout(resolve,40));
+      }
+      throw new Error("Pane could not show the browser. Open its browser panel and try again.");
+    }
+    if(!view || view.webContents.isDestroyed() || !view.getVisible()) throw new Error("The Pane browser is closed or covered. Open it before continuing.");
+    if(browserOwnerId && input.sessionId!==browserOwnerId) throw new Error("Another agent owns this browser. Open a page explicitly to take control.");
+    if(view.webContents.isLoading()) throw new Error("The page is still loading. Check browser status, then try again.");
+    browserOwner=input.label||browserOwner||"Local control";
+    browserActivity=({read:"Reading page",screenshot:"Taking screenshot",click:"Clicking",type:"Typing",scroll:"Scrolling"} as Record<string,string>)[input.action]||"";emitState();
+    const wc=view.webContents;
+    if(input.action==="read") {
+      // Fixed isolated script: page content is returned as data, never executed
+      // as agent instructions. Password values are never included.
+      const page=await wc.executeJavaScriptInIsolatedWorld(923,[{code:`(() => ({text:(document.body?.innerText||'').slice(0,24000),elements:Array.from(document.querySelectorAll('a,button,input,textarea,select,[role="button"]')).map(el=>{const r=el.getBoundingClientRect();return {tag:el.tagName.toLowerCase(),label:(el.getAttribute('aria-label')||el.getAttribute('placeholder')||el.innerText||'').slice(0,180),href:el.tagName==='A'?el.href:undefined,type:el.getAttribute('type')||undefined,x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),visible:r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth}}).filter(el=>el.visible).slice(0,100)}))()`}]);
+      completed=true;return {...browserSnapshot(),page};
+    }
+    if(powerMonitor.getSystemIdleState(1)==="locked") throw new Error("Your computer is locked. Unlock it to continue browser actions.");
+    if(wc.debugger.isAttached()) throw new Error("The browser is being inspected. Close its debugger before agent control.");
+    wc.debugger.attach("1.3");
+    const debug=(method:string,args:Record<string,unknown>)=>browserDeadline(wc.debugger.sendCommand(method,args));
+    try {
+      if(input.action==="screenshot") {const shot=await browserDeadline(wc.debugger.sendCommand("Page.captureScreenshot",{format:"png",captureBeyondViewport:false}));completed=true;return {...browserSnapshot(),png:shot.data};}
+      if(input.action==="click") {
+        const bounds=view.getBounds(), zoom=wc.getZoomFactor();
+        const x=input.x!,y=input.y!;
+        if(x>=bounds.width/zoom||y>=bounds.height/zoom) throw new Error("That point is outside the visible page.");
+        await debug("Input.dispatchMouseEvent",{type:"mouseMoved",x,y,button:"none"});
+        await debug("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",clickCount:1});
+        await debug("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",clickCount:1});
+      }
+      if(input.action==="type") await debug("Input.insertText",{text:input.text!});
+      if(input.action==="scroll") await debug("Input.dispatchMouseEvent",{type:"mouseWheel",x:100,y:100,deltaY:input.deltaY!,deltaX:0});
+    } finally {if(!wc.isDestroyed()&&wc.debugger.isAttached())wc.debugger.detach();}
+    completed=true;return browserSnapshot();
+  } finally {
+    controlling=false;
+    browserActivity=completed ? ({open:"Page opened",read:"Read page",screenshot:"Screenshot taken",click:"Clicked",type:"Typed",scroll:"Scrolled"} as Record<string,string>)[input.action] || browserActivity : "Action stopped";
+    emitState();
+  }
+}
+
 const childWindows = new Set<BrowserWindow>();
 
 const CHANNELS = [
@@ -126,6 +198,7 @@ function emitState() {
   if (!host || host.isDestroyed() || !view || view.webContents.isDestroyed()) return;
   const wc = view.webContents;
   host.webContents.send("browser:state", {
+    ...browserSnapshot(),
     url: currentUrl || safeWebNavigationUrl(wc.getURL()) || "",
     error: navigationError,
     title: wc.getTitle(),
@@ -229,11 +302,13 @@ function removeExistingHandlers() {
 
 export function registerBrowserViewIpc(window: BrowserWindow) {
   host = window;
+  registerPaneBrowser(controlBrowser);
   removeExistingHandlers();
 
   ipcMain.handle("browser:open", async (_event, url: unknown) => {
     const target = normalizeWebNavigationInput(url);
     if (!target) return { ok: false };
+    lastRequestedUrl = target;
     const browserView = ensureView();
     browserView.setVisible(true);
     applyBounds();
@@ -256,6 +331,7 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
   ipcMain.handle("browser:navigate", async (_event, url: unknown) => {
     const target = normalizeWebNavigationInput(url);
     if (!target) return { ok: false };
+    lastRequestedUrl = target;
     const browserView = ensureView();
     browserView.setVisible(true);
     currentUrl = target;
@@ -331,5 +407,6 @@ export function destroyBrowserView() {
   view = null;
   lastBounds = null;
   currentUrl = "";
+  lastRequestedUrl = "";
   navigationError = "";
 }

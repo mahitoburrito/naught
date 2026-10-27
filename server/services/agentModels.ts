@@ -33,8 +33,38 @@ export function readAgentModels() {
   } catch { /* No account catalog yet. The native picker remains available. */ }
   return { claude: claudeModels, codex };
 }
+export function agentLaunchCommand(agentId: unknown, setup: {model?: unknown; effort?: unknown; permissionMode?: unknown; sandboxMode?: unknown}): string {
+  if (agentId !== "claude" && agentId !== "codex") throw new Error("Choose Claude or Codex.");
+  let command: string = agentId;
+  if (setup.model !== undefined) {
+    if (!validModelId(setup.model)) throw new Error("Choose a valid model.");
+    command += ` --model '${setup.model}'`;
+  }
+  if (setup.effort !== undefined) {
+    const allowed = agentId === "claude" ? ["low", "medium", "high", "xhigh", "max"] : ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+    if (typeof setup.effort !== "string" || !allowed.includes(setup.effort)) throw new Error("Choose a valid reasoning effort.");
+    command += agentId === "claude" ? ` --effort ${setup.effort}` : ` -c 'model_reasoning_effort="${setup.effort}"'`;
+  }
+  if (setup.permissionMode !== undefined) {
+    const allowed = agentId === "claude" ? ["default", "acceptEdits", "plan", "bypassPermissions", "auto"] : ["on-request", "on-failure", "untrusted", "never"];
+    if (typeof setup.permissionMode !== "string" || !allowed.includes(setup.permissionMode)) throw new Error("Choose valid permissions for this agent.");
+    command += agentId === "claude" ? ` --permission-mode ${setup.permissionMode}` : ` --ask-for-approval ${setup.permissionMode}`;
+  }
+  if (setup.sandboxMode !== undefined) {
+    if (agentId !== "codex" || !["read-only", "workspace-write", "danger-full-access"].includes(String(setup.sandboxMode))) throw new Error("Choose a valid Codex sandbox.");
+    command += ` --sandbox ${setup.sandboxMode}`;
+  }
+  return command;
+}
 // Model IDs are data, never arbitrary shell flags or commands.
 export function modelLaunchCommand(agentId: unknown, model: unknown): string {
   if ((agentId !== "claude" && agentId !== "codex") || !validModelId(model)) throw new Error("Choose a valid Claude or Codex model.");
   return `${agentId} --model '${model}'`;
+}
+
+const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+export function withPaneBrowser(command:string, agentId:string, executable?:string):string {
+  if(!executable || !["claude","codex"].includes(agentId) || !new RegExp(`^${agentId}(?:\\s|$)`).test(command) || command.includes("pane_browser")) return command;
+  if(agentId==="claude") return `${command} --mcp-config ${shellQuote(JSON.stringify({mcpServers:{pane_browser:{command:executable}}}))}`;
+  return `${command} -c ${shellQuote(`mcp_servers.pane_browser.command=${JSON.stringify(executable)}`)}`;
 }

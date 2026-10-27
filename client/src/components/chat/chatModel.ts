@@ -17,6 +17,7 @@ export interface ChatMessage {
     effort?: string;
     cwd?: string;
     permissionMode?: string;
+    sandboxMode?: string;
     notices: string[];
   };
   timestamp?: string;

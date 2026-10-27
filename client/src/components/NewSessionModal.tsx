@@ -1,3 +1,4 @@
+import { agentWorkingDirectory } from "../utils/agentLauncher";
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -247,7 +248,7 @@ export function NewSessionModal({
         setCount(1);
       } else {
         setSelectedAgent(null);
-        setCwd("");
+        setCwd(agentWorkingDirectory());
         setCustomName("");
         setCommandArgs("");
         setInitialPrompt(newSessionInitialPrompt);

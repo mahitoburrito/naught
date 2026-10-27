@@ -1176,3 +1176,5 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-panel, .pane-
 @media (prefers-reduced-motion:reduce) {
   .workspace-shell[data-view="canvas"] :is(.workspace-rail button, .workspace-view-switch, .pane-new-chat):is(:hover, :focus-visible):not(:disabled) { transform:none; }
 }
+
+.pane-browser-identity{display:flex;justify-content:space-between;gap:12px;padding:8px 14px 0;font-size:11px;color:var(--ink-muted);background:var(--focus-charcoal);flex-shrink:0}.pane-browser-identity span:last-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

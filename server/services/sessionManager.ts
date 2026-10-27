@@ -1,3 +1,4 @@
+import { withPaneBrowser } from "./agentModels";
 import { exec as execCb } from "child_process";
 import { promisify } from "util";
 import * as pty from "node-pty";
@@ -747,7 +748,7 @@ export async function createSession(params: {
   });
 
   // Run the command
-  const finalCommand = injectPluginDir(command, agentId);
+  const finalCommand = injectPluginDir(withPaneBrowser(command, agentId, process.env.PANE_BROWSER_MCP), agentId);
   log(`[pty-write] Writing command: ${finalCommand}`);
   setTimeout(() => {
     if (session.pty !== ptyProcess || localChatBlocked(sessionId)) return;

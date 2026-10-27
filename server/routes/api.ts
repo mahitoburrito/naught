@@ -1,5 +1,5 @@
 import { answerAgentQuestion } from "../services/agentQuestionAnswer";
-import { readAgentModels, validModelId, modelLaunchCommand } from "../services/agentModels";
+import { readAgentModels, validModelId, agentLaunchCommand } from "../services/agentModels";
 import { verifyForegroundHook } from "../services/claudeHookIdentity";
 import { parseAgentMenu } from "../services/agentMenu";
 import { readCommandView, commandInput } from "../services/agentCommandView";
@@ -2119,11 +2119,15 @@ apiRoutes.post("/sessions", async (c) => {
 
   const sessionId = `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   let launchCommand = command;
-  if (body.model !== undefined) {
-    try { launchCommand = modelLaunchCommand(agentId, body.model); }
+  if ([body.model, body.effort, body.permissionMode, body.sandboxMode].some(value => value !== undefined)) {
+    try { launchCommand = agentLaunchCommand(agentId, body); }
     catch (error) { return c.json({ error: (error as Error).message }, 400); }
   }
   const workingDir = cwd || getLaunchCwd();
+  if(body.reuseSetup) {
+    try {if(typeof workingDir!=="string" || !statSync(workingDir).isDirectory()) throw new Error();}
+    catch {return c.json({error:"The saved folder is no longer available. Choose a folder with New Agent."},400);}
+  }
   const starterTitlePrompt = buildTitlePrompt(initialPrompt);
 
   const linearConfig = loadConfig();
