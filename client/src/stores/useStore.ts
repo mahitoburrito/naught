@@ -302,18 +302,11 @@ function loadPersistedUIState(): Partial<AppState> {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      const persistedViewMode =
-        parsed.viewMode === "focus" ||
-        parsed.viewMode === "diff" ||
-        parsed.viewMode === "research"
-          ? parsed.viewMode
-          : "canvas";
       return {
         sessionListOpen: parsed.sessionListOpen ?? true,
         collapsedSessionGroups: Array.isArray(parsed.collapsedSessionGroups)
           ? parsed.collapsedSessionGroups.slice(0, 100)
           : [],
-        viewMode: persistedViewMode,
         focusedSessionIds: Array.isArray(parsed.focusedSessionIds) ? [...new Set<string>(parsed.focusedSessionIds.filter((id: unknown) => typeof id === "string"))] : [],
         focusLayout: parsed.focusLayout === "grid" ? "grid" : "columns",
         workspaceViews: parsed.workspaceViews && typeof parsed.workspaceViews === "object" ? Object.fromEntries(Object.entries(parsed.workspaceViews).filter(([, view]) => ["chat", "terminal", "split"].includes(view as string))) as AppState["workspaceViews"] : {},
@@ -496,8 +489,8 @@ export const useStore = create<AppState>((set) => ({
         : [...state.collapsedSessionGroups, groupKey],
     })),
 
-  // Focus Mode
-  viewMode: (persisted.viewMode as ViewMode) ?? "canvas",
+  // Canvas is home on every launch. Keep the saved Focus layout for when opened.
+  viewMode: "canvas",
   // The browser can sit beside Focus or the native Research view. Other
   // modes close it so an old page does not reappear later.
   setViewMode: (mode) =>
@@ -701,7 +694,6 @@ useStore.subscribe((state) => {
       JSON.stringify({
         sessionListOpen: state.sessionListOpen,
         collapsedSessionGroups: state.collapsedSessionGroups,
-        viewMode: state.viewMode,
         focusedSessionIds: state.focusedSessionIds,
         focusLayout: state.focusLayout,
         workspaceViews: state.workspaceViews,
