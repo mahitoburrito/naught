@@ -72,7 +72,7 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
   return <div className="chat-turn">
     {showDate && date && Number.isFinite(Date.parse(date)) && <time className="chat-date" dateTime={date}>{new Date(date).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>}
     {turn.user && renderMessage(turn.user)}
-    {(work.length > 0 || running || duration !== undefined || stopped) && <section className="chat-work" aria-label="Agent work">
+    {(work.length > 0 || running || stopped) && <section className="chat-work" aria-label="Agent work">
       <button type="button" className="chat-work-trigger" disabled={!work.length} aria-expanded={expanded} aria-controls={detailsId}
         onClick={() => { onInspect(); setExpanded(value => !value); }}>
         <span>{label}</span>
@@ -81,7 +81,6 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
       </button>
       <div id={detailsId} className="chat-work-details" hidden={!expanded}>
         {work.map(message => <div key={message.id} className="chat-work-step">
-          {message.timestamp && <time dateTime={message.timestamp}>{new Date(message.timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>}
           {message.role === "tool" ? <ToolCallCard message={message} onOpenLink={onOpenLink} onInspect={onInspect} />
             : <HighlightedMarkdown text={message.text || ""} className="chat-message-markdown" onOpenLink={onOpenLink} />}
         </div>)}

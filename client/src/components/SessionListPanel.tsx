@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { type Node } from "@xyflow/react";
 import { useStore, type AgentSession, type AgentStatus } from "../stores/useStore";
 import { openNewAgentDialog, newAgentShortcutLabel } from "../utils/agentLauncher";
+import { ProbeLogo } from "./ProbeLogo";
 import { Codicon } from "./Codicon";
 
 const statusLabel: Record<AgentStatus, string> = {
@@ -150,7 +151,7 @@ export function SessionListPanel() {
   return <>
     {(inFocus || !showPanel) && <button ref={triggerRef} type="button" className={`chat-list-toggle titlebar-no-drag ${inFocus ? "chat-list-toggle-focus" : ""}`} aria-label={showPanel ? "Hide chats" : "Show chats"} title={`${showPanel ? "Hide" : "Show"} chats (⌘B)`} aria-expanded={showPanel} aria-controls="workspace-sessions" onClick={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(true)}><PanelLeft size={19} strokeWidth={1.7} aria-hidden="true" />{!inFocus && <span>Chats</span>}</button>}
     {showPanel && <aside ref={panelRef} id="workspace-sessions" aria-label="Chats" className={`chat-list-panel ${inFocus ? "chat-list-panel-focus" : ""}`}>
-      <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : "Probe"}</span><div>
+      <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : <ProbeLogo />}</span><div>
         {!selectionMode && <button type="button" aria-label="Chat list options" onClick={event => openMenu(null, event.currentTarget)}><Codicon name="ellipsis" size={17} /></button>}
         {!inFocus && <button type="button" aria-label="Hide chats" title="Hide chats (⌘B)" onClick={closePanel}><PanelLeft size={19} strokeWidth={1.7} aria-hidden="true" /></button>}
       </div></header>

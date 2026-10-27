@@ -2,11 +2,11 @@
 
 Use the user's Codex and Claude chat screenshots from 2026-10-26 as the visual reference. Keep this a quiet conversation view: a centered reading column, regular sans-serif text, muted expandable work details, and a compact composer with controls below the draft.
 
-- Chat uses locally bundled Inter: 16px body and input text, 400 weight, 26px line height. Question prompts and typed answers share that scale; option labels and Focus sidebar rows are 14px, controls 13px and metadata 12px. UI headings use 500 weight; semantic bold inside answers remains available.
+- Chat uses locally bundled Inter: 14px body and input text, 400 weight, 1.65 line height. Question prompts and typed answers share that scale; option labels and Focus sidebar rows are 14px, controls 13px and metadata 12px. UI headings use 500 weight; semantic bold inside answers remains available.
 - Keep the existing light/dark colors, blue user bubbles, model picker, permission controls, and chat layout. Avoid adding decorative cards or extra branding.
 - Scope reading type to `.chat-conversation` and Focus navigation. Canvas nodes keep their system font, layout, and role as the startup view.
 - The Dock icon is three overlapping, hollow, sharp-cornered squares. Its rounded outer tile is the macOS app shape. `resources/pane-mark.svg` is the source; regenerate app assets with `scripts/generate-pane-icons.cjs`.
-- The Probe triangle logo stays inside the app and in its favicon. Never copy the Dock mark into those locations.
+- The exact Probe triangle SVG replaces typed branding in the sidebar and top bar. `client/public/probe-logo.svg` is copied unchanged from the local product/launch asset `probe-logo-official.svg` (SHA-256 starts `9b09b17640aa75`). Display it at 34×28px; the Dock mark stays separate.
 
 ## Chat history
 
@@ -46,3 +46,5 @@ The question panel replaces only that chat's composer temporarily; the composer 
 Routine message delivery is silent: sending/accepted bubbles have no status caption. Keep the message visible while history catches up. Failed and unconfirmed sends still show their existing recovery state; do not change acknowledgement, retry or reconciliation logic to hide a label.
 
 View controls use named destinations: a light outlined chat icon with **Focus**, and a grid icon with **Canvas**. The chat-list toggle is an outlined sidebar with **Show chats** / **Hide chats** tooltips and Cmd/Ctrl+B. Keep these separate from agent avatars and the Dock icon.
+
+Messages use one shared text scale in Focus and Canvas previews. User bubbles share 12×16px padding, 18px corners and a 70% maximum width (90% in narrow panes); short messages size to their content. Keep only the first conversation date, no repeated time separators or work-step timestamps. A plain finished reply has no duration-only work row. Actual work, running and stopped states remain available; work headers have no divider rule.

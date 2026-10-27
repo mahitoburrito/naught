@@ -1,5 +1,6 @@
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useStore } from "../stores/useStore";
+import { ProbeLogo } from "./ProbeLogo";
 import { WorkspaceIconButton, WorkspaceViewButton } from "./WorkspaceChrome";
 import { newAgentShortcutLabel, openNewAgentDialog } from "../utils/agentLauncher";
 
@@ -79,11 +80,10 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
         <button
           type="button"
           onClick={openModelTracking}
-          className="probe-brand-button titlebar-no-drag pointer-events-auto flex h-7 items-center gap-1.5 rounded-[7px] px-1.5 text-zinc-700 transition-colors hover:bg-white/[0.09] hover:text-zinc-950"
+          className="probe-brand-button titlebar-no-drag pointer-events-auto flex h-9 items-center gap-1.5 rounded-[7px] px-1.5 text-zinc-700 transition-colors hover:bg-white/[0.09] hover:text-zinc-950"
           title="Open native Probe model training"
         >
-          <img src="/probe-mark.svg" alt="" className="probe-brand-mark h-[17px] w-[17px]" />
-          <span className="text-[11px] font-semibold tracking-[-0.015em]">Probe</span>
+          <ProbeLogo />
         </button>
         {workspaceName.toLowerCase() !== "probe" && (
           <span

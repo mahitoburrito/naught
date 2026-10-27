@@ -266,7 +266,7 @@ function SessionConversation({
                 />
               )}
               {turns.map((turn, index) => <WorkTurn key={turn.id} turn={turn} active={isAgentThinking && index === turns.length - 1}
-                showDate={index === 0 || Date.parse(turn.user?.timestamp || "") - Date.parse(turns[index - 1]?.user?.timestamp || "") > 30 * 60 * 1000}
+                showDate={index === 0}
                 onOpenLink={openChatLink} onInspect={() => { followingRef.current = false; }}
                 renderMessage={message => <ConversationMessage key={message.id} message={message}
                   onOpenLink={openChatLink} onPreviewImage={setPreviewImage}
