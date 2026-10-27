@@ -677,9 +677,6 @@ select:focus-visible {
 
 
 /* Pane uses the Mac system face with quiet, semibold titles. */
-.pane-mark { display: inline-block; flex: 0 0 auto; width: 24px; height: 24px; background: currentColor; mask: url("/pane-mark.svg") center / contain no-repeat; -webkit-mask: url("/pane-mark.svg") center / contain no-repeat; }
-.pane-chat-identity > .pane-mark { width: 22px; height: 22px; color: var(--ink); }
-.pane-wordmark { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-ui); font-size: 19px; font-weight: 600; letter-spacing: -.035em; color: var(--ink); margin-right: 8px; }
 .pane-heading, .pane-display, .pane-chat-heading { font-family: var(--font-ui); font-weight: 600; letter-spacing: -.035em; color: var(--ink); }
 .pane-welcome { width: min(520px, calc(100vw - 64px)); padding: 32px; }
 .pane-eyebrow { display: block; margin-bottom: 18px; color: var(--ink-muted); font-size: 11px; font-weight: 600; letter-spacing: .18em; }

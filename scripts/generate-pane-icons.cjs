@@ -1,5 +1,5 @@
 // Requires sharp; macOS also exports ICNS through the system iconutil.
-// The small SVG is the single source for every Pane app icon.
+// The Dock/app mark is separate from the Probe branding inside the app.
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -8,7 +8,7 @@ const sharp = require('sharp');
 
 async function main() {
   const root = path.resolve(__dirname, '..');
-  const mark = fs.readFileSync(path.join(root, 'client/public/pane-mark.svg'), 'utf8').trim();
+  const mark = fs.readFileSync(path.join(root, 'resources/pane-mark.svg'), 'utf8').trim();
   const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
     <stop stop-color="#ffffff"/><stop offset="1" stop-color="#edf0f4"/>
@@ -17,7 +17,6 @@ async function main() {
   ${mark.replace('<svg ', '<svg x="128" y="128" width="768" height="768" ')}
 </svg>\n`;
   fs.writeFileSync(path.join(root, 'resources/icon.svg'), icon);
-  fs.writeFileSync(path.join(root, 'client/public/favicon.svg'), mark.replace('>\n', '>\n  <style>@media (prefers-color-scheme: dark) { svg { color: #f5f6f8; } }</style>\n') + '\n');
   const render = size => sharp(Buffer.from(icon)).resize(size, size).png().toBuffer();
   fs.writeFileSync(path.join(root, 'resources/icon.png'), await render(1024));
 
@@ -50,6 +49,6 @@ async function main() {
       execFileSync('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', path.join(root, 'resources/icon.icns')]);
     } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   }
-  console.log('Generated Pane SVG, PNG, ICO, favicon, and macOS ICNS.');
+  console.log('Generated Pane app SVG, PNG, ICO, and macOS ICNS.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

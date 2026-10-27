@@ -1,7 +1,6 @@
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { useStore } from "../stores/useStore";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
-import { PaneMark } from "./PaneMark";
 import { newAgentShortcutLabel, openNewAgentDialog } from "../utils/agentLauncher";
 
 export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
@@ -77,7 +76,6 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
   return (
     <header className="titlebar-drag pointer-events-none absolute inset-x-0 top-0 z-[60] flex h-12 items-center px-3">
       <div className={`flex min-w-0 items-center gap-2 ${isFullscreen ? "ml-1" : "ml-[82px]"}`}>
-        <span className="pane-wordmark"><PaneMark />Pane</span>
         <button
           type="button"
           onClick={openModelTracking}

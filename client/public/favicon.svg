@@ -1,18 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" color="#24262b" fill="none">
-  <style>@media (prefers-color-scheme: dark) { svg { color: #f5f6f8; } }</style>
-  <defs>
-    <linearGradient id="pane-glass" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#90cddd" stop-opacity=".08"/>
-      <stop offset=".48" stop-color="#75b6cb" stop-opacity=".22"/>
-      <stop offset="1" stop-color="#5996af" stop-opacity=".1"/>
-    </linearGradient>
-  </defs>
-  <g stroke="currentColor" stroke-width="6" fill="url(#pane-glass)">
-    <rect x="23" y="171" width="62" height="62" rx="6" stroke-opacity=".5"/>
-    <rect x="97" y="97" width="62" height="62" rx="6" stroke-opacity=".75"/>
-    <rect x="171" y="23" width="62" height="62" rx="6"/>
-  </g>
-  <g stroke="#fff" stroke-opacity=".8" stroke-width="3" stroke-linecap="round">
-    <path d="m35 207 24-24m50-50 24-24m50-50 24-24"/>
-  </g>
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <style>@media (prefers-color-scheme: dark) { path { fill: #f5f6f8; } }</style>
+  <path d="M50 112 L114 148 L50 184 Z" fill="#111111" opacity="0.07"/>
+  <path d="M70 86 L148 134 L70 182 Z" fill="#111111" opacity="0.18"/>
+  <path d="M92 56 L192 118 L92 180 Z" fill="#111111"/>
 </svg>

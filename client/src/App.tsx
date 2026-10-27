@@ -628,7 +628,7 @@ function AppContent() {
             {isEmpty && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                 <div className="pane-welcome text-center pointer-events-auto">
-                  <span className="pane-eyebrow">PANE</span>
+                  <span className="pane-eyebrow">PROBE</span>
                   <h2 className="pane-display">A clear view of your work.</h2>
                   <p className="pane-welcome-copy">Choose an agent. One familiar place to chat.</p>
                   <QuickAgentButtons />
