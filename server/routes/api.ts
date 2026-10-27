@@ -746,7 +746,8 @@ apiRoutes.post("/title-generation/config", async (c) => {
 // accumulated fallback names. User-renamed sessions are never touched.
 // Scheduling is staggered so a large backlog doesn't spawn one CLI per
 // session simultaneously.
-apiRoutes.post("/title-generation/regenerate", (c) => {
+apiRoutes.post("/title-generation/regenerate", async (c) => {
+  const options = await c.req.json().catch(() => ({}));
   const REGENERATE_STAGGER_MS = 4000;
   let scheduled = 0;
   for (const [sessionId, session] of sessions) {
@@ -755,7 +756,7 @@ apiRoutes.post("/title-generation/regenerate", (c) => {
     const lastPrompt = history[history.length - 1];
     if (!lastPrompt) continue;
     setTimeout(
-      () => scheduleSessionTitleGeneration(sessionId, lastPrompt),
+      () => scheduleSessionTitleGeneration(sessionId, lastPrompt, { localOnly: options?.localOnly === true }),
       scheduled * REGENERATE_STAGGER_MS,
     );
     scheduled++;
@@ -1814,6 +1815,7 @@ apiRoutes.get("/sessions", async (c) => {
     command: session.command,
     createdAt: session.createdAt,
     lastActivityAt: Math.max(
+      session.restoredActivityAt || 0,
       session.lastInputTime || 0,
       session.lastOutputTime || 0,
       Date.parse(session.createdAt) || 0,
@@ -2437,8 +2439,11 @@ apiRoutes.patch("/sessions/:sessionId", async (c) => {
 
   const updates = await c.req.json();
   if (updates.customName !== undefined) {
-    session.customName = updates.customName;
-    if (!updates.customName) {
+    if (typeof updates.customName !== "string" || updates.customName.trim().length > 120) return c.json({ error: "Use a title of up to 120 characters." }, 400);
+    session.customName = updates.customName.trim();
+    // Even choosing the current automatic name makes it a manual title.
+    session.generatedTitle = undefined;
+    if (!session.customName) {
       session.generatedTitle = undefined;
       session.nameGenerated = false;
     }

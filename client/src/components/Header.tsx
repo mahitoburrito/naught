@@ -130,7 +130,7 @@ export function Header({ isFullscreen = false }: { isFullscreen?: boolean }) {
             selectedSession
               ? "Open selected session in focus mode"
               : focusedSessionIds.length > 0
-                ? "Open pinned sessions in focus mode"
+                ? "Open chats in focus mode"
                 : "Select or pin a session to focus"
           }
         />

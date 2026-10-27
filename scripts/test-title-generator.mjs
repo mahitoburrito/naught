@@ -93,6 +93,16 @@ check(
   JSON.stringify(secretTitle),
 );
 
+// Titles stay readable and stable even when no provider is available.
+check(fallbackSessionTitle("please can you help me fix the Stripe checkout spinner") === "Fix the Stripe checkout spinner", "layered courtesy is removed");
+check(fallbackSessionTitle("Reply with only OK. Do not use tools or change files.") === "Quick reply test", "reply tests have a useful name");
+check(fallbackSessionTitle("Read the attached sample chat. Reply with only the project name.") === "Read sample chat", "sample-chat task does not include reply instructions");
+check(fallbackSessionTitleFromHistory("OK", ["Fix Stripe checkout spinner", "yes", "/model", "Reply with only OK"]) === "Fix Stripe checkout spinner", "follow-ups and smoke tests do not replace the real task");
+check(fallbackSessionTitleFromHistory("latest", ["/model", "Fix Stripe checkout spinner"]) === "Fix Stripe checkout spinner", "a real task replaces slash-command setup");
+const bounded = fallbackSessionTitle("Review the very long document about international customer payment processing integration details");
+check(bounded.length <= 64 && wordCount(bounded) <= 8 && !bounded.endsWith("integrat"), "sidebar names fit without chopping a normal word");
+check(fallbackSessionTitleFromHistory("continue", ["Review Probe launch voice-over", "continue", "thanks"]) === "Review Probe launch voice-over", "sentence case preserves proper names");
+
 // ---- config shape ----
 const config = loadTitleGenerationConfig();
 check(

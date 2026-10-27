@@ -1,637 +1,191 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { createPortal } from "react-dom";
 import { type Node } from "@xyflow/react";
 import { useStore, type AgentSession, type AgentStatus } from "../stores/useStore";
-import { AgentIcon, getAgentAccentColor } from "./AgentIcon";
+import { openNewAgentDialog, newAgentShortcutLabel } from "../utils/agentLauncher";
 import { Codicon } from "./Codicon";
 
-const statusDot: Record<AgentStatus, string> = {
-  creating: "oklch(0.72 0.08 270)",
-  running: "oklch(0.72 0.1 150)",
-  tool_calling: "oklch(0.72 0.1 150)",
-  waiting_input: "oklch(0.72 0.1 48)",
-  idle: "var(--status-ready)",
-  disconnected: "oklch(0.52 0.012 260)",
-  error: "oklch(0.68 0.14 25)",
-};
-
 const statusLabel: Record<AgentStatus, string> = {
-  creating: "Starting",
-  running: "Working",
-  tool_calling: "Working",
-  waiting_input: "Needs input",
-  idle: "Ready",
-  disconnected: "Offline",
-  error: "Error",
+  creating: "Starting", running: "Working", tool_calling: "Working",
+  waiting_input: "Needs input", idle: "Ready", disconnected: "Offline", error: "Error",
 };
-
-type SessionEntry = {
-  nodeId: string;
-  session: AgentSession;
-  node: Node | undefined;
-};
-
-function getSessionTitle(entry: SessionEntry): string {
-  const label = typeof entry.node?.data?.label === "string" ? entry.node.data.label.trim() : "";
-  const agentName = entry.session.agentName?.trim() || "";
-  const customName = entry.session.customName?.trim();
-  const ticketTitle = entry.session.ticketTitle?.trim();
-
-  if (customName) return customName;
-  if (ticketTitle) return ticketTitle;
-  if (label && label !== agentName && label !== entry.session.agentId) return label;
-  return agentName || "Session";
+type Entry = { nodeId: string; session: AgentSession; node?: Node };
+type Group = { key: string; name: string; entries: Entry[] };
+type Menu = { nodeId: string | null; left: number; top: number };
+function titleFor({ session, node }: Entry) {
+  const label = typeof node?.data.label === "string" ? node.data.label.trim() : "";
+  return session.customName?.trim() || session.ticketTitle?.trim() ||
+    (label && label !== session.agentName && label !== session.agentId ? label : "") || `New ${session.agentName || "agent"} chat`;
 }
-
-function sessionCreatedAt(entry: SessionEntry): number {
-  return new Date(entry.session.createdAt).getTime() || 0;
-}
-
-const STALE_SESSION_MS = 24 * 60 * 60 * 1000;
-const SESSION_RAIL_HOVER_DELAY_MS = 250;
-
-function sessionLastActivityAt(entry: SessionEntry): number {
-  return entry.session.lastActivityAt || sessionCreatedAt(entry);
-}
-
-function isCleanupCandidate(entry: SessionEntry, now = Date.now()): boolean {
-  if (entry.session.status === "disconnected") return true;
-  return entry.session.status === "idle" && now - sessionLastActivityAt(entry) >= STALE_SESSION_MS;
-}
-
-function groupKeyFor(session: AgentSession): string {
-  return session.originalCwd || session.cwd || "Other";
-}
-
-type SessionGroup = {
-  key: string;
-  name: string;
-  entries: SessionEntry[];
-  newestAt: number;
-};
+function activityAt({ session }: Entry) { return session.lastActivityAt || Date.parse(session.createdAt) || 0; }
+function projectFor({ session }: Entry) { return session.originalCwd || session.cwd || "Other"; }
 
 export function SessionListPanel() {
-  const {
-    sessionListOpen,
-    setSessionListOpen,
-    sessions,
-    nodes,
-    statusFilter,
-    selectedNodeId,
-    setSelectedNodeId,
-    setSidebarOpen,
-    viewMode,
-    addFocusedSession,
-    removeFocusedSession,
-    focusedSessionIds,
-    collapsedSessionGroups,
-    toggleSessionGroup,
-  } = useStore();
-
-  const focusRailCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const focusRailOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [visibleCount, setVisibleCount] = useState(12);
-  const [focusRailOpen, setFocusRailOpen] = useState(false);
-  const railTriggerRef = useRef<HTMLButtonElement>(null);
-  const railPanelRef = useRef<HTMLElement>(null);
+  const store = useStore();
+  const { sessions, nodes, selectedNodeId, sessionListOpen, setSessionListOpen, viewMode,
+    pinnedSessionIds, togglePinnedSession, sessionListGrouping, setSessionListGrouping,
+    collapsedSessionGroups, toggleSessionGroup, sessionReadAt, markSessionRead, agentActivityEvents } = store;
+  const inFocus = viewMode === "focus";
+  const [focusOpen, setFocusOpen] = useState(false);
+  const showPanel = inFocus ? focusOpen : sessionListOpen;
+  const [query, setQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(40);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const panelRef = useRef<HTMLElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  const inFocusMode = viewMode === "focus";
-
-  const { listedSessions, sessionGroups, allEntries } = useMemo(() => {
-    const allEntries = Array.from(sessions.entries()).map(([nodeId, session]) => ({
-      nodeId,
-      session,
-      node: nodes.find((node) => node.id === nodeId),
-    })) as SessionEntry[];
-
-    const entries = allEntries.filter((entry) => entry.session.status !== "disconnected");
-
-    const statusFiltered = entries.filter((entry) => {
-      if (statusFilter === "all") return true;
-      if (statusFilter === "running") {
-        return entry.session.status === "running" || entry.session.status === "tool_calling";
-      }
-      return entry.session.status === statusFilter;
+  const allEntries = useMemo(() => Array.from(sessions, ([nodeId, session]) => ({ nodeId, session, node: nodes.find(n => n.id === nodeId) }))
+    .sort((a, b) => activityAt(b) - activityAt(a) || a.nodeId.localeCompare(b.nodeId)), [sessions, nodes]);
+  const lastDone = useMemo(() => {
+    const result: Record<string, number> = {};
+    for (const event of agentActivityEvents) if (event.status === "idle") result[event.nodeId] = Math.max(result[event.nodeId] || 0, event.createdAt);
+    return result;
+  }, [agentActivityEvents]);
+  useEffect(() => {
+    if (selectedNodeId && (inFocus || store.sidebarOpen)) markSessionRead(selectedNodeId, lastDone[selectedNodeId] || 0);
+  }, [selectedNodeId, inFocus, store.sidebarOpen, lastDone, markSessionRead]);
+  const filtered = useMemo(() => {
+    const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    return allEntries.filter(entry => {
+      const text = `${titleFor(entry)} ${entry.session.agentName} ${projectFor(entry)} ${entry.session.gitBranch || ""}`.toLocaleLowerCase();
+      return words.every(word => text.includes(word));
     });
-
-    // Focus is also the history picker: stopped chats must remain reachable
-    // after a restart, regardless of the canvas status filter.
-    const listedEntries = selectionMode || inFocusMode ? allEntries : statusFiltered;
-    const sorted = [...listedEntries].sort((a, b) => sessionCreatedAt(b) - sessionCreatedAt(a));
-
-    const groupsByKey = new Map<string, SessionGroup>();
-    for (const entry of sorted) {
-      const key = groupKeyFor(entry.session);
-      let group = groupsByKey.get(key);
-      if (!group) {
-        const name = key.split("/").pop() || key;
-        group = { key, name, entries: [], newestAt: 0 };
-        groupsByKey.set(key, group);
+  }, [allEntries, query]);
+  const groups = useMemo(() => {
+    const pinned = filtered.filter(entry => pinnedSessionIds.includes(entry.nodeId));
+    const recent = filtered.filter(entry => !pinnedSessionIds.includes(entry.nodeId));
+    const result: Group[] = pinned.length ? [{ key: "chat-pinned", name: "Pinned", entries: pinned }] : [];
+    if (sessionListGrouping === "recent") result.push({ key: "chat-recent", name: query ? "Results" : "Recents", entries: recent });
+    else {
+      const projects = new Map<string, Group>();
+      for (const entry of recent) {
+        const path = projectFor(entry);
+        if (!projects.has(path)) projects.set(path, { key: path, name: path.split("/").filter(Boolean).at(-1) || path, entries: [] });
+        projects.get(path)!.entries.push(entry);
       }
-      group.entries.push(entry);
-      group.newestAt = Math.max(group.newestAt, sessionCreatedAt(entry));
+      result.push(...projects.values());
     }
-
-    const groups = Array.from(groupsByKey.values()).sort((a, b) => b.newestAt - a.newestAt);
-
-    return {
-      listedSessions: sorted,
-      sessionGroups: groups,
-      allEntries,
+    return result;
+  }, [filtered, pinnedSessionIds, sessionListGrouping, query]);
+  let budget = visibleCount;
+  const visibleGroups = groups.map(group => {
+    const collapsed = !query && collapsedSessionGroups.includes(group.key);
+    const entries = collapsed ? [] : group.entries.slice(0, Math.max(0, budget));
+    budget -= entries.length;
+    return { ...group, visible: entries, collapsed };
+  });
+  const hasMore = visibleGroups.some(group => !group.collapsed && group.visible.length < group.entries.length);
+  const closePanel = useCallback(() => { if (inFocus) setFocusOpen(false); else setSessionListOpen(false); setMenu(null); }, [inFocus, setSessionListOpen]);
+  useEffect(() => { setQuery(""); setVisibleCount(40); setMenu(null); }, [inFocus]);
+  useEffect(() => { setVisibleCount(40); }, [query, sessionListGrouping]);
+  useEffect(() => { setSelectedIds(ids => new Set([...ids].filter(id => sessions.has(id)))); }, [sessions]);
+  useEffect(() => {
+    if (!menu) return;
+    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [menu]);
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      const target = event.target as globalThis.Node;
+      if (menuRef.current?.contains(target)) return;
+      setMenu(null);
+      if (inFocus && window.innerWidth < 760 && !selectionMode && !renaming && !panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) setFocusOpen(false);
     };
-  }, [nodes, selectionMode, sessions, statusFilter, inFocusMode]);
-
-  const cleanupCandidates = useMemo(
-    () => allEntries.filter((entry) => isCleanupCandidate(entry)),
-    [allEntries],
-  );
-
-  // Cap rendered rows across groups, expanding with "View more".
-  const visibleGroups = useMemo(() => {
-    const out: SessionGroup[] = [];
-    let budget = visibleCount;
-    for (const group of sessionGroups) {
-      if (budget <= 0) break;
-      const collapsed = collapsedSessionGroups.includes(group.key);
-      if (collapsed) {
-        out.push({ ...group, entries: [] });
-        continue;
+    const keys = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b" && !event.isComposing) {
+        event.preventDefault();
+        if (inFocus) setFocusOpen(open => !open); else setSessionListOpen(!sessionListOpen);
       }
-      const take = group.entries.slice(0, budget);
-      budget -= take.length;
-      out.push({ ...group, entries: take });
-    }
-    return out;
-  }, [collapsedSessionGroups, sessionGroups, visibleCount]);
+      if (event.key !== "Escape" || !showPanel) return;
+      event.preventDefault(); event.stopPropagation();
+      if (menu) setMenu(null);
+      else if (renaming) { if (!saving) { setRenaming(null); setError(""); } }
+      else if (selectionMode) { setSelectionMode(false); setSelectedIds(new Set()); }
+      else { closePanel(); triggerRef.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", outside); window.addEventListener("keydown", keys, true);
+    return () => { document.removeEventListener("pointerdown", outside); window.removeEventListener("keydown", keys, true); };
+  }, [inFocus, sessionListOpen, setSessionListOpen, showPanel, selectionMode, renaming, saving, menu, closePanel]);
 
-  const renderedCount = visibleGroups.reduce((sum, group) => sum + group.entries.length, 0);
-  const collapsedCount = sessionGroups.reduce(
-    (sum, group) =>
-      collapsedSessionGroups.includes(group.key) ? sum + group.entries.length : sum,
-    0,
-  );
-  const hasMore = renderedCount + collapsedCount < listedSessions.length;
-
-  useEffect(() => { setSelectedIds((current) => new Set([...current].filter((id) => sessions.has(id)))); }, [sessions]);
-  const openTogether = () => {
-    const ids = allEntries.filter((entry) => selectedIds.has(entry.nodeId)).map((entry) => entry.nodeId);
-    if (!ids.length) return;
-    useStore.getState().openSessionsInFocus(ids);
-    setSelectionMode(false); setSelectedIds(new Set()); setFocusRailOpen(false);
+  const toggleSelected = (nodeId: string) => setSelectedIds(current => { const next = new Set(current); if (next.has(nodeId)) next.delete(nodeId); else next.add(nodeId); return next; });
+  const openChat = (nodeId: string, beside = false) => {
+    if (selectionMode) { toggleSelected(nodeId); return; }
+    store.setSelectedNodeId(nodeId); markSessionRead(nodeId);
+    if (inFocus || beside) {
+      if (beside) store.openSessionInFocus(nodeId); else store.openSessionsInFocus([nodeId]);
+      if (!inFocus || window.innerWidth < 760) closePanel();
+    } else store.setSidebarOpen(true);
   };
-
-  const startSelection = useCallback((preselectCleanup: boolean) => {
-    setSelectionMode(true);
-    setSelectedIds(
-      new Set(preselectCleanup ? cleanupCandidates.map((entry) => entry.nodeId) : []),
-    );
-    setVisibleCount((count) => Math.max(count, Math.min(allEntries.length, 48)));
-  }, [allEntries.length, cleanupCandidates]);
-
-  const toggleSelected = useCallback((nodeId: string) => {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      if (next.has(nodeId)) next.delete(nodeId);
-      else next.add(nodeId);
-      return next;
-    });
-  }, []);
-
-  const cancelSelection = useCallback(() => {
-    setSelectionMode(false);
-    setSelectedIds(new Set());
-  }, []);
-
-  const deleteSelected = useCallback(() => {
-    const selectedEntries = allEntries.filter((entry) => selectedIds.has(entry.nodeId));
-    useStore.getState().requestDeleteSessions(selectedEntries.map((entry) => entry.nodeId));
-  }, [allEntries, selectedIds]);
-
-  useEffect(() => {
-    if (!inFocusMode) {
-      setFocusRailOpen(false);
-      return;
-    }
-    setSessionListOpen(false);
-    setFocusRailOpen(false);
-  }, [inFocusMode, setSessionListOpen]);
-
-  useEffect(
-    () => () => {
-      if (focusRailCloseTimerRef.current) {
-        clearTimeout(focusRailCloseTimerRef.current);
-      }
-      if (focusRailOpenTimerRef.current) {
-        clearTimeout(focusRailOpenTimerRef.current);
-      }
-    },
-    [],
-  );
-
-  const openFocusRail = useCallback(() => {
-    if (focusRailOpenTimerRef.current) {
-      clearTimeout(focusRailOpenTimerRef.current);
-      focusRailOpenTimerRef.current = null;
-    }
-    if (focusRailCloseTimerRef.current) {
-      clearTimeout(focusRailCloseTimerRef.current);
-      focusRailCloseTimerRef.current = null;
-    }
-    setFocusRailOpen(true);
-  }, []);
-
-  const scheduleFocusRailOpen = useCallback(() => {
-    if (focusRailOpen) return;
-    if (focusRailOpenTimerRef.current) clearTimeout(focusRailOpenTimerRef.current);
-    focusRailOpenTimerRef.current = setTimeout(() => {
-      focusRailOpenTimerRef.current = null;
-      openFocusRail();
-    }, SESSION_RAIL_HOVER_DELAY_MS);
-  }, [focusRailOpen, openFocusRail]);
-
-  const cancelFocusRailOpen = useCallback(() => {
-    if (!focusRailOpenTimerRef.current) return;
-    clearTimeout(focusRailOpenTimerRef.current);
-    focusRailOpenTimerRef.current = null;
-  }, []);
-
-  const scheduleFocusRailClose = useCallback(() => {
-    if (focusRailCloseTimerRef.current) {
-      clearTimeout(focusRailCloseTimerRef.current);
-    }
-    focusRailCloseTimerRef.current = setTimeout(() => {
-      setFocusRailOpen(false);
-      focusRailCloseTimerRef.current = null;
-    }, 450);
-  }, []);
-
-  const handleSessionClick = useCallback(
-    (nodeId: string) => {
-      if (selectionMode) {
-        toggleSelected(nodeId);
-        return;
-      }
-      setSelectedNodeId(nodeId);
-      if (viewMode === "focus") {
-        // Already in focus: clicking a list row adds it as another pane.
-        addFocusedSession(nodeId);
-        setSidebarOpen(false);
-        setFocusRailOpen(false);
-        return;
-      }
-
-      // From canvas, one click opens the chat preview and keeps the map in view.
-      setSidebarOpen(true);
-    },
-    [
-      addFocusedSession,
-      selectionMode,
-      setSelectedNodeId,
-      setSidebarOpen,
-      toggleSelected,
-      viewMode,
-    ],
-  );
-
-  // Double-click mirrors AgentNode: pin the session and jump into focus mode.
-  const handleSessionDoubleClick = useCallback(
-    (nodeId: string) => {
-      if (selectionMode) return;
-      setSelectedNodeId(nodeId);
-      useStore.getState().openSessionInFocus(nodeId);
-      setSidebarOpen(false);
-      setFocusRailOpen(false);
-    },
-    [selectionMode, setSelectedNodeId, setSidebarOpen],
-  );
-
-  const handleSessionPinToggle = useCallback(
-    (nodeId: string, isPinned: boolean) => {
-      if (isPinned) {
-        removeFocusedSession(nodeId);
-      } else {
-        addFocusedSession(nodeId);
-      }
-    },
-    [addFocusedSession, removeFocusedSession],
-  );
-
-  const showPanel = inFocusMode ? focusRailOpen : sessionListOpen || focusRailOpen;
-
-  // Focus has a stable click toggle. Hover must not unmount the button or
-  // close the list while the pointer travels from the title bar to a row.
-  useEffect(() => {
-    if (!inFocusMode || !focusRailOpen) return;
-    const dismiss = (event: PointerEvent) => {
-      if (selectionMode || railTriggerRef.current?.contains(event.target as globalThis.Node) || railPanelRef.current?.contains(event.target as globalThis.Node)) return;
-      setFocusRailOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (selectionMode) cancelSelection();
-      else {
-        setFocusRailOpen(false);
-        railTriggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", dismiss);
-    window.addEventListener("keydown", escape, true);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      window.removeEventListener("keydown", escape, true);
-    };
-  }, [inFocusMode, focusRailOpen, selectionMode, cancelSelection]);
+  const openMenu = (nodeId: string | null, button: HTMLButtonElement) => {
+    const rect = button.getBoundingClientRect();
+    setMenu({ nodeId, left: Math.max(8, Math.min(rect.right - 200, window.innerWidth - 208)), top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 230)) });
+  };
+  const rename = async (entry: Entry) => {
+    const clean = name.trim(); if (!clean || saving) return;
+    setSaving(true); setError("");
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(entry.session.sessionId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ customName: clean }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not rename this chat.");
+      store.updateSession(entry.nodeId, { customName: clean });
+      if (entry.node) store.updateNode(entry.nodeId, { data: { ...entry.node.data, label: clean } });
+      setRenaming(null);
+    } catch { setError("Could not save the title. Try again."); }
+    finally { setSaving(false); }
+  };
+  const menuEntry = menu?.nodeId ? allEntries.find(entry => entry.nodeId === menu.nodeId) : null;
 
   return <>
-    {(inFocusMode || !showPanel) && (
-      <button
-        ref={railTriggerRef}
-        type="button"
-        className={`group titlebar-no-drag fixed flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-surface-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
-          inFocusMode ? "left-[100px] top-2 z-[95]" : "left-2 top-14 z-[55] border border-border bg-surface shadow-sm"
-        }`}
-        onPointerEnter={inFocusMode ? undefined : scheduleFocusRailOpen}
-        onPointerLeave={inFocusMode ? undefined : cancelFocusRailOpen}
-        onFocus={inFocusMode ? undefined : openFocusRail}
-        onClick={() => {
-          if (inFocusMode) setFocusRailOpen((open) => !open);
-          else openFocusRail();
-        }}
-        aria-label={inFocusMode ? "Sessions" : "Show chats"}
-        title="Sessions"
-        aria-expanded={showPanel}
-        aria-controls="workspace-sessions"
-      >
-        <Codicon name="list-unordered" size={16} />
-      </button>
-    )}
-    {showPanel && (
-    <motion.aside
-      ref={railPanelRef}
-      id="workspace-sessions"
-      aria-label="Sessions"
-      initial={{ x: "-100%", opacity: 0 }}
-      animate={{ x: 0, opacity: 1 }}
-      exit={{ x: "-100%", opacity: 0 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      onPointerEnter={() => {
-        if (!inFocusMode && !sessionListOpen) openFocusRail();
-      }}
-      onPointerLeave={() => {
-        if (!inFocusMode && !sessionListOpen && !selectionMode) scheduleFocusRailClose();
-      }}
-      className={`workspace-glass-strong fixed flex flex-col overflow-hidden ${
-        inFocusMode
-          ? "bottom-2 left-2 top-12 z-[70] w-[280px] max-w-[calc(100vw-16px)] rounded-xl shadow-2xl"
-          : "bottom-2 left-2 top-12 z-40 w-[276px] rounded-xl"
-      }`}
-    >
-      <div className="flex-shrink-0 border-b border-white/[0.065] px-3 py-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-medium text-zinc-300">
-            {selectionMode ? `${selectedIds.size} selected` : "Sessions"}
-          </span>
-          <div className="flex items-center gap-2">
-            {selectionMode ? (
-              <>
-                <button type="button" onClick={() => setSelectedIds(new Set(selectedIds.size === allEntries.length ? [] : allEntries.map((entry) => entry.nodeId)))} className="rounded px-1.5 py-1 text-[10px] text-zinc-300">{selectedIds.size === allEntries.length ? "Clear" : "All"}</button>
-                {cleanupCandidates.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => startSelection(true)}
-                    className="rounded-[5px] px-1.5 py-1 text-[10px] text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
-                    title="Select offline sessions and sessions idle for 24 hours"
-                  >
-                    Old {cleanupCandidates.length}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={cancelSelection}
-                  className="rounded-[5px] px-1.5 py-1 text-[10px] text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
-                >
-                  Done
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="text-[10px] text-zinc-700">{listedSessions.length}</span>
-                {cleanupCandidates.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => startSelection(true)}
-                    className="flex h-5 items-center gap-1 rounded-[5px] px-1 text-zinc-600 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
-                    title={`Review ${cleanupCandidates.length} offline or 24-hour idle session${cleanupCandidates.length === 1 ? "" : "s"}`}
-                  >
-                    <Codicon name="trash" size={12} />
-                    <span className="text-[10px]">{cleanupCandidates.length}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => startSelection(false)}
-                  className="rounded-[5px] px-1.5 py-1 text-[10px] text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
-                >
-                  Select
-                </button>
-              </>
-            )}
-            {!selectionMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (inFocusMode || !sessionListOpen) {
-                    setFocusRailOpen(false);
-                  } else {
-                    setSessionListOpen(false);
-                  }
-                }}
-                className="flex h-5 w-5 items-center justify-center rounded-[5px] text-zinc-600 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
-                title="Close sessions"
-              >
-                <Codicon name="close" size={12} />
-              </button>
-            )}
-          </div>
-        </div>
-
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto py-1">
-        {listedSessions.length === 0 ? (
-          <div className="px-4 py-8 text-center text-xs text-zinc-600">
-            {sessions.size === 0 ? "No sessions yet" : "No online sessions"}
-          </div>
-        ) : (
-          <>
-            {visibleGroups.map((group) => {
-              const isCollapsed = collapsedSessionGroups.includes(group.key);
-              const totalInGroup =
-                sessionGroups.find((g) => g.key === group.key)?.entries.length ?? 0;
-              return (
-                <div key={group.key} className="mb-1">
-                  <button
-                    type="button"
-                    onClick={() => toggleSessionGroup(group.key)}
-                    className="group/header flex h-8 w-full items-center gap-1.5 px-2.5 text-left text-zinc-500 transition-colors hover:bg-white/[0.03] hover:text-zinc-300"
-                    title={group.key}
-                    aria-expanded={!isCollapsed}
-                  >
-                    {isCollapsed ? (
-                      <Codicon name="chevron-right" size={12} className="flex-shrink-0" />
-                    ) : (
-                      <Codicon name="chevron-down" size={12} className="flex-shrink-0" />
-                    )}
-                    <Codicon
-                      name={isCollapsed ? "folder" : "folder-opened"}
-                      size={14}
-                      className="flex-shrink-0 text-zinc-500 group-hover/header:text-zinc-300"
-                    />
-                    <span className="truncate text-[11px] font-medium">
-                      {group.name}
-                    </span>
-                    <span className="ml-auto flex-shrink-0 font-mono text-[9px] text-zinc-600">
-                      {totalInGroup}
-                    </span>
-                  </button>
-
-                  {!isCollapsed && (
-                    <div className="ml-[18px] border-l border-white/[0.055] pb-0.5 pl-1.5 pr-1.5">
-                      {group.entries.map(({ nodeId, session, node }) => {
-              const isSelected = selectedNodeId === nodeId;
-              const isChecked = selectedIds.has(nodeId);
-              const displayName = getSessionTitle({ nodeId, session, node });
-              const displayColor = getAgentAccentColor(
-                session.agentId,
-                session.customColor || session.color,
-              );
-              const iconId = (node?.data?.icon as string) || session.agentId;
-              const statusColor = statusDot[session.status] || statusDot.idle;
-              const isPinned = focusedSessionIds.includes(nodeId);
-
-              return (
-                <div
-                  key={nodeId}
-                  className={`group/session flex w-full items-center rounded-[7px] pr-1 text-left transition-colors ${
-                    selectionMode && isChecked
-                      ? "bg-white/[0.075]"
-                      : isSelected && !selectionMode
-                      ? "bg-white/[0.065]"
-                      : "hover:bg-white/[0.035]"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleSessionClick(nodeId)}
-                    onDoubleClick={() => handleSessionDoubleClick(nodeId)}
-                    className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 text-left"
-                    title={selectionMode ? "Select chat" : "Double-click to focus"}
-                    aria-pressed={selectionMode ? isChecked : undefined}
-                  >
-                    <div className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-[6px] border border-white/[0.06] bg-white/[0.025]">
-                      <AgentIcon
-                        agentId={session.agentId}
-                        iconId={iconId}
-                        className="h-3.5 w-3.5"
-                        style={{ color: displayColor }}
-                      />
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-[11px] font-medium text-zinc-200">
-                          {displayName}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[9px] text-zinc-600">
-                        <span className="relative flex h-1.5 w-1.5 flex-shrink-0">
-                          {session.status === "waiting_input" && (
-                            <span
-                              className="absolute inset-0 rounded-full opacity-40 motion-safe:animate-ping"
-                              style={{ backgroundColor: statusColor, animationDuration: "1.2s" }}
-                            />
-                          )}
-                          <span
-                            className="relative h-1.5 w-1.5 rounded-full"
-                            style={{ backgroundColor: statusColor }}
-                          />
-                        </span>
-                        <span style={session.status === "idle" ? { color: "var(--status-ready)", background: "var(--status-ready-bg)", borderRadius: 4, padding: "1px 4px" } : undefined}>{statusLabel[session.status]}</span>
-                          {session.gitBranch && (
-                            <span className="flex min-w-0 items-center gap-0.5">
-                              <span aria-hidden="true">·</span>
-                              <Codicon name="git-branch-compact" size={9} className="flex-shrink-0" />
-                              <span className="truncate">{session.gitBranch}</span>
-                            </span>
-                          )}
-                      </div>
-                    </div>
-                  </button>
-
-                  {selectionMode ? (
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => toggleSelected(nodeId)}
-                      className="mr-1 h-3.5 w-3.5 flex-shrink-0 accent-zinc-400"
-                      aria-label={`Select ${displayName}`}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleSessionPinToggle(nodeId, isPinned)}
-                      className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-[6px] transition-[color,background-color,opacity] ${
-                        isPinned
-                          ? "bg-white/[0.06] text-zinc-200"
-                          : "text-zinc-600 opacity-0 hover:bg-white/[0.05] hover:text-zinc-200 group-hover/session:opacity-100 focus-visible:opacity-100"
-                      }`}
-                      title={isPinned ? "Unpin from focus mode" : "Pin to focus mode"}
-                      aria-label={isPinned ? "Unpin from focus mode" : "Pin to focus mode"}
-                    >
-                      <Codicon name={isPinned ? "pinned" : "pin"} size={13} />
-                    </button>
-                  )}
-                </div>
-              );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {hasMore && (
-              <div className="px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => setVisibleCount((count) => count + 12)}
-                  className="w-full rounded-md border border-border bg-canvas px-3 py-2 text-xs font-medium text-zinc-500 transition-colors hover:bg-surface hover:text-zinc-200"
-                >
-                  View more
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-      {selectionMode && (
-        <div className="flex flex-shrink-0 items-center justify-between border-t border-white/[0.065] px-3 py-2.5">
-          <button type="button" onClick={openTogether} disabled={!selectedIds.size} className="rounded-md bg-surface-active px-2 py-1.5 text-[10px] text-zinc-100 disabled:opacity-40">Open together</button>
-          <button
-            type="button"
-            onClick={deleteSelected}
-            disabled={selectedIds.size === 0}
-            className="rounded-[6px] bg-[oklch(0.42_0.07_25/0.35)] px-2.5 py-1.5 text-[10px] font-medium text-[oklch(0.76_0.1_25)] transition-colors hover:bg-[oklch(0.46_0.08_25/0.5)] disabled:cursor-not-allowed disabled:bg-white/[0.025] disabled:text-zinc-700"
-          >
-            Delete{selectedIds.size > 0 ? ` ${selectedIds.size}` : ""}
-          </button>
-        </div>
-      )}
-    </motion.aside>
-    )}
+    {(inFocus || !showPanel) && <button ref={triggerRef} type="button" className={`chat-list-toggle titlebar-no-drag ${inFocus ? "chat-list-toggle-focus" : ""}`} aria-label={inFocus ? "Sessions" : "Show chats"} title="Chats (⌘B)" aria-expanded={showPanel} aria-controls="workspace-sessions" onClick={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(true)}><Codicon name="layout-sidebar-left" size={17} /></button>}
+    {showPanel && <aside ref={panelRef} id="workspace-sessions" aria-label="Sessions" className={`chat-list-panel ${inFocus ? "chat-list-panel-focus" : ""}`}>
+      <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : "Chats"}</span><div>
+        {!selectionMode && <button type="button" aria-label="Chat list options" onClick={event => openMenu(null, event.currentTarget)}><Codicon name="ellipsis" size={17} /></button>}
+        <button type="button" aria-label="Close sessions" onClick={closePanel}><Codicon name="layout-sidebar-left" size={16} /></button>
+      </div></header>
+      {!selectionMode && <button type="button" className="chat-list-new" onClick={() => { closePanel(); openNewAgentDialog(); }}><Codicon name="edit" size={16} /><span>New chat</span><kbd>{newAgentShortcutLabel()}</kbd></button>}
+      <label className="chat-list-search"><Codicon name="search" size={14} /><input ref={searchRef} aria-label="Search chats" placeholder="Search chats" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); searchRef.current?.focus(); }}><Codicon name="close" size={12} /></button>}</label>
+      {selectionMode && <div className="chat-list-selection"><button type="button" onClick={() => setSelectedIds(new Set(filtered.map(entry => entry.nodeId)))}>Select all</button><button type="button" onClick={() => { setSelectionMode(false); setSelectedIds(new Set()); }}>Done</button></div>}
+      <nav className="chat-list-scroll" aria-label="Chat history" onScroll={() => setMenu(null)}>
+        {filtered.length === 0 && <p className="chat-list-empty">{query ? "No chats found." : "Your chats will appear here."}</p>}
+        {visibleGroups.map(group => <section key={group.key} aria-label={group.name} className="chat-list-group">
+          {group.entries.length > 0 && <button type="button" className="chat-list-group-heading" title={group.key.startsWith("chat-") ? undefined : group.key} aria-expanded={!group.collapsed} onClick={() => toggleSessionGroup(group.key)}><span>{group.name}</span><Codicon name={group.collapsed ? "chevron-right" : "chevron-down"} size={11} /></button>}
+          {group.visible.map(entry => {
+            const title = titleFor(entry), { session, nodeId } = entry;
+            const busy = ["running", "tool_calling", "creating"].includes(session.status);
+            const attention = session.status === "waiting_input" || session.status === "error";
+            const unread = (lastDone[nodeId] || 0) > (sessionReadAt[nodeId] || 0);
+            return <div key={nodeId} className="chat-list-item" data-selected={selectedNodeId === nodeId} data-editing={renaming === nodeId}>
+              {renaming === nodeId ? <form className="chat-list-rename" onSubmit={event => { event.preventDefault(); void rename(entry); }}><input autoFocus aria-label="Chat title" maxLength={120} value={name} disabled={saving} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /><button type="submit" aria-label="Save title" disabled={saving || !name.trim()}><Codicon name="check" size={15} /></button><button type="button" aria-label="Cancel rename" disabled={saving} onClick={() => { setRenaming(null); setError(""); }}><Codicon name="close" size={14} /></button>{error && <p role="alert">{error}</p>}</form> : <>
+                <button type="button" className="chat-list-row" aria-label={`${title} ${statusLabel[session.status]}`} aria-current={selectedNodeId === nodeId ? "page" : undefined} aria-pressed={selectionMode ? selectedIds.has(nodeId) : undefined} title={`${title}\n${session.agentName} · ${projectFor(entry)} · ${statusLabel[session.status]}`} onClick={() => openChat(nodeId)} onDoubleClick={() => { if (!selectionMode) { store.openSessionsInFocus([nodeId]); closePanel(); } }}><span className="chat-list-title">{title}</span></button>
+                {selectionMode ? <input type="checkbox" checked={selectedIds.has(nodeId)} onChange={() => toggleSelected(nodeId)} aria-label={`Select ${title}`} /> : <>
+                  {busy ? <span className="chat-list-working" role="status" aria-label="Working"><Codicon name="loading" size={12} /></span> : attention ? <span className="chat-list-attention" title={statusLabel[session.status]} aria-label={statusLabel[session.status]}><Codicon name="circle-outline" size={11} /></span> : unread ? <span className="chat-list-unread" aria-label="Unread reply" title="Unread reply" /> : null}
+                  <button type="button" className="chat-list-more" aria-label={`Options for ${title}`} aria-haspopup="menu" onClick={event => openMenu(nodeId, event.currentTarget)}><Codicon name="ellipsis" size={15} /></button>
+                </>}
+              </>}
+            </div>;
+          })}
+        </section>)}
+        {hasMore && <button type="button" className="chat-list-show-more" onClick={() => setVisibleCount(count => count + 40)}>Show more</button>}
+      </nav>
+      {selectionMode && <footer className="chat-list-selection"><button type="button" disabled={!selectedIds.size} onClick={() => { store.openSessionsInFocus([...selectedIds]); setSelectionMode(false); setSelectedIds(new Set()); closePanel(); }}>Open together</button><button type="button" disabled={!selectedIds.size} onClick={() => store.requestDeleteSessions([...selectedIds])}>Delete selected</button></footer>}
+    </aside>}
+    {showPanel && menu && createPortal(<div ref={menuRef} role="menu" aria-label={menuEntry ? `Actions for ${titleFor(menuEntry)}` : "Chat list options"} className="chat-list-menu" style={{ left: menu.left, top: menu.top }} onKeyDown={event => { if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return; event.preventDefault(); const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button") || []); const at = buttons.indexOf(document.activeElement as HTMLButtonElement); buttons[event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (at + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus(); }}>
+      {menuEntry ? <>
+        <button role="menuitem" type="button" onClick={() => { togglePinnedSession(menuEntry.nodeId); setMenu(null); }}><Codicon name="pin" size={14} />{pinnedSessionIds.includes(menuEntry.nodeId) ? "Unpin chat" : "Pin chat"}</button>
+        <button role="menuitem" type="button" onClick={() => { setRenaming(menuEntry.nodeId); setName(titleFor(menuEntry)); setError(""); setMenu(null); }}><Codicon name="edit" size={14} />Rename</button>
+        <button role="menuitem" type="button" onClick={() => { openChat(menuEntry.nodeId, true); setMenu(null); }}><Codicon name="split-horizontal" size={14} />Open beside</button>
+        <button role="menuitem" type="button" onClick={() => { store.requestDeleteSessions([menuEntry.nodeId]); setMenu(null); }}><Codicon name="trash" size={14} />Delete chat…</button>
+      </> : <>
+        <button role="menuitemradio" aria-checked={sessionListGrouping === "recent"} type="button" onClick={() => { setSessionListGrouping("recent"); setMenu(null); }}><Codicon name="history" size={14} />Recent chats</button>
+        <button role="menuitemradio" aria-checked={sessionListGrouping === "project"} type="button" onClick={() => { setSessionListGrouping("project"); setMenu(null); }}><Codicon name="folder" size={14} />Group by project</button>
+        <button role="menuitem" type="button" onClick={() => { setSelectionMode(true); setMenu(null); }}><Codicon name="checklist" size={14} />Select chats</button>
+      </>}
+    </div>, document.body)}
   </>;
 }

@@ -968,3 +968,63 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-dialog, .pane
 body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-dialog, .pane-context-dialog) strong {
   font-weight: 500;
 }
+
+/* A quiet, title-first history list shared by Canvas and Focus. */
+.chat-list-panel, .chat-list-menu {
+  font-family: "Pane Inter", var(--font-ui);
+  font-weight: 400;
+  font-optical-sizing: auto;
+  color: var(--ink);
+  background: var(--surface);
+}
+.chat-list-panel { position:fixed; z-index:70; top:48px; left:8px; bottom:8px; width:260px; max-width:calc(100vw - 16px); display:flex; flex-direction:column; border:1px solid var(--line-soft); border-radius:12px; overflow:hidden; box-shadow:0 6px 24px #00000008; }
+.chat-list-panel-focus { top:54px; left:0; bottom:0; border-radius:0; border-width:0 1px 0 0; box-shadow:8px 0 24px #00000006; }
+[data-theme="light"] .chat-list-panel { background:#f9f9fa; }
+.chat-list-header { display:flex; align-items:center; justify-content:space-between; padding:10px 12px 5px; font-size:12px; font-weight:500; }
+.chat-list-header > div { display:flex; gap:2px; }
+.chat-list-header button, .chat-list-more, .chat-list-search button, .chat-list-rename button { display:grid; place-items:center; width:26px; height:26px; border-radius:6px; color:var(--ink-muted); flex-shrink:0; }
+.chat-list-header button:hover, .chat-list-more:hover, .chat-list-new:hover { background:var(--surface-hover); color:var(--ink); }
+.chat-list-new { display:flex; align-items:center; gap:9px; min-height:36px; margin:1px 8px 6px; padding:7px 8px; border-radius:7px; font-size:13px; text-align:left; }
+.chat-list-new kbd { margin-left:auto; font-family:inherit; font-size:10px; color:var(--ink-muted); }
+.chat-list-search { display:flex; align-items:center; gap:7px; margin:0 12px 6px; min-height:32px; padding:0 5px; border-bottom:1px solid var(--line-soft); color:var(--ink-muted); }
+.chat-list-search input { width:100%; min-width:0; outline:none; background:transparent; color:var(--ink); font:inherit; font-size:12px; }
+.chat-list-search:focus-within { border-color:var(--line-strong); }
+.chat-list-scroll { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; padding:0 8px 12px; scrollbar-width:thin; }
+.chat-list-group { margin:10px 0 5px; }
+.chat-list-group-heading { display:flex; align-items:center; gap:5px; width:100%; padding:4px 7px 7px; color:var(--ink-muted); font-size:11px; text-align:left; }
+.chat-list-group-heading span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-list-group-heading .codicon { opacity:0; }
+.chat-list-group-heading:hover .codicon, .chat-list-group-heading:focus-visible .codicon, .chat-list-group-heading[aria-expanded="false"] .codicon { opacity:1; }
+.chat-list-item { display:flex; align-items:center; gap:3px; min-height:32px; padding-right:4px; border-radius:7px; position:relative; }
+.chat-list-item:hover { background:var(--surface-hover); }
+.chat-list-item[data-selected="true"] { background:var(--surface-active); }
+.chat-list-row { flex:1; min-width:0; text-align:left; padding:7px; font-size:13px; line-height:18px; font-weight:400; }
+.chat-list-title { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.chat-list-more { width:22px; height:24px; opacity:0; }
+.chat-list-item:hover .chat-list-more, .chat-list-item:focus-within .chat-list-more { opacity:1; }
+.chat-list-working, .chat-list-attention { display:grid; place-items:center; flex-shrink:0; color:var(--ink-muted); }
+.chat-list-attention { color:var(--accent-orange); }
+.chat-list-unread { width:6px; height:6px; flex-shrink:0; border-radius:50%; background:#3984ff; }
+@media (prefers-reduced-motion:no-preference) { .chat-list-working .codicon { animation:chat-list-spin 1.3s linear infinite; } }
+@keyframes chat-list-spin { to { transform:rotate(360deg); } }
+.chat-list-empty { padding:20px 8px; font-size:12px; color:var(--ink-muted); }
+.chat-list-show-more { margin:5px 0; padding:7px; font-size:12px; color:var(--ink-muted); }
+.chat-list-menu { position:fixed; z-index:150; width:200px; padding:5px; border:1px solid var(--line-soft); border-radius:10px; box-shadow:0 8px 30px #0002; }
+.chat-list-menu button { width:100%; display:flex; align-items:center; gap:9px; padding:9px; border-radius:6px; font-size:12px; text-align:left; }
+.chat-list-menu button:hover, .chat-list-menu button:focus-visible { background:var(--surface-hover); outline:none; }
+.chat-list-menu button[aria-checked="true"] { background:var(--surface-active); }
+.chat-list-rename { display:flex; align-items:center; flex-wrap:wrap; width:100%; padding:3px; }
+.chat-list-rename input { flex:1; min-width:0; width:0; padding:5px; font:inherit; font-size:13px; background:var(--surface); color:var(--ink); border:1px solid var(--line-strong); border-radius:5px; }
+.chat-list-rename p { flex-basis:100%; padding:5px; font-size:11px; color:var(--error); }
+.chat-list-selection { display:flex; justify-content:space-between; gap:6px; padding:8px 12px; font-size:11px; }
+.chat-list-selection button { padding:5px; border-radius:5px; }
+.chat-list-selection button:hover { background:var(--surface-hover); }
+.chat-list-selection button:disabled { opacity:.4; }
+.chat-list-toggle { position:fixed; left:8px; top:56px; z-index:95; display:grid; place-items:center; width:32px; height:32px; border:1px solid var(--line-soft); border-radius:8px; background:var(--surface); color:var(--ink-muted); }
+.chat-list-toggle:hover { background:var(--surface-hover); }
+.chat-list-toggle-focus { left:100px; top:8px; border:0; background:transparent; }
+/* On desktop the history rail owns space; it never covers a Focus chat. */
+@media (min-width:760px) {
+  body:has(.chat-list-panel-focus) .focus-glass-stage { left:260px; }
+  body:has(.chat-list-panel-focus) .focus-toolbar { padding-left:20px; }
+}

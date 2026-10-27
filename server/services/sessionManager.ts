@@ -6,7 +6,7 @@ import { join, basename } from "path";
 import { homedir } from "os";
 import type { Session, DetectedRepo } from "../types";
 import { loadBuffer, loadState, saveState } from "./persistence";
-import { generateSessionTitle } from "./titleGenerator";
+import { generateSessionTitle, fallbackSessionTitleFromHistory } from "./titleGenerator";
 import { assertLocalChatWritable, localChatBlocked } from "./localChatFence";
 
 import { recordAgentOutput, resetAgentScreen } from "./agentChatControl";
@@ -354,7 +354,7 @@ function broadcastSessionName(sessionId: string, name: string) {
   }
 }
 
-export function scheduleSessionTitleGeneration(sessionId: string, prompt: string) {
+export function scheduleSessionTitleGeneration(sessionId: string, prompt: string, options: { localOnly?: boolean } = {}) {
   const session = sessions.get(sessionId);
   const titlePrompt = prompt.trim();
   if (!session || !titlePrompt || /^\/(?:[a-z][\w.:-]*(?:\s|$)|$)/i.test(titlePrompt)) return;
@@ -365,9 +365,17 @@ export function scheduleSessionTitleGeneration(sessionId: string, prompt: string
 
   const history = session.titlePromptHistory ?? [];
   if (history[history.length - 1] !== titlePrompt) {
-    session.titlePromptHistory = [...history, titlePrompt].slice(-TITLE_PROMPT_HISTORY_LIMIT);
+    const next = [...history, titlePrompt];
+    session.titlePromptHistory = next.length > TITLE_PROMPT_HISTORY_LIMIT ? [next[0], ...next.slice(-(TITLE_PROMPT_HISTORY_LIMIT - 1))] : next;
   }
   session.nameGenerated = true;
+
+  // Show a readable name immediately while a provider refines it in the background.
+  if (!session.customName) {
+    session.customName = session.generatedTitle = fallbackSessionTitleFromHistory(titlePrompt, session.titlePromptHistory);
+    saveState(sessions);
+    broadcastSessionName(sessionId, session.customName);
+  }
 
   const existingTimer = titleGenerationTimers.get(sessionId);
   if (existingTimer) clearTimeout(existingTimer);
@@ -376,17 +384,20 @@ export function scheduleSessionTitleGeneration(sessionId: string, prompt: string
     titleGenerationTimers.delete(sessionId);
     const currentAtStart = sessions.get(sessionId);
     if (!currentAtStart) return;
+    const requestedHistory = currentAtStart.titlePromptHistory;
+    const previousName = currentAtStart.customName;
 
-    void generateSessionTitle({
+    const pending = options.localOnly ? Promise.resolve(fallbackSessionTitleFromHistory(titlePrompt, requestedHistory)) : generateSessionTitle({
       prompt: titlePrompt,
       promptHistory: currentAtStart.titlePromptHistory,
       agentName: currentAtStart.agentName,
       cwd: currentAtStart.cwd,
       ticketTitle: currentAtStart.ticketTitle,
       gitBranch: currentAtStart.gitBranch,
-    }).then((name) => {
+    });
+    void pending.then((name) => {
       const current = sessions.get(sessionId);
-      if (!current) return;
+      if (!current || current !== currentAtStart || current.titlePromptHistory !== requestedHistory || current.customName !== previousName) return;
       if (current.customName && current.customName !== current.generatedTitle) return;
       if (!name || name === current.generatedTitle) return;
 
@@ -787,6 +798,7 @@ export async function restoreSessions() {
       lastOutputTime: 0,
       lastInputTime: 0,
       recentOutputSize: 0,
+      restoredActivityAt: node.lastActivityAt,
       customName: node.customName,
       generatedTitle: node.generatedTitle,
       titlePromptHistory: node.titlePromptHistory,

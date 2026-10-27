@@ -429,6 +429,7 @@ function AppContent() {
             command: session.command,
             color: getAgentAccentColor(session.agentId, session.customColor || agent?.color),
             createdAt: session.createdAt,
+            lastActivityAt: session.lastActivityAt,
             cwd: session.cwd,
             originalCwd: session.originalCwd,
             gitBranch: session.gitBranch,

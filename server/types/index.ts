@@ -49,6 +49,7 @@ export interface Session {
   status: AgentStatus;
   lastOutputTime: number;
   lastInputTime: number;
+  restoredActivityAt?: number;
   chatStartedAt?: number;
   recentOutputSize: number;
   customName?: string;
@@ -115,6 +116,7 @@ export interface PersistedNode {
   cwd: string;
   originalCwd?: string;
   createdAt: string;
+  lastActivityAt?: number;
   customName?: string;
   generatedTitle?: string;
   titlePromptHistory?: string[];

@@ -27,7 +27,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
-  useStore.setState({ sessions: new Map(), nodes: [], focusedSessionIds: [], workspaceViews: {}, focusLayout: "columns", selectedNodeId: null, completionNotifications: true, agentActivityEvents: [], viewMode: "canvas", deleteSelection: [], deleteToast: null, browserPanelOpen: false, activityCenterOpen: false, addAgentModalOpen: false, newSessionModalOpen: false, commandPaletteOpen: false, sessionListOpen: true, collapsedSessionGroups: [], statusFilter: "all" });
+  useStore.setState({ sessions: new Map(), nodes: [], focusedSessionIds: [], workspaceViews: {}, focusLayout: "columns", selectedNodeId: null, completionNotifications: true, agentActivityEvents: [], viewMode: "canvas", deleteSelection: [], deleteToast: null, browserPanelOpen: false, activityCenterOpen: false, addAgentModalOpen: false, newSessionModalOpen: false, commandPaletteOpen: false, sessionListOpen: true, pinnedSessionIds: [], sessionReadAt: {}, sessionListGrouping: "recent", collapsedSessionGroups: [], statusFilter: "all" });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); delete window.electronAPI; });
 
@@ -92,9 +92,9 @@ describe("open chats together", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Chat b Ready" }));
     expect(useStore.getState().selectedNodeId).toBe("b");
-    expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
+    expect(useStore.getState().focusedSessionIds).toEqual(["b"]);
     expect(screen.getByRole("textbox", { name: "Chat b" })).toBeTruthy();
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("opens stopped chat history in focus even when the canvas was filtered to running sessions", () => {
@@ -108,7 +108,7 @@ describe("open chats together", () => {
     expect(screen.getByRole("textbox", { name: "Chat b" })).toBeTruthy();
   });
 
-  it("toggles Sessions and dismisses with Escape or an outside click without leaving focus", () => {
+  it("toggles Sessions and dismisses with Escape while desktop chat clicks keep the rail open", () => {
     useStore.setState({ sessions: new Map([["a", session("a")]]) });
     useStore.getState().openSessionsInFocus(["a"]);
     render(<SessionListPanel />);
@@ -123,7 +123,7 @@ describe("open chats together", () => {
     expect(useStore.getState().viewMode).toBe("focus");
     fireEvent.click(toggle);
     fireEvent.pointerDown(document.body);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("opens every selected chat once, including more than 16; adding one preserves the others", () => {
@@ -152,8 +152,9 @@ describe("open chats together", () => {
   it("selects all rows and opens them together from the list", () => {
     useStore.setState({ sessions: new Map([["a", session("a")], ["b", session("b", "disconnected")]]) });
     render(<SessionListPanel />);
-    fireEvent.click(screen.getByRole("button", { name: "Select" }));
-    fireEvent.click(screen.getByRole("button", { name: "All", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Chat list options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Select chats" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select all", exact: true }));
     expect(screen.getByText("2 selected")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open together" }));
     expect(useStore.getState().focusedSessionIds.sort()).toEqual(["a", "b"]);

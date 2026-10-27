@@ -207,6 +207,12 @@ interface AppState {
   // Collapsed project groups in the session list (keyed by group path)
   collapsedSessionGroups: string[];
   toggleSessionGroup: (groupKey: string) => void;
+  pinnedSessionIds: string[];
+  togglePinnedSession: (nodeId: string) => void;
+  sessionListGrouping: "recent" | "project";
+  setSessionListGrouping: (grouping: "recent" | "project") => void;
+  sessionReadAt: Record<string, number>;
+  markSessionRead: (nodeId: string, at?: number) => void;
 
   // Focus Mode (multi-terminal view)
   viewMode: ViewMode;
@@ -216,7 +222,7 @@ interface AppState {
   setFocusLayout: (layout: "columns" | "grid") => void;
   workspaceViews: Record<string, "chat" | "terminal" | "split">;
   setWorkspaceView: (nodeId: string, view: "chat" | "terminal" | "split") => void;
-  focusedSessionIds: string[]; // nodeIds pinned in focus mode
+  focusedSessionIds: string[]; // Open Focus panes; separate from sidebar favorites.
   addFocusedSession: (nodeId: string) => void;
   removeFocusedSession: (nodeId: string) => void;
   // Open exactly this session in focus view (the mockup's click-a-card
@@ -304,6 +310,9 @@ function loadPersistedUIState(): Partial<AppState> {
       const parsed = JSON.parse(raw);
       return {
         sessionListOpen: parsed.sessionListOpen ?? true,
+        pinnedSessionIds: Array.isArray(parsed.pinnedSessionIds) ? [...new Set<string>(parsed.pinnedSessionIds.filter((id: unknown) => typeof id === "string"))].slice(0, 500) : [],
+        sessionListGrouping: parsed.sessionListGrouping === "project" ? "project" : "recent",
+        sessionReadAt: parsed.sessionReadAt && typeof parsed.sessionReadAt === "object" ? Object.fromEntries(Object.entries(parsed.sessionReadAt).filter(([, at]) => typeof at === "number" && Number.isFinite(at))) as Record<string, number> : {},
         collapsedSessionGroups: Array.isArray(parsed.collapsedSessionGroups)
           ? parsed.collapsedSessionGroups.slice(0, 100)
           : [],
@@ -477,6 +486,12 @@ export const useStore = create<AppState>((set) => ({
   // Session List Panel
   sessionListOpen: persisted.sessionListOpen ?? true,
   setSessionListOpen: (open) => set({ sessionListOpen: open }),
+  pinnedSessionIds: persisted.pinnedSessionIds ?? [],
+  togglePinnedSession: (nodeId) => set((state) => ({ pinnedSessionIds: state.pinnedSessionIds.includes(nodeId) ? state.pinnedSessionIds.filter(id => id !== nodeId) : [...state.pinnedSessionIds, nodeId] })),
+  sessionListGrouping: persisted.sessionListGrouping ?? "recent",
+  setSessionListGrouping: (sessionListGrouping) => set({ sessionListGrouping }),
+  sessionReadAt: persisted.sessionReadAt ?? {},
+  markSessionRead: (nodeId, at = Date.now()) => set((state) => at <= (state.sessionReadAt[nodeId] || 0) ? {} : ({ sessionReadAt: { ...state.sessionReadAt, [nodeId]: at } })),
   statusFilter: "all",
   setStatusFilter: (filter) => set({ statusFilter: filter }),
   searchQuery: "",
@@ -693,6 +708,9 @@ useStore.subscribe((state) => {
       STORAGE_KEY,
       JSON.stringify({
         sessionListOpen: state.sessionListOpen,
+        pinnedSessionIds: state.pinnedSessionIds,
+        sessionListGrouping: state.sessionListGrouping,
+        sessionReadAt: state.sessionReadAt,
         collapsedSessionGroups: state.collapsedSessionGroups,
         focusedSessionIds: state.focusedSessionIds,
         focusLayout: state.focusLayout,

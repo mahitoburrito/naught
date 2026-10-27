@@ -63,6 +63,7 @@ export function saveState(sessions: Map<string, Session>) {
       cwd: session.cwd,
       originalCwd: session.originalCwd,
       createdAt: session.createdAt,
+      lastActivityAt: Math.max(session.restoredActivityAt || 0, session.lastInputTime || 0, session.lastOutputTime || 0, Date.parse(session.createdAt) || 0),
       customName: session.customName,
       generatedTitle: session.generatedTitle,
       titlePromptHistory: session.titlePromptHistory,

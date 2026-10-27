@@ -1,0 +1,94 @@
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionListPanel } from "../src/components/SessionListPanel";
+import { useStore, type AgentSession } from "../src/stores/useStore";
+function chat(id: string, name: string, at: number, status: AgentSession["status"] = "idle"): AgentSession {
+  return { id, sessionId: id, agentId: "codex", agentName: "Codex", customName: name, command: "codex", color: "#fff", cwd: "/work/Probe", createdAt: "2026-10-20", lastActivityAt: at, status };
+}
+const response = (ok = true) => ({ ok, json: async () => ok ? { success: true } : { error: "offline" } }) as Response;
+beforeEach(() => {
+  useStore.setState({ sessions: new Map([["a", chat("a", "Fix checkout spinner", 200)], ["b", chat("b", "Review launch video", 300, "disconnected")]]), nodes: [], viewMode: "canvas", sidebarOpen: false, sessionListOpen: true, selectedNodeId: null, focusedSessionIds: [], pinnedSessionIds: [], sessionListGrouping: "recent", collapsedSessionGroups: [], sessionReadAt: {}, agentActivityEvents: [], statusFilter: "all", deleteSelection: [] });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response()));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+function options(title: string) { fireEvent.click(screen.getByRole("button", { name: `Options for ${title}` })); }
+
+describe("chat history", () => {
+  it("keeps offline history reachable and sorts by activity instead of creation", () => {
+    useStore.setState({ statusFilter: "running" }); render(<SessionListPanel />);
+    const recent = screen.getByRole("region", { name: "Recents" });
+    expect(within(recent).getAllByRole("button").filter(x => x.className === "chat-list-row").map(x => x.textContent)).toEqual(["Review launch video", "Fix checkout spinner"]);
+    fireEvent.click(screen.getByRole("button", { name: "Review launch video Offline" }));
+    expect(useStore.getState().selectedNodeId).toBe("b");
+    expect(useStore.getState().sidebarOpen).toBe(true);
+    expect(useStore.getState().viewMode).toBe("canvas");
+  });
+  it("searches title, provider and project, including stopped chats", () => {
+    render(<SessionListPanel />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search chats" }), { target: { value: "VIDEO codex Probe" } });
+    expect(screen.getByRole("button", { name: "Review launch video Offline" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Fix checkout spinner Ready" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search chats" }), { target: { value: "missing" } });
+    expect(screen.getByText("No chats found.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByRole("button", { name: "Fix checkout spinner Ready" })).toBeTruthy();
+  });
+  it("pins durably without opening or closing any Focus panes", () => {
+    useStore.setState({ focusedSessionIds: ["b"] }); render(<SessionListPanel />);
+    options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Pin chat" }));
+    expect(within(screen.getByRole("region", { name: "Pinned" })).getByRole("button", { name: "Fix checkout spinner Ready" })).toBeTruthy();
+    expect(useStore.getState().focusedSessionIds).toEqual(["b"]);
+    expect(JSON.parse(localStorage.getItem("openui-desktop-ui-state")!).pinnedSessionIds).toEqual(["a"]);
+    options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Unpin chat" }));
+    expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
+  });
+  it("saves rename to the server and leaves the old name when saving fails", async () => {
+    render(<SessionListPanel />); options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Chat title" }), { target: { value: "  Fix Stripe checkout  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Fix Stripe checkout Ready" })).toBeTruthy());
+    expect(fetch).toHaveBeenCalledWith("/api/sessions/a", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ customName: "Fix Stripe checkout" }) }));
+    options("Fix Stripe checkout"); fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    vi.mocked(fetch).mockResolvedValue(response(false));
+    fireEvent.change(screen.getByRole("textbox", { name: "Chat title" }), { target: { value: "Unsaved title" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save title" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Could not save"));
+    expect(useStore.getState().sessions.get("a")?.customName).toBe("Fix Stripe checkout");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Fix Stripe checkout Ready" })).toBeTruthy();
+  });
+  it("shows project groups on request and keeps pins above them", () => {
+    useStore.setState({ pinnedSessionIds: ["a"] }); render(<SessionListPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Chat list options" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Group by project" }));
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Probe" })).getByRole("button", { name: "Review launch video Offline" })).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem("openui-desktop-ui-state")!).sessionListGrouping).toBe("project");
+  });
+  it("marks a completed reply read when its chat is opened, and marks later replies unread", () => {
+    useStore.setState({ agentActivityEvents: [{ id: "done", nodeId: "a", sessionId: "a", title: "Done", body: "", color: "", status: "idle", createdAt: 100 }] });
+    render(<SessionListPanel />); expect(screen.getByLabelText("Unread reply")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fix checkout spinner Ready" }));
+    expect(screen.queryByLabelText("Unread reply")).toBeNull();
+    act(() => useStore.getState().setSidebarOpen(false));
+    act(() => useStore.setState({ agentActivityEvents: [{ id: "next", nodeId: "a", sessionId: "a", title: "Done", body: "", color: "", status: "idle", createdAt: Date.now() + 5000 }] }));
+    expect(screen.getByLabelText("Unread reply")).toBeTruthy();
+  });
+  it("switches one Focus chat on click and opens another beside it only on request", () => {
+    useStore.setState({ viewMode: "focus", focusedSessionIds: ["a"] }); render(<SessionListPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review launch video Offline" }));
+    expect(useStore.getState().focusedSessionIds).toEqual(["b"]);
+    expect(screen.getByRole("complementary")).toBeTruthy();
+    options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+    expect(useStore.getState().focusedSessionIds).toEqual(["b", "a"]);
+  });
+  it("toggles with Command B and sends deletion through the existing review dialog", () => {
+    render(<SessionListPanel />); fireEvent.keyDown(window, { key: "b", metaKey: true });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Delete chat…" }));
+    expect(useStore.getState().deleteSelection).toEqual(["a"]); expect(fetch).not.toHaveBeenCalled();
+  });
+});
