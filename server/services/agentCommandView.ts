@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { classifyAgentScreen, readAgentScreen } from "./agentChatControl";
+import { parseAgentQuestion } from "./agentQuestion";
 import type { Session } from "../types";
 
 /** A presentation of the live CLI, never a second source of command state. */
@@ -24,18 +25,15 @@ export function commandView(session: Session, screen: string, command = "") {
     .join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const interactive = control.phase === "attention" && !control.canSend;
   const navigation = interactive && /enter.*(?:select|confirm)|↑|↓|arrow keys|tab.*(?:cycle|switch)|esc.*(?:back|cancel|close)/i.test(screen);
-  const numbered = /^\s*([›❯>])?\s*(\d+)[.)]\s+(.+)$/;
-  const candidates = !control.menu && navigation ? text.split("\n").flatMap(line => {
-    const match = line.match(numbered);
-    return match ? [{ id: match[2], label: match[3], selected: Boolean(match[1]) }] : [];
-  }) : [];
-  const options = candidates.length >= 2 && candidates.length <= 20 && candidates.filter(option => option.selected).length === 1 && new Set(candidates.map(option => option.id)).size === candidates.length ? candidates : [];
-  // Removing ONLY the option rows keeps all warning text and wrapped detail.
-  const question = options.length ? text.split("\n").filter(line => !numbered.test(line)).join("\n").trim() : text;
+  const form = parseAgentQuestion(body.map(line => line.replace(/^\s*[│┃] ?/, "").replace(/\s*[│┃]\s*$/, "")).join("\n").trim(), session.agentId);
+  const options = interactive && !control.menu && !browsing ? form.options : [];
+  const question = options.length || form.textEntry || form.review ? form.question : text;
   return {
     version: createHash("sha256").update(JSON.stringify([session.nodeId, session.pty?.pid, session.chatStartedAt, screen, command])).digest("hex").slice(0, 24),
     control, text, question, options, commands, browsing, query: browsing ? prompt : "",
-    navigation, canReply: interactive && !control.menu && !browsing && !options.length,
+    navigation, submitFocused: form.submitFocused, multiSelect: form.multiSelect, inputMode: options.length ? form.inputMode : undefined,
+    progress: form.progress, review: interactive && form.review,
+    canReply: interactive && !control.menu && !browsing && form.textEntry,
     canBack: interactive || browsing,
   };
 }
@@ -54,13 +52,13 @@ export function commandInput(view: ReturnType<typeof commandView>, body: { actio
     return ["\x15", `\x1b[200~${body.text}\x1b[201~`, "\r"];
   }
   if (body.action === "reply") {
-    if (!view.canReply || typeof body.text !== "string" || !body.text.trim() || body.text.length > 2000 || /[\x00-\x1f\x7f]/.test(body.text)) throw new Error("Enter a reply to the current question.");
+    if (!view.canReply || typeof body.text !== "string" || !body.text.trim() || body.text.length > 2000 || /[\x00-\x09\x0b-\x1f\x7f]/.test(body.text)) throw new Error("Enter a reply to the current question.");
     return [`\x1b[200~${body.text}\x1b[201~`, "\r"];
   }
   const keys: Record<string, string> = { up: "\x1b[A", down: "\x1b[B", left: "\x1b[D", right: "\x1b[C", tab: "\t", enter: "\r", escape: "\x1b" };
   if (body.action !== "key" || typeof body.key !== "string" || !Object.hasOwn(keys, body.key)) throw new Error("Choose an available action.");
   if (body.key === "escape" ? !view.canBack : !view.navigation && !view.browsing) throw new Error("This question has finished. Return to chat.");
   // Known settings always use their option IDs and independently verified menu.
-  if (view.control.menu && body.key !== "escape") throw new Error("Choose one of the listed options.");
+  if ((view.control.menu || view.options.length) && body.key !== "escape") throw new Error("Choose one of the listed options.");
   return [keys[body.key]];
 }

@@ -379,7 +379,7 @@ it("keeps a rejected command draft and opens real command controls only after ac
   expect((input as HTMLTextAreaElement).value).toBe("");
   expect(screen.getByRole("dialog", { name: "Codex commands" })).toBeTruthy();
   expect(screen.queryByTestId("live-command-terminal")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show console" }));
+  fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
   expect(screen.getByTestId("live-command-terminal").textContent).toBe("command-result");
   expect(screen.queryByText("Sent · syncing…")).toBeNull();
   fireEvent.click(screen.getAllByRole("button", { name: "Back to chat" })[0]);
@@ -463,11 +463,14 @@ it("keeps model choices inside chat and sends a versioned choice", async () => {
     { id: "1", label: "GPT-6.1-Sol", description: "Latest model.", selected: false },
     { id: "2", label: "GPT-6-Astra (current)", description: "Frontier model.", selected: true },
   ] };
-  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [], control: { phase: "attention", canSend: false, menu } }) } as Response);
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [], commands: [], control: { phase: "attention", canSend: false, menu } }) } as Response);
   useStore.setState({ workspaceViews: { "model-test": "chat" } });
   render(<SessionChat {...props} sessionId="model-test" />); await flush();
   const input = screen.getByRole("textbox"); fireEvent.change(input, { target: { value: "Keep my thought" } });
-  fireEvent.click(screen.getByRole("button", { name: "GPT-6-Astra Frontier model." })); await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Answer question" })); await flush();
+  fireEvent.click(screen.getByRole("radio", { name: "GPT-6-Astra Frontier model." }));
+  expect(vi.mocked(fetch).mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Submit" })); await flush();
   expect(fetch).toHaveBeenCalledWith("/api/sessions/model-test/menu", expect.objectContaining({ body: JSON.stringify({ version: "model-v1", optionId: "2" }) }));
   expect(useStore.getState().workspaceViews["model-test"]).toBe("chat");
   expect((input as HTMLTextAreaElement).value).toBe("Keep my thought");

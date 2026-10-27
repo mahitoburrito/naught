@@ -1,0 +1,34 @@
+// Isolated route checks: real screen parser/input queue, simulated CLI, no model or user data.
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'pane-question-test-'));
+process.env.OPENUI_DATA_DIR=path.join(temp,'data');process.env.LAUNCH_CWD=temp;process.env.OPENUI_MULTIPLAYER_DIR=path.join(temp,'multi');
+const {apiRoutes}=require('../dist/electron/server/routes/api');
+const {sessions}=require('../dist/electron/server/services/sessionManager');
+const {recordAgentOutput,resetAgentScreen}=require('../dist/electron/server/services/agentChatControl');
+const writes=[];let codex=false,notes=false,cursor=0,typed='',multi=false,changed=false,checked=[false,false,false],submitted=0;
+const id='questions-only';
+const screen=()=>codex ? `Question 1/2 (2 unanswered)\r\nWhich view should open first?\r\n\r\n${['Canvas','Focus','None of the above'].map((label,i)=>`${cursor===i?'›':' '} ${i+1}. ${label}  ${i===2?'Optionally, add details in notes (tab)':'A choice'}`).join('\r\n')}\r\n\r\n${notes?`› ${typed||'Add notes'}\r\n\r\n`:''}tab to add notes | enter to submit answer | esc to interrupt` : `Old conversation\r\n────────────────────────────────────────\r\nWhich view should open first?\r\n${["Canvas","Focus",typed||"Type something."].map((label,i)=>`${cursor===i?'❯':' '} ${i+1}. ${multi?`[${checked[i]?'✔':' '}] `:''}${label}\r\n${i===0?'     See all chats':i===1?'     One chat':''}`).join('\r\n')}\r\n${multi?`${cursor===3?'❯':' '}    Submit\r\n`:''}${changed?'This is a different warning.\r\n':''}Enter to select · Tab/Arrow keys to navigate · Esc to cancel`;
+const session={id,sessionId:id,nodeId:id,agentId:'claude',createdAt:'2020-01-01',status:'idle',cwd:temp,clients:new Set(),outputBuffer:[],pty:{cols:100,rows:35,pid:123,write(value){writes.push(value);if(value==='\t')notes=true;if(value==='\x1b[B')cursor++;if(value==='\x1b[A')cursor--;if(value===' '&&multi)checked[cursor]=!checked[cursor];if(value.startsWith('\x1b[200~')){typed=value.slice(6,-6);if(multi)checked[2]=true;}if(value==='\r')submitted++;recordAgentOutput(session,'\x1b[2J\x1b[H'+screen());}}};
+const reset=()=>{cursor=0;typed='';changed=false;checked=[false,false,false];submitted=0;writes.length=0;resetAgentScreen(session);session.outputBuffer=[screen()];};
+const view=async()=>await(await apiRoutes.request(`/sessions/${id}/command-view`)).json();
+const answer=async(body)=>await apiRoutes.request(`/sessions/${id}/command-action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+(async()=>{
+ sessions.set(id,session);reset();
+ let v=await view();assert.equal(v.question,'Which view should open first?');
+ assert.equal((await answer({version:'old',action:'answer',text:'Canvas'})).status,409);assert.deepEqual(writes,[]);
+ assert.equal((await answer({version:v.version,action:'answer',text:'Keep Canvas\nas the main view'})).status,200);
+ assert.equal(typed,'Keep Canvas\nas the main view');assert.equal(submitted,1);assert.deepEqual(writes,['\x1b[B','\x1b[B','\x15','\x1b[200~Keep Canvas\nas the main view\x1b[201~','\r']);
+ reset();v=await view();assert.equal((await answer({version:v.version,action:'answer',text:'bad\x1b[A'})).status,409);assert.deepEqual(writes,[]);
+ multi=true;reset();v=await view();assert.equal(v.multiSelect,true);
+ assert.equal((await answer({version:v.version,action:'answer',optionIds:['1','2'],text:'Keep tiny dots'})).status,200);
+ assert.deepEqual(checked,[true,true,true]);assert.equal(cursor,3);assert.equal(submitted,1);assert.equal(typed,'Keep tiny dots');
+ reset();v=await view();changed=true;
+ assert.equal((await answer({version:v.version,action:'option',optionIds:['2']})).status,409);assert.equal(submitted,0);
+ codex=true;multi=false;session.agentId='codex';reset();v=await view();
+ assert.equal(v.inputMode,'notes');
+ assert.equal((await answer({version:v.version,action:'answer',text:'Canvas first'})).status,200);
+ assert.equal(typed,'Canvas first');assert.equal(submitted,1);assert.ok(writes.includes('\t'));
+ console.log('PASS: stale screens, typed answers, multiline, checkbox choices plus text, verified Submit row, changed warnings, injection rejection');
+ sessions.clear();fs.rmSync(temp,{recursive:true,force:true});process.exit(0);
+})().catch(error=>{console.error(error);fs.rmSync(temp,{recursive:true,force:true});process.exit(1)});

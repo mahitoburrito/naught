@@ -1,3 +1,4 @@
+import { answerAgentQuestion } from "../services/agentQuestionAnswer";
 import { readAgentModels, validModelId, modelLaunchCommand } from "../services/agentModels";
 import { verifyForegroundHook } from "../services/claudeHookIdentity";
 import { parseAgentMenu } from "../services/agentMenu";
@@ -2237,20 +2238,8 @@ apiRoutes.post("/sessions/:sessionId/command-action", async (c) => {
       const view = await readCommandView(session!, command);
       check();
       if (view.version !== body.version) throw new Error("The choices changed. Please choose again.");
-      if (body.action === "option") {
-        const chosen = view.options.findIndex(option => option.id === body.optionId);
-        let current = view.options.findIndex(option => option.selected);
-        if (chosen < 0 || current < 0) throw new Error("Choose a current option.");
-        const unchanged = (value: typeof view) => JSON.stringify([value.question, value.options.map(({ selected: _selected, ...option }) => option)]);
-        const step = chosen > current ? 1 : -1;
-        while (current !== chosen) {
-          check(); target!.write(step > 0 ? "\x1b[B" : "\x1b[A");
-          await new Promise(resolve => setTimeout(resolve, 75));
-          const next = await readCommandView(session!, command);
-          check(); current += step;
-          if (unchanged(next) !== unchanged(view) || !next.options[current]?.selected) throw new Error("The choices changed. Please choose again.");
-        }
-        check(); target!.write("\r");
+      if (body.action === "option" || body.action === "answer") {
+        await answerAgentQuestion(session!, view, body, command, check);
         return;
       }
       const input = commandInput(view, body);

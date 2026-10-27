@@ -42,9 +42,9 @@ export function classifyAgentScreen(session: Session, screen: string): AgentChat
   const loginWarning = [...bottom.matchAll(/(?:login expired|not logged in)[^\n]*(?:run|use)\s*\/login/gi)].at(-1);
   if (loginWarning && composer && (promptMatch?.index ?? -1) > (loginWarning.index ?? -1) && !/enter to (?:confirm|select)|select login method/i.test(bottom)) return result("attention", "Sign in to continue", "Type /login, or choose Continue to sign in.", true);
   if (/login expired|not logged in|sign in with|sign in to|select login method|OAuth.*(?:expired|error)/i.test(bottom)) return result("attention", "Sign in to continue", "Choose Continue to finish signing in. Your draft is saved.");
-  if (/loading development channels|local development.*(?:only|use)|trust (?:this|the)|do you trust|would you like to (?:run|approve|allow)|allow this|requires approval|permission required/i.test(bottom)) return result("attention", "The agent needs your choice", "Choose Continue to see the full question. Your draft is saved.");
+  if (/loading development channels|local development.*(?:only|use)|trust (?:this|the)|do you trust|would you like to (?:run|approve|allow)|allow this|requires approval|permission required/i.test(bottom)) return result("attention", "The agent needs your choice", "Open the question to choose or write an answer. Your draft is saved.");
   if (/enter.*continue.*esc.*skip/i.test(bottom)) return result("attention", "An update is waiting", "Choose Continue to review the update.");
-  if (/enter to (?:select|confirm)|select (?:a |your )?(?:model|reasoning|permission)|↑.*↓.*(?:select|navigate)|esc to (?:cancel|go back)/i.test(bottom)) return result("attention", "An agent menu is open", "Choose Continue to finish this choice.");
+  if (/enter (?:to )?(?:select|confirm|submit)|select (?:a |your )?(?:model|reasoning|permission)|↑.*↓.*(?:select|navigate)|esc to (?:cancel|go back)|Question \d+\/\d+|Ready to submit your answers\?/i.test(bottom)) return result("attention", "An agent menu is open", "Open the question to review your choices.");
   const nativeId = session.agentId.includes("codex") ? session.codexSessionId : session.claudeSessionId;
   // Only the last prompt counts. Older empty prompts must not let a new chat
   // message append to a half-entered slash command in the native composer.
@@ -54,7 +54,7 @@ export function classifyAgentScreen(session: Session, screen: string): AgentChat
   if (busy && loaded) return result("working", "Working", "You can stop the current reply.", composer);
   if (composer && loaded) return result("ready", "Ready", "", true);
   const started = session.chatStartedAt || Date.parse(session.createdAt);
-  if (Date.now() - started > 15_000) return result("attention", "The agent needs attention", "Choose Continue to see what is waiting. Your draft is saved.");
+  if (Date.now() - started > 15_000) return result("attention", "The agent needs attention", "Open details to see what is waiting. Your draft is saved.");
   return result("starting", "Starting the agent…", "Your draft is saved.");
 }
 export async function readAgentControl(session: Session) {

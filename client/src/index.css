@@ -1028,3 +1028,35 @@ body:has(.focus-glass-stage) :is(.chat-model-picker, .chat-command-dialog, .pane
   body:has(.chat-list-panel-focus) .focus-glass-stage { left:260px; }
   body:has(.chat-list-panel-focus) .focus-toolbar { padding-left:20px; }
 }
+
+/* Questions share the chat's type and spacing; terminal navigation stays underneath. */
+.chat-question-form { display:flex; flex-direction:column; gap:20px; }
+.chat-question-prompt { white-space:pre-wrap; overflow-wrap:anywhere; font-size:15px; line-height:1.6; }
+.chat-question-progress { margin:0; color:var(--ink-muted); font-size:12px; }
+.chat-question-form fieldset { border:0; padding:0; margin:0; display:flex; flex-direction:column; gap:8px; min-width:0; }
+.chat-question-form legend { font-size:12px; color:var(--ink-muted); margin-bottom:10px; }
+.chat-question-option { display:flex; align-items:flex-start; gap:12px; padding:13px 15px; border:1px solid var(--line-soft); border-radius:12px; cursor:pointer; transition:background .12s,border-color .12s; }
+.chat-question-option:hover { background:var(--surface-hover); }
+.chat-question-option[data-selected="true"] { border-color:var(--ink-muted); background:var(--surface-active); }
+.chat-question-option input { margin:3px 0 0; width:15px; height:15px; accent-color:var(--ink); flex-shrink:0; }
+.chat-question-option span { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.chat-question-option strong { font-size:14px; font-weight:500; }
+.chat-question-option small { color:var(--ink-muted); font-size:12px; line-height:1.5; }
+.chat-question-write { display:flex; flex-direction:column; gap:10px; }
+.chat-question-write label { color:var(--ink-muted); font-size:12px; }
+.chat-question-write textarea, .chat-question-write > input { width:100%; resize:vertical; min-height:76px; padding:13px 15px; border:1px solid var(--line-soft); border-radius:12px; background:transparent; color:var(--ink); font:inherit; font-size:14px; line-height:1.5; outline:none; }
+.chat-question-write textarea:focus, .chat-question-write > input:focus { border-color:var(--ink-muted); box-shadow:0 0 0 2px var(--surface-active); }
+.chat-question-submit { display:flex; justify-content:space-between; align-items:center; gap:16px; }
+.chat-question-submit small { font-size:11px; color:var(--ink-muted); }
+.chat-command-dialog .chat-question-submit button { display:flex; align-items:center; justify-content:center; gap:16px; padding:10px 16px; border-radius:10px; background:var(--ink); color:var(--surface); font-size:13px; }
+.chat-command-dialog .chat-question-submit button:hover { opacity:.85; background:var(--ink); }
+.chat-command-dialog button:disabled { cursor:default; }
+.chat-command-dialog { font-family:"Pane Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+.chat-command-dialog header strong { font-weight:500; }
+
+.chat-question-option input { appearance:none; border:1.5px solid var(--ink-muted); background:transparent; border-radius:50%; }
+.chat-question-option input:checked { border-color:var(--ink); background:var(--ink); box-shadow:inset 0 0 0 3px var(--surface); }
+.chat-question-option input[type="checkbox"] { border-radius:4px; }
+.chat-question-option input[type="checkbox"]:checked { box-shadow:none; }
+.chat-question-option input[type="checkbox"]:checked::after { content:"✓"; color:var(--surface); font-size:12px; display:block; text-align:center; line-height:12px; }
+.chat-question-option input:focus-visible { outline:2px solid var(--link); outline-offset:3px; }

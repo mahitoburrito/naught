@@ -301,7 +301,7 @@ function SessionConversation({
           {!sharedAccount ? <ChatControls sessionId={sessionId} agentId={agentId} control={transport.control} messages={messages} draft={draft} thinking={isAgentThinking}
             textarea={textareaRef} nativeControlsHidden={commandDialog !== null}
             onCommand={command => { setDraft(command); textareaRef.current?.focus(); }}
-            onNativeCommand={command => { if (canSend) transport.send(command, [], command === "/" ? () => setCommandDialog(command) : undefined); }}
+            onNativeCommand={command => { if (canSend) transport.send(command, [], () => setCommandDialog(command)); }}
             onContext={() => setContextOpen(true)} onRefresh={transport.retry} canUseCommands={canSend}
             sendDisabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !canSend} sending={transport.sending}
             onShare={onShare || (() => useMultiplayerUI.getState().share({ id: sessionId, name: String(useStore.getState().nodes.find(node => node.data.sessionId === sessionId)?.data.customName || agentName), local: true }))}>

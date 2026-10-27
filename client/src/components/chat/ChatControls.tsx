@@ -31,9 +31,9 @@ function useAgentAction(sessionId: string, onRefresh: () => void) {
 
 export function AgentConnection({ sessionId, control, onRefresh, onContinue }: { sessionId: string; control?: ChatResponse["control"]; onRefresh: () => void; onContinue?: () => void }) {
   const { busy, error, action } = useAgentAction(sessionId, onRefresh);
-  if (!control || control.menu || ["ready", "working"].includes(control.phase)) return null;
+  if (!control || ["ready", "working"].includes(control.phase)) return null;
   return <div className="pane-chat-controls">
-    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : control.phase === "attention" && onContinue ? <button type="button" onClick={onContinue}>{control.title === "Sign in to continue" ? "Sign in" : "Continue"}</button> : null}</div>
+    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : control.phase === "attention" && onContinue ? <button type="button" onClick={onContinue}>{control.title === "Sign in to continue" ? "Sign in" : control.title === "The agent needs attention" ? "Open details" : "Answer question"}</button> : null}</div>
     {error && <p role="alert">{error}</p>}
   </div>;
 }
@@ -91,7 +91,6 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
       {(thinking || control?.canStop) ? <button type="button" className="chat-send chat-stop" disabled={busy} aria-label="Stop response" title="Stop response" onClick={() => void action("stop")}><span /></button>
         : <button type="submit" className="chat-send" title="Send (Enter). Shift + Enter adds a new line." disabled={sendDisabled} aria-label="Send message"><Codicon name={sending ? "loading" : "arrow-up"} size={18} /></button>}
     </div>
-    {!modelsOpen && !nativeControlsHidden && nativeMenu && <AgentMenuPicker key={nativeMenu.version} sessionId={sessionId} menu={nativeMenu} onRefresh={onRefresh} />}
     {modelsOpen && <ModelPicker anchor={modelButton} sessionId={sessionId} agentId={agentId} currentModel={startup?.model} draft={draft} canChangeCurrent={!thinking && (canUseCommands || nativeMenu?.kind === "model")} onRefresh={onRefresh} onClose={() => setModelsOpen(false)} onNativeSettings={() => { setModelsOpen(false); onNativeCommand(agentId.includes("claude") ? "/effort" : "/model"); }} />}
     {!modelsOpen && !nativeMenu && menu === "tools" && !slash && <div className="chat-tools-menu" aria-label="Chat tools menu">
       <button type="button" onClick={() => setMenu("commands")}><Codicon name="terminal" size={14} />Commands<span>/</span></button>
@@ -110,38 +109,4 @@ export function ChatControls({ sessionId, agentId, control, messages, draft, thi
       <small>↑ ↓ choose · Tab completes · Enter runs</small></div>}
     {(error || commandError) && <p className="chat-send-error" role="alert">{error || commandError}</p>}
   </div>;
-}
-
-function AgentMenuPicker({ sessionId, menu, onRefresh }: { sessionId: string; menu: NonNullable<NonNullable<ChatResponse["control"]>["menu"]>; onRefresh: () => void }) {
-  const root = useRef<HTMLElement>(null);
-  useEffect(() => { (root.current?.querySelector('[data-focused="true"]') || root.current?.querySelector("button"))?.scrollIntoView?.({ block: "nearest" }); if (menu.kind !== "setup") (root.current?.querySelector('[data-focused="true"]') as HTMLElement | null)?.focus(); }, []);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  // A settings change can take a moment. Do not allow another click against
-  // the old screen while the CLI is drawing its next menu.
-  useEffect(() => {
-    if (!busy) return;
-    const timer = setTimeout(() => { setBusy(false); setError("The agent is taking a moment. Try again."); onRefresh(); }, 5000);
-    return () => clearTimeout(timer);
-  }, [busy]);
-  const choose = async (optionId?: string) => {
-    if (busy) return;
-    setBusy(true); setError("");
-    try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/menu`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: menu.version, ...(optionId ? { optionId } : { action: "cancel" }) }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Please choose again.");
-      onRefresh();
-    } catch (error) { setError((error as Error).message); setBusy(false); onRefresh(); }
-  };
-  return <section ref={root} className="chat-native-menu" aria-label={menu.title} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); void choose(); } }}>
-    <header><strong>{menu.kind === "update" ? "Update available" : menu.kind === "setup" ? "Claude needs your choice" : menu.kind === "model" ? "Model" : menu.kind === "effort" ? menu.title === "Advanced Reasoning" ? "Advanced reasoning" : "Reasoning effort" : "Permissions"}</strong>
-      {menu.kind !== "update" && <button type="button" aria-label={menu.kind === "effort" ? "Back" : "Close agent menu"} disabled={busy} onClick={() => void choose()}><Codicon name={menu.kind === "effort" ? "arrow-left" : "close"} size={15} /></button>}
-    </header>
-    {menu.detail && <p className="chat-menu-feedback chat-menu-detail">{menu.detail}</p>}
-    {menu.kind === "update" ? <div className="chat-update-choice"><p>You can keep working and update later.</p><button type="button" disabled={busy} onClick={() => void choose()}>Continue without updating</button></div>
-      : <div className="chat-native-options">{menu.options.map(option => <button type="button" key={option.id} disabled={busy} onClick={() => void choose(option.id)} data-focused={option.selected ? "true" : undefined} aria-current={/\((?:current|session)\)/.test(option.label) ? "true" : undefined}><span><strong>{option.label.replace(/\s*\(current\)/, "")}</strong>{option.description && <small>{option.description.trim()}</small>}</span>{/\((?:current|session)\)/.test(option.label) && <Codicon name="check" size={15} />}</button>)}</div>}
-    {busy && <p className="chat-menu-feedback" role="status">Updating…</p>}
-    {error && <p className="chat-menu-feedback" role="alert">{error}</p>}
-  </section>;
 }

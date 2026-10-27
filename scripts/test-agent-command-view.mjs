@@ -23,7 +23,7 @@ test('unknown approvals retain the whole visible question and need an explicit a
  assert.equal(view.browsing, false); assert.equal(view.navigation, true);
  assert.equal(view.options[1].label, 'No'); assert.match(view.question, /This will delete a file/);
  assert.equal(view.canReply, false);
- assert.deepEqual(commandInput(view, { action: 'key', key: 'down' }), ['\x1b[B']);
+ assert.throws(() => commandInput(view, { action: 'key', key: 'enter' }), /listed options/);
  assert.throws(() => commandInput(view, { action: 'command', text: '/model' }));
 });
 test('finished commands show the result without terminal frame or idle prompt', () => {
@@ -45,4 +45,26 @@ test('native search does not run commands, and a restarted agent invalidates old
  assert.deepEqual(commandInput(view, { action: 'search', text: '/stat' }), ['\x15', '\x1b[200~/stat\x1b[201~']);
  assert.throws(() => commandInput(view, { action: 'search', text: '/stat\r' }));
  assert.notEqual(view.version, commandView({ ...session, pty: { pid: 99 } }, catalogue, '/').version);
+});
+
+test('Codex questions expose progress and a real free-text alternative without old chat', () => {
+ const screen = 'Earlier chat\nQuestion 1/2 (2 unanswered)\nWhich view?\n\n› 1. Canvas  See all chats\n  2. Focus  One chat\n  3. None of the above  Optionally, add details in notes (tab)\n\ntab to add notes | enter to submit answer | esc to interrupt';
+ const view = commandView(session,screen);
+ assert.equal(view.question,'Which view?');assert.equal(view.inputMode,'notes');assert.deepEqual(view.progress,{current:1,total:2});assert.equal(view.options[2].input,true);
+ const typing = commandView(session,screen.replace('› 1.', '  1.').replace('  3.', '› 3.').replace('\ntab to', '\n› Canvas first\n  and Focus later\n\ntab to'));
+ assert.equal(typing.question,view.question);assert.deepEqual(typing.options.map(o=>o.label),view.options.map(o=>o.label));
+});
+test('Codex freeform questions show just the question and accept multiline text', () => {
+ const view = commandView(session,'Question 1/1 (1 unanswered)\nShare details.\n\n› Type your answer (optional)\n\nenter to submit answer | esc to interrupt');
+ assert.equal(view.question,'Share details.');assert.equal(view.canReply,true);
+ assert.deepEqual(commandInput(view,{action:'reply',text:'Line one\nLine two'}),['\x1b[200~Line one\nLine two\x1b[201~','\r']);
+});
+test('normal assistant prose and a pending native draft never become answer forms', () => {
+ const view = commandView({...session,agentId:'claude'},'Choose which item you want:\n1. Canvas\n2. Focus\n❯ yes delete that section\nshift+tab to cycle');
+ assert.equal(view.options.length,0);assert.equal(view.canReply,false);
+});
+test('warnings after an option list remain visible and invalidate the answer', () => {
+ const screen='Would you like to run this command?\n› 1. Yes\n  2. No\n\nThis will delete files.\nEnter to select · Esc to cancel';
+ const view=commandView(session,screen);assert.match(view.question,/This will delete files/);
+ assert.notEqual(view.question,commandView(session,screen.replace('delete files','grant access')).question);
 });
