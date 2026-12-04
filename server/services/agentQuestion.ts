@@ -30,10 +30,26 @@ export function parseAgentQuestion(text: string, agentId: string) {
   text = lines.join("\n");
   const review = /Review your answers/.test(text) && /Ready to submit your answers\?/.test(text) && /^\s*[›❯>]?\s*1\. Submit answers\s*$/m.test(text) && /^\s*[›❯>]?\s*2\. Cancel\s*$/m.test(text);
   const navigation = review || /enter.*(?:select|confirm|submit)|↑.*↓|arrow keys.*navigate|space.*(?:select|toggle)/i.test(text);
-  const rows = navigation ? lines.flatMap((line, index) => {
+  let rows = navigation ? lines.flatMap((line, index) => {
     const match = line.match(numbered);
-    return match ? [{ index, id: match[2], selected: Boolean(match[1]), checkbox: match[3], text: match[4] }] : [];
+    return match ? [{ index, id: match[2], selected: Boolean(match[1]), checkbox: match[3] as string | undefined, text: match[4] }] : [];
   }) : [];
+  // Claude's confirmations ("Yes, I trust this folder" / "No, exit") list their
+  // choices without numbers: one row holds the cursor, the rest line up under
+  // its text. Only that unbroken block counts, so prose is never a choice.
+  if (navigation && !rows.length && agentId.includes("claude")) {
+    const cursor = lines.findIndex(line => /^\s*[›❯]\s+\S/.test(line));
+    if (cursor >= 0) {
+      const column = lines[cursor].search(/[›❯]/) + 2;
+      const aligned = (line: string | undefined) => !!line && line.length > column && !line.slice(0, column).trim() && /\S/.test(line[column]) && !footer.test(line);
+      let first = cursor, last = cursor;
+      while (aligned(lines[first - 1])) first--;
+      while (aligned(lines[last + 1])) last++;
+      if (last > first && last - first < 8) {
+        rows = lines.slice(first, last + 1).map((line, offset) => ({ index: first + offset, id: String(offset + 1), selected: first + offset === cursor, checkbox: undefined, text: line.slice(column).trim() }));
+      }
+    }
+  }
   const submitFocused = /^\s*[›❯>]\s*(?:Submit|Next)\s*$/m.test(text);
   const checkboxRows = rows.filter(row => row.checkbox);
   const isMultiple = checkboxRows.length >= 2;

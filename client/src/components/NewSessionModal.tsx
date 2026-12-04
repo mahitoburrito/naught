@@ -21,6 +21,21 @@ import {
 import { useReactFlow } from "@xyflow/react";
 import { useStore, Agent, AgentSession } from "../stores/useStore";
 import { AgentIcon, getAgentAccentColor } from "./AgentIcon";
+import { DEFAULT_GEMINI_MODEL, GEMINI_MODELS, geminiModelFromArgs, withGeminiModel } from "../utils/geminiModels";
+
+const BRAND_AGENTS = ["claude", "codex", "gemini"];
+
+// Starting arguments when an agent is picked. Gemini keeps the model of the
+// chat it replaces, otherwise starts on the default model.
+function defaultArgsFor(agentId: string | undefined, previousCommand = ""): string {
+  if (agentId === "claude") return "--dangerously-skip-permissions";
+  if (agentId === "codex") return "--yolo";
+  if (agentId === "gemini") return withGeminiModel("", geminiModelFromArgs(previousCommand) || DEFAULT_GEMINI_MODEL);
+  return "";
+}
+
+// Pane has no Gemini chat view yet, so Gemini opens in Terminal.
+const startingViewFor = (agentId: string) => (agentId === "gemini" ? "terminal" : "chat");
 
 interface LinearTicket {
   id: string;
@@ -237,13 +252,7 @@ export function NewSessionModal({
         setSelectedAgent(agent || null);
         setCwd(existingSession.originalCwd || existingSession.cwd);
         setCustomName(existingSession.customName || "");
-        setCommandArgs(
-          agent?.id === "claude"
-            ? "--dangerously-skip-permissions"
-            : agent?.id === "codex"
-              ? "--yolo"
-              : ""
-        );
+        setCommandArgs(defaultArgsFor(agent?.id, existingSession.command));
         setInitialPrompt(newSessionInitialPrompt);
         setCount(1);
       } else {
@@ -523,7 +532,7 @@ export function NewSessionModal({
               ticketTitle: selectedTicket?.title || selectedGithubIssue?.title,
               gitBranch: gitBranch || branchName || undefined,
             });
-            useStore.getState().setWorkspaceView(existingNodeId, "chat");
+            useStore.getState().setWorkspaceView(existingNodeId, startingViewFor(selectedAgent.id));
             useStore.getState().openSessionInFocus(existingNodeId);
           } else {
             updateSession(existingNodeId, { status: "error" });
@@ -628,7 +637,7 @@ export function NewSessionModal({
                 launchCheckpoint,
                 status: "idle",
               });
-              useStore.getState().setWorkspaceView(nodeId, "chat");
+              useStore.getState().setWorkspaceView(nodeId, startingViewFor(selectedAgent.id));
               useStore.getState().openSessionInFocus(nodeId);
             } else {
               updateSession(nodeId, { status: "error" });
@@ -738,23 +747,17 @@ export function NewSessionModal({
                   {!isReplacing && (
                     <div className="space-y-2">
                       <label className="text-xs text-zinc-500">Select Agent</label>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-3 gap-2">
                         {agents.map((agent) => {
                           const isSelected = selectedAgent?.id === agent.id;
                           const displayColor = getAgentAccentColor(agent.id, agent.color);
-                          const useBrandOnly = agent.id === "codex" || agent.id === "claude";
+                          const useBrandOnly = BRAND_AGENTS.includes(agent.id);
                           return (
                             <button
                               key={agent.id}
                               onClick={() => {
                                 setSelectedAgent(agent);
-                                setCommandArgs(
-                                  agent.id === "claude"
-                                    ? "--dangerously-skip-permissions"
-                                    : agent.id === "codex"
-                                      ? "--yolo"
-                                      : ""
-                                );
+                                setCommandArgs(defaultArgsFor(agent.id));
                               }}
                               className={`group relative rounded-md border p-3 transition-all ${
                                 useBrandOnly ? "text-center" : "text-left"
@@ -802,6 +805,42 @@ export function NewSessionModal({
                           );
                         })}
                       </div>
+                    </div>
+                  )}
+
+                  {/* Gemini model choice */}
+                  {selectedAgent?.id === "gemini" && (
+                    <div className="space-y-2">
+                      <label id="gemini-model-label" className="text-xs text-zinc-500">Gemini model</label>
+                      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-labelledby="gemini-model-label">
+                        {GEMINI_MODELS.map((model) => {
+                          const isSelected = geminiModelFromArgs(commandArgs) === model.id;
+                          return (
+                            <button
+                              key={model.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              onClick={() => setCommandArgs(withGeminiModel(commandArgs, model.id))}
+                              className={`rounded-md border p-3 text-left transition-all ${
+                                isSelected
+                                  ? "border-zinc-200/40 bg-surface-active"
+                                  : "border-border hover:border-zinc-600 hover:bg-surface-hover"
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5 text-sm font-medium text-white">
+                                <AgentIcon agentId="gemini" className="h-3.5 w-3.5" />
+                                {model.label}
+                              </span>
+                              <span className="mt-1 block text-[10px] leading-snug text-zinc-500">{model.description}</span>
+                              <span className="mt-1.5 block font-mono text-[10px] text-zinc-600">{model.id}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[10px] leading-snug text-zinc-600">
+                        Uses your Gemini CLI key, which needs a paid Google plan for Neon and Carbon.
+                      </p>
                     </div>
                   )}
 
@@ -1327,7 +1366,7 @@ export function NewSessionModal({
                       type="text"
                       value={commandArgs}
                       onChange={(e) => setCommandArgs(e.target.value)}
-                      placeholder={selectedAgent?.command ? "e.g. --model opus or --resume" : "Select Claude or Codex first"}
+                      placeholder={selectedAgent?.command ? "e.g. --model opus or --resume" : "Select an agent first"}
                       className="w-full px-3 py-2 rounded-md bg-canvas border border-border text-white text-sm placeholder-zinc-600 focus:outline-none focus:border-zinc-500 transition-colors font-mono"
                     />
                     {selectedAgent && (selectedAgent.command || commandArgs) && (

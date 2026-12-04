@@ -12,7 +12,7 @@ import {
   getTerminalTheme,
   type TerminalThemeId,
 } from "../theme/appearance";
-import { extractLocalPreviewUrls, stripAnsiForUrlScan } from "../utils/localPreview";
+import { extractAnnouncedPreviewUrls, stripAnsiForUrlScan } from "../utils/localPreview";
 
 interface TerminalProps {
   sessionId: string;
@@ -220,7 +220,9 @@ function capturePendingLocalPreview(entry: CachedTerminal, output: string) {
   const scanText = stripAnsiForUrlScan(`${entry.previewScanBuffer || ""}${output}`);
   entry.previewScanBuffer = scanText.slice(-AUTO_PREVIEW_SCAN_LIMIT);
 
-  const urls = extractLocalPreviewUrls(scanText);
+  // Only a line that announces a page counts. Addresses in commands and API
+  // calls never open the browser on their own.
+  const urls = extractAnnouncedPreviewUrls(scanText);
   if (urls.length === 0) return;
 
   const url = urls[urls.length - 1];

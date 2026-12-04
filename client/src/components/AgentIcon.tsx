@@ -16,6 +16,7 @@ const fallbackIconMap: Record<string, string> = {
 export const AGENT_BRAND_ACCENTS: Record<string, string> = {
   claude: "#D97757",
   codex: "#7A9DFF",
+  gemini: "#4796E3",
 };
 
 export function getAgentAccentColor(agentId: string | undefined, color: string | undefined): string {
@@ -106,6 +107,27 @@ function CodexIcon({ className, style }: AgentIconProps) {
   );
 }
 
+function GeminiIcon({ className, style }: AgentIconProps) {
+  const gradientId = useId().replace(/:/g, "");
+
+  return (
+    <svg className={className} style={style} viewBox="0 0 24 24" aria-hidden="true">
+      {/* Gemini's four-point star. */}
+      <path
+        d="M12 24A14.3 14.3 0 0 0 0 12 14.3 14.3 0 0 0 12 0a14.3 14.3 0 0 0 12 12 14.3 14.3 0 0 0-12 12"
+        fill={`url(#${gradientId})`}
+      />
+      <defs>
+        <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="3" x2="21" y1="21" y2="3">
+          <stop stopColor="#1C7DFF" />
+          <stop offset=".52" stopColor="#1C69FF" />
+          <stop offset="1" stopColor="#B89CFF" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
 export function AgentIcon({ agentId, iconId, className, style }: AgentIconProps) {
   const brandKey = `${agentId || ""} ${iconId || ""}`.toLowerCase();
 
@@ -115,6 +137,10 @@ export function AgentIcon({ agentId, iconId, className, style }: AgentIconProps)
 
   if (brandKey.includes("codex")) {
     return <CodexIcon className={className} style={style} />;
+  }
+
+  if (brandKey.includes("gemini")) {
+    return <GeminiIcon className={className} style={style} />;
   }
 
   return (

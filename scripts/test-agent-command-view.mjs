@@ -85,3 +85,43 @@ test('Claude card ignores old numbered lists and live status changes but keeps w
  assert.notEqual(first.version, commandView(claude, screen.replace('☐ View', '☒ View')).version);
  assert.notEqual(first.version, commandView({...claude, pty:{pid:99}}, screen).version);
 });
+
+// Claude Code 2.1 asks to trust a new folder with choices that carry no numbers.
+const trust = [
+ "user@mac project % command claude --plugin-dir '/Users/user/.openui/claude-code-plugin' --model 'haiku'",
+ '',
+ ' Accessing workspace:',
+ '',
+ ' /Users/user/project',
+ '',
+ ' Quick safety check: Is this a project you created or one you trust?',
+ '',
+ " Claude Code'll be able to read, edit, and execute files here.",
+ '',
+ ' ❯ No, exit',
+ '   Yes, I trust this folder',
+ '',
+ ' Enter to confirm · Esc to cancel',
+].join('\n');
+test('Claude folder trust becomes two answer buttons, without the launch command above it', () => {
+ const view = commandView({ agentId: 'claude', pty: {}, createdAt: '2020-01-01' }, trust, 'Command');
+ assert.equal(view.control.canSend, false);
+ assert.deepEqual(view.options.map(option => [option.id, option.label, option.selected]), [['1', 'No, exit', true], ['2', 'Yes, I trust this folder', false]]);
+ assert.match(view.question, /^Accessing workspace:/);
+ assert.doesNotMatch(view.question, /plugin-dir|No, exit|Enter to confirm/);
+});
+test('unnumbered prose under a cursor glyph is never offered as a choice', () => {
+ // No confirm footer, so nothing here is interactive.
+ const prose = ' Notes\n ❯ first thought\n   second thought\n';
+ assert.deepEqual(commandView({ agentId: 'claude', pty: {}, createdAt: '2020-01-01' }, prose, 'Command').options, []);
+ // Codex keeps its own numbered forms; the unnumbered rule is Claude's.
+ assert.deepEqual(commandView({ agentId: 'codex', pty: {}, codexSessionId: 'x', createdAt: '2020-01-01' }, trust, 'Command').options, []);
+});
+test('a greyed suggestion is not read as a command being typed', () => {
+ const rule = '─'.repeat(60);
+ const shown = `⏺ Done.\n${rule}\n❯ /compact the chat\n${rule}\n  ? for shortcuts`;
+ const typed = `⏺ Done.\n${rule}\n❯\n${rule}\n  ? for shortcuts`;
+ const view = commandView({ agentId: 'claude', pty: {}, claudeSessionId: 'id', createdAt: '2020-01-01' }, shown, 'Command', typed);
+ assert.equal(view.control.phase, 'ready');
+ assert.equal(view.browsing, false);
+});

@@ -49,6 +49,11 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // Escape while typing belongs to the text field. It must not close the
+      // browser or leave Focus under someone writing a message.
+      const typing = e.key === "Escape" && e.target instanceof Element && !!e.target.closest("textarea, input, select, [contenteditable=\"true\"]");
+      if (typing) return;
+
       // Escape — close the browser dock from any view.
       if (e.key === "Escape" && browserPanelOpen) {
         e.preventDefault();

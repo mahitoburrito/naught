@@ -14,6 +14,7 @@ import { autoUpdater } from "electron-updater";
 import { initPRBE, cleanupPRBE } from "./prbe";
 import { destroyBrowserView, registerBrowserViewIpc } from "./browserView";
 import { startMacAutoUpdater, installPendingUpdateOnQuit } from "./macUpdater";
+import { keepAwakeEnabled, setKeepAwake, startKeepAwake, stopKeepAwake } from "./keepAwake";
 
 // A new display name must not move existing chats, cookies, or saved logins.
 const existingUserData = app.getPath("userData");
@@ -23,11 +24,15 @@ app.setPath("userData", existingUserData);
 app.setPath("sessionData", existingSessionData);
 
 function installPaneMenu() {
-  const startChat = (agent: "choose" | "claude" | "codex" | "again") => {
+  const startChat = (agent: "choose" | "claude" | "codex" | "gemini" | "again") => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.show();
     mainWindow.webContents.focus();
     mainWindow.webContents.send("pane:new-agent", agent);
+  };
+  const shortcut = (action: "focus" | "close-pane" | "delete-chat") => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("pane:shortcut", action);
   };
   const template: MenuItemConstructorOptions[] = [
     ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
@@ -36,7 +41,17 @@ function installPaneMenu() {
       { label: "New Chat with Last Setup", accelerator: "CmdOrCtrl+Shift+N", click: () => startChat("again") },
       { label: "New Claude Code Chat", accelerator: "CmdOrCtrl+Shift+1", click: () => startChat("claude") },
       { label: "New Codex Chat", accelerator: "CmdOrCtrl+Shift+2", click: () => startChat("codex") },
-      { type: "separator" }, { role: process.platform === "darwin" ? "close" : "quit" },
+      { label: "New Gemini Chat", accelerator: "CmdOrCtrl+Shift+3", click: () => startChat("gemini") },
+      { type: "separator" },
+      { label: "Add to Focus…", accelerator: "CmdOrCtrl+O", click: () => shortcut("focus") },
+      // ⌘W closes the chat pane in front, not the window: closing the window
+      // quits Pane and stops every agent.
+      { label: "Close Chat Pane", accelerator: "CmdOrCtrl+W", click: () => shortcut("close-pane") },
+      { label: "Delete Chat…", accelerator: "CmdOrCtrl+Shift+Backspace", click: () => shortcut("delete-chat") },
+      { type: "separator" },
+      { label: "Keep Mac Awake While Agents Run", type: "checkbox", checked: keepAwakeEnabled(), click: item => setKeepAwake(item.checked, getActiveSessionCount()) },
+      { type: "separator" },
+      process.platform === "darwin" ? { label: "Close Window", accelerator: "Cmd+Shift+W", role: "close" as const } : { role: "quit" as const },
     ] },
     { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
   ];
@@ -149,7 +164,7 @@ function createWindow() {
   mainWindow.webContents.on("before-input-event", (event, input) => {
     const primary = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
     const agentKey = input.key.toLowerCase() === "n"
-      || input.shift && ["Digit1", "Digit2"].includes(input.code);
+      || input.shift && ["Digit1", "Digit2", "Digit3"].includes(input.code);
     if (input.type === "keyDown" && input.isAutoRepeat && primary && !input.alt && agentKey) event.preventDefault();
   });
 
@@ -298,6 +313,8 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
+  // Read the saved choice before the menu draws its checkbox.
+  startKeepAwake(getActiveSessionCount);
   installPaneMenu();
   const trustedRunnerWindow = (event: Electron.IpcMainInvokeEvent) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || new URL(event.senderFrame.url).origin !== trustedRendererOrigin) throw new Error("Untrusted Pane window");
@@ -402,6 +419,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  stopKeepAwake();
   localSources?.close();
   void localRunners?.close();
   void fileSync?.stop();

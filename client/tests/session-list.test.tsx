@@ -83,8 +83,36 @@ describe("chat history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review launch video Offline" }));
     expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
     expect(screen.getByRole("complementary")).toBeTruthy();
-    options("Fix checkout spinner"); fireEvent.click(screen.getByRole("menuitem", { name: "Add to Focus" }));
+    // A chat that already has a pane offers the way out, not a second way in.
+    options("Fix checkout spinner");
+    expect(screen.queryByRole("menuitem", { name: "Add to Focus" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from Focus" }));
+    expect(useStore.getState().focusedSessionIds).toEqual(["b"]);
+    expect(useStore.getState().sessions.has("a")).toBe(true);
+  });
+  it("adds to Focus and pins from the row itself, and shows which chats are in Focus", () => {
+    render(<SessionListPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Add Fix checkout spinner to Focus" }));
+    expect(useStore.getState().focusedSessionIds).toEqual(["a"]);
+    expect(useStore.getState().viewMode).toBe("focus");
+    // The list stays open so a second chat can join the first.
+    expect(screen.getByRole("complementary")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pin Review launch video" }));
+    expect(useStore.getState().pinnedSessionIds).toEqual(["b"]);
     expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
+    expect(screen.getByRole("button", { name: "Review launch video Offline" }).closest(".chat-list-item")?.getAttribute("data-open")).toBe("true");
+    // Removing a pinned chat unpins it, or it would return on the next visit.
+    fireEvent.click(screen.getByRole("button", { name: "Remove Review launch video from Focus" }));
+    expect(useStore.getState().focusedSessionIds).toEqual(["a"]);
+    expect(useStore.getState().pinnedSessionIds).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Fix checkout spinner from Focus" }));
+    expect(useStore.getState().viewMode).toBe("canvas");
+    expect(useStore.getState().sessions.size).toBe(2);
+  });
+  it("opens the Add to Focus list from the sidebar", () => {
+    render(<SessionListPanel />);
+    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: /^Add to Focus/ }));
+    expect(useStore.getState().focusPickerOpen).toBe(true);
   });
   it("toggles with Command B and sends deletion through the existing review dialog", () => {
     render(<SessionListPanel />); fireEvent.keyDown(window, { key: "b", metaKey: true });

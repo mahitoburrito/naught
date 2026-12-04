@@ -1,21 +1,32 @@
-import { setupFromCommand } from "./agentSetup";
+import { setupFromCommand, isChatAgent } from "./agentSetup";
+import { DEFAULT_GEMINI_MODEL, geminiModelFromArgs } from "./geminiModels";
 import { getAgentAccentColor } from "../components/AgentIcon";
 import { useStore } from "../stores/useStore";
 
-import type { ChatAgentId, AgentSetup } from "./agentSetup";
-export type { ChatAgentId } from "./agentSetup";
-export const CHAT_AGENTS = [
-  { id: "claude" as const, name: "Claude Code", shortcut: "1" },
-  { id: "codex" as const, name: "Codex", shortcut: "2" },
+import type { LaunchAgentId, AgentSetup } from "./agentSetup";
+export type { ChatAgentId, LaunchAgentId } from "./agentSetup";
+export const CHAT_AGENTS: { id: LaunchAgentId; name: string; shortcut: string }[] = [
+  { id: "claude", name: "Claude Code", shortcut: "1" },
+  { id: "codex", name: "Codex", shortcut: "2" },
+  { id: "gemini", name: "Gemini", shortcut: "3" },
 ];
+export const isLaunchAgent = (id: unknown): id is LaunchAgentId => CHAT_AGENTS.some(agent => agent.id === id);
+export const focusPickerShortcutLabel = () => isMac() ? "⌘O" : "Ctrl+O";
 export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 export const agentShortcutLabel = (digit: string) => isMac() ? `⌘⇧${digit}` : `Ctrl+Shift+${digit}`;
 export const newAgentShortcutLabel = () => isMac() ? "⌘N" : "Ctrl+N";
 export const repeatAgentShortcutLabel = () => isMac() ? "⌘⇧N" : "Ctrl+Shift+N";
-export function lastAgentId(): ChatAgentId {
+export function lastAgentId(): LaunchAgentId {
   const store = useStore.getState();
   const selected = store.selectedNodeId ? store.sessions.get(store.selectedNodeId) : undefined;
-  return selected?.agentId === "codex" || selected?.agentId === "claude" ? selected.agentId : store.lastChatAgent;
+  return isLaunchAgent(selected?.agentId) ? selected.agentId : store.lastChatAgent;
+}
+// Gemini keeps the model and approval mode of the newest Gemini chat.
+function geminiSetup(): AgentSetup {
+  const newest = [...useStore.getState().sessions.values()].filter(session => session.agentId === "gemini")
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]?.command || "";
+  const mode = /(?:^|\s)(?:--yolo|-y)(?:\s|$)/.test(newest) ? "yolo" : /--approval-mode(?:=|\s+)([a-z_]+)/.exec(newest)?.[1];
+  return { model: geminiModelFromArgs(newest) || DEFAULT_GEMINI_MODEL, ...(mode && ["default", "auto_edit", "yolo", "plan"].includes(mode) ? { permissionMode: mode } : {}) };
 }
 export function agentWorkingDirectory(): string {
   const store = useStore.getState();
@@ -31,7 +42,7 @@ export function openNewAgentDialog() {
   store.setAddAgentModalOpen(true);
 }
 
-export async function launchAgentChat(agentId: ChatAgentId, options: AgentSetup & { draft?: string; cwd?: string; replaceNodeId?: string } = {}): Promise<string | null> {
+export async function launchAgentChat(agentId: LaunchAgentId, options: AgentSetup & { draft?: string; cwd?: string; replaceNodeId?: string } = {}): Promise<string | null> {
   const store = useStore.getState();
   if (store.launchingAgents.includes(agentId)) return null;
   const agent = store.agents.find((item) => item.id === agentId);
@@ -41,7 +52,10 @@ export async function launchAgentChat(agentId: ChatAgentId, options: AgentSetup 
   }
   const cwd = options.cwd || agentWorkingDirectory();
   const selected = store.sessions.get(store.selectedNodeId || "");
-  const setup = {...setupFromCommand(selected?.agentId===agentId?selected.command:agent.command,agentId), ...store.agentSetups[agentId], ...Object.fromEntries(Object.entries(options).filter(([key,value]) => ["model","effort","permissionMode","sandboxMode"].includes(key) && value !== undefined))};
+  const chosen = Object.fromEntries(Object.entries(options).filter(([key,value]) => ["model","effort","permissionMode","sandboxMode"].includes(key) && value !== undefined));
+  const setup: AgentSetup = isChatAgent(agentId)
+    ? {...setupFromCommand(selected?.agentId===agentId?selected.command:agent.command,agentId), ...store.agentSetups[agentId], ...chosen}
+    : {...geminiSetup(), ...(typeof chosen.model === "string" ? { model: chosen.model } : {})};
   const nodeId = `node-${crypto.randomUUID()}`;
   useStore.setState((state) => ({ launchingAgents: [...state.launchingAgents, agentId], agentLaunchError: null }));
   try {
@@ -66,9 +80,9 @@ export async function launchAgentChat(agentId: ChatAgentId, options: AgentSetup 
       command: data.command || agent.command, color, cwd: data.cwd || cwd || "", originalCwd: cwd,
       createdAt: new Date().toISOString(), status: "idle", gitBranch: data.gitBranch, launchCheckpoint: data.launchCheckpoint });
     if (data.cwd || cwd) current.rememberWorkingDirectory(data.cwd || cwd);
-    current.rememberAgentSetup(agentId, setup);
+    if (isChatAgent(agentId)) current.rememberAgentSetup(agentId, setup);
     useStore.setState({lastChatAgent:agentId});
-    current.setWorkspaceView(nodeId, "chat");
+    current.setWorkspaceView(nodeId, isChatAgent(agentId) ? "chat" : "terminal");
     current.openSessionInFocus(nodeId);
     if (options.replaceNodeId) current.setFocusedSessions(useStore.getState().focusedSessionIds.filter(id => id !== options.replaceNodeId));
     return nodeId;

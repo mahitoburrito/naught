@@ -1,7 +1,7 @@
 import type { FocusLayout } from "../utils/focusLayout";
 import type { AppearanceMode } from "../theme/useColorScheme";
 import { create } from "zustand";
-import { cleanAgentSetup, type AgentSetup, type ChatAgentId } from "../utils/agentSetup";
+import { cleanAgentSetup, type AgentSetup, type ChatAgentId, type LaunchAgentId } from "../utils/agentSetup";
 import { Node } from "@xyflow/react";
 import {
   DEFAULT_APPEARANCE,
@@ -159,7 +159,9 @@ interface AppState {
   recentWorkingDirectories: string[];
   rememberWorkingDirectory: (cwd: string) => void;
   agentSetups: Partial<Record<ChatAgentId, AgentSetup>>;
-  lastChatAgent: ChatAgentId;
+  lastChatAgent: LaunchAgentId;
+  focusPickerOpen: boolean;
+  setFocusPickerOpen: (open: boolean) => void;
   rememberAgentSetup: (agent: ChatAgentId, setup: AgentSetup) => void;
   editorRoot: string;
   editorOpen: boolean;
@@ -383,7 +385,7 @@ function loadPersistedUIState(): Partial<AppState> {
               .slice(0, 5)
           : [],
         agentSetups: { claude: cleanAgentSetup(parsed.agentSetups?.claude), codex: cleanAgentSetup(parsed.agentSetups?.codex) },
-        lastChatAgent: parsed.lastChatAgent === "codex" ? "codex" as const : "claude" as const,
+        lastChatAgent: (parsed.lastChatAgent === "codex" || parsed.lastChatAgent === "gemini" ? parsed.lastChatAgent : "claude") as LaunchAgentId,
       };
     }
   } catch {
@@ -410,6 +412,8 @@ export const useStore = create<AppState>((set) => ({
   launchCwd: "",
   agentSetups: persisted.agentSetups ?? {},
   lastChatAgent: persisted.lastChatAgent ?? "claude",
+  focusPickerOpen: false,
+  setFocusPickerOpen: (open) => set({ focusPickerOpen: open }),
   rememberAgentSetup: (agent, setup) => set(state => {
     const next = { ...state.agentSetups[agent], ...cleanAgentSetup(setup) };
     if (JSON.stringify(next) === JSON.stringify(state.agentSetups[agent])) return state;

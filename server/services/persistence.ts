@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "fs";
 import { join } from "path";
 import type { PersistedState, Session } from "../types";
 
@@ -52,6 +52,9 @@ export function saveState(sessions: Map<string, Session>) {
   };
 
   for (const [sessionId, session] of sessions) {
+    // A chat inside its undo window is already deleted as far as the user can
+    // see. If Pane quits before the window ends it must not come back.
+    if (session.pendingDelete) continue;
     const existingNode = savedState.nodes.find(n => n.sessionId === sessionId);
 
     state.nodes.push({
@@ -117,6 +120,12 @@ export function saveBuffer(sessionId: string, buffer: string[]) {
   } catch (e) {
     console.error("Failed to save buffer:", e);
   }
+}
+
+/** A deleted chat leaves no saved console output behind. */
+export function deleteBuffer(sessionId: string) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return;
+  try { rmSync(join(getBuffersDir(), `${sessionId}.txt`), { force: true }); } catch { /* Already gone. */ }
 }
 
 export function loadBuffer(sessionId: string): string[] {

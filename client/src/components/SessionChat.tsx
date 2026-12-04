@@ -162,6 +162,18 @@ function SessionConversation({
   },[selectedNodeId,sessionId,startup?.model,startup?.effort,startup?.permissionMode,startup?.sandboxMode]);
   const commandWithFiles = isNativeMenuCommand(draft.trim()) && images.images.length > 0;
   const canSend = !commandWithFiles && connected && chatState === "ready" && !(transport.control ? !transport.control.canSend : sessionUnavailable || Boolean(startupPrompt)) && !transport.sending && !images.blocked;
+  // A new agent takes a few seconds to start. A message written in that time
+  // waits in the composer and goes out the moment the agent can take it.
+  const starting = !sharedAccount && !commandWithFiles && !transport.sending && !images.blocked
+    && (transport.control ? transport.control.phase === "starting" : connected && chatState === "connecting" && !sessionUnavailable);
+  const [sendWhenReady, setSendWhenReady] = useState(false);
+  useEffect(() => { if (!draft.trim() && !images.attachments.length) setSendWhenReady(false); }, [draft, images.attachments.length]);
+  useEffect(() => {
+    if (!sendWhenReady) return;
+    if (canSend) { setSendWhenReady(false); textareaRef.current?.form?.requestSubmit(); }
+    // An agent that stops for a login or a question no longer takes the message unasked.
+    else if (!starting) setSendWhenReady(false);
+  }, [sendWhenReady, canSend, starting]);
   const hasRunningTool = visibleMessages.some(
     (message) => message.role === "tool" && message.toolStatus === "running",
   );
@@ -216,7 +228,7 @@ function SessionConversation({
       void runWorkspaceCommand(text,directory).then(()=>setDraft(current=>current.trim()===text?"":current)).catch(e=>setWorkspaceError(e.message)).finally(()=>{workspaceInFlight.current=false;setWorkspaceBusy(false);});
       return;
     }
-    if(!canSend) return;
+    if(!canSend) { if (starting) setSendWhenReady(true); return; }
     if (!sharedAccount && isNativeMenuCommand(text)) {
       // Keep the draft until the CLI accepts the command. A rejected command
       // must be recoverable even though it has no optimistic chat bubble.
@@ -338,7 +350,7 @@ function SessionConversation({
             onCommand={command => { setDraft(command); textareaRef.current?.focus(); }}
             onNativeCommand={command => { if (canSend) transport.send(command, [], () => setCommandDialog(command)); }}
             onContext={() => setContextOpen(true)} onRefresh={transport.retry} canUseCommands={canSend}
-            sendDisabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !(workspaceCommand ? canRunWorkspace : canSend)} sending={transport.sending || workspaceBusy}
+            sendDisabled={(!draft.trim() && !images.attachments.length) || draft.trim().length > 12_000 || !(workspaceCommand ? canRunWorkspace : canSend || starting)} sending={transport.sending || workspaceBusy || sendWhenReady}
             onShare={onShare || (() => useMultiplayerUI.getState().share({ id: sessionId, name: String(useStore.getState().nodes.find(node => node.data.sessionId === sessionId)?.data.customName || agentName), local: true }))}>
             <button type="button" className="chat-attach" aria-label={sharedAccount ? "Attach images" : "Attach files"} title="Add images, text, code, or PDFs" onClick={() => fileInput.current?.click()} disabled={images.images.length >= 8}><Codicon name="add" size={21} /></button>
           </ChatControls> : <div className="chat-composer-footer">
@@ -349,6 +361,7 @@ function SessionConversation({
           </div>}
 
         </div>
+        {sendWhenReady && <p className="chat-send-queued" role="status">Starting the agent. Your message sends as soon as it is ready. <button type="button" onClick={() => setSendWhenReady(false)}>Don’t send</button></p>}
         {workspaceError && <p className="chat-send-error" role="alert">{workspaceError}</p>}
         {commandWithFiles && <p className="chat-send-error" role="alert">Remove attachments before running a command. Your files will stay in this draft until you remove them.</p>}
         {images.error && <p className="chat-send-error" role="alert">{images.error}</p>}

@@ -34,7 +34,21 @@ export function readAgentModels() {
   return { claude: claudeModels, codex };
 }
 export function agentLaunchCommand(agentId: unknown, setup: {model?: unknown; effort?: unknown; permissionMode?: unknown; sandboxMode?: unknown}): string {
-  if (agentId !== "claude" && agentId !== "codex") throw new Error("Choose Claude or Codex.");
+  if (agentId === "gemini") {
+    // Gemini has a model and an approval mode; it has no effort or sandbox flag here.
+    let command = "gemini";
+    if (setup.model !== undefined) {
+      if (!validModelId(setup.model)) throw new Error("Choose a valid model.");
+      command += ` --model '${setup.model}'`;
+    }
+    if (setup.permissionMode !== undefined) {
+      if (typeof setup.permissionMode !== "string" || !["default", "auto_edit", "yolo", "plan"].includes(setup.permissionMode)) throw new Error("Choose valid permissions for this agent.");
+      command += ` --approval-mode ${setup.permissionMode}`;
+    }
+    if (setup.effort !== undefined || setup.sandboxMode !== undefined) throw new Error("Gemini does not take that setting.");
+    return command;
+  }
+  if (agentId !== "claude" && agentId !== "codex") throw new Error("Choose Claude, Codex or Gemini.");
   let command: string = agentId;
   if (setup.model !== undefined) {
     if (!validModelId(setup.model)) throw new Error("Choose a valid model.");

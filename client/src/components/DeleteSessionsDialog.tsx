@@ -6,7 +6,6 @@ import { deleteSessions } from "../utils/deleteSessions";
 export function DeleteSessionsDialog() {
   const ids = useStore((s) => s.deleteSelection);
   const sessions = useStore((s) => s.sessions);
-  const toast = useStore((s) => s.deleteToast);
   const requestDelete = useStore((s) => s.requestDeleteSessions);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -17,7 +16,7 @@ export function DeleteSessionsDialog() {
     else { setError(""); dialog.current?.close(); }
   }, [ids]);
   const confirm = async () => {
-    if (busy || toast) return;
+    if (busy) return;
     setBusy(true); setError("");
     try {
       const failed = await deleteSessions(ids);
@@ -30,8 +29,7 @@ export function DeleteSessionsDialog() {
     <h2 id="delete-title">Delete {ids.length} {ids.length === 1 ? "chat" : "chats"}?</h2>
     <p>{working ? `${working} still working or waiting. Deleting will stop them. ` : ""}You can undo for 10 seconds.</p>
     <ul>{ids.map((id) => <li key={id}>{sessions.get(id)?.customName || sessions.get(id)?.agentName || "Chat"}</li>)}</ul>
-    {toast && <p role="status">Undo or dismiss your last delete first.</p>}
     {error && <p role="alert" className="chat-send-error">{error}</p>}
-    <div className="delete-dialog-actions"><button type="button" autoFocus disabled={busy} onClick={() => requestDelete([])}>Keep chats</button><button type="button" className="delete-confirm" disabled={busy || !!toast || !ids.length} onClick={() => void confirm()}>{busy ? "Deleting…" : `Delete ${ids.length}`}</button></div>
+    <div className="delete-dialog-actions"><button type="button" autoFocus disabled={busy} onClick={() => requestDelete([])}>Keep chats</button><button type="button" className="delete-confirm" disabled={busy || !ids.length} onClick={() => void confirm()}>{busy ? "Deleting…" : `Delete ${ids.length}`}</button></div>
   </dialog>, document.body);
 }

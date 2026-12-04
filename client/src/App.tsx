@@ -29,6 +29,7 @@ import { Header } from "./components/Header";
 import { UndoDeleteToast } from "./components/UndoDeleteToast";
 import { AgentActivityCenter } from "./components/AgentActivityCenter";
 import { CommandPalette } from "./components/CommandPalette";
+import { FocusPicker } from "./components/FocusPicker";
 import { getAgentAccentColor } from "./components/AgentIcon";
 import { PRBEPanel } from "./components/PRBEPanel";
 import { PRBEInteractionDialog } from "./components/PRBEInteractionDialog";
@@ -683,6 +684,7 @@ function AppContent() {
       <UndoDeleteToast />
       <AgentActivityCenter />
       <CommandPalette />
+      <FocusPicker />
       <PRBEInteractionDialog />
       <NativeMultiplayer />
       <NativeSyncNotice />

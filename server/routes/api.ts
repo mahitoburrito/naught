@@ -7,7 +7,7 @@ import { readAgentScreen, readAgentControl, readAgentDisplayStatus, recordAgentO
 import { bodyLimit } from "hono/body-limit";
 import { submitSessionChat, drainSessionChat, enqueueSessionInput } from "../services/chatSubmission";
 import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatAttachments, saveChatFile, readChatFile } from "../services/chatAttachments";
-import { parseClaudeConversation, parseCodexConversation } from "../services/chatTranscript";
+import { readClaudeTranscript, readCodexTranscript } from "../services/transcriptReader";
 import { readCodexGoal, goalFields } from "../services/chatGoal";
 import { createHash } from "node:crypto";
 import { findLiveCodexTranscript, type LocalCodexIdentity } from "../services/localCodexIdentity";
@@ -46,7 +46,7 @@ import {
   DEFAULT_PTY_ROWS,
   scheduleSessionTitleGeneration,
 } from "../services/sessionManager";
-import { loadState, saveState, savePositions, getDataDir } from "../services/persistence";
+import { loadState, saveState, savePositions, getDataDir, deleteBuffer } from "../services/persistence";
 import {
   loadConfig,
   saveConfig,
@@ -83,7 +83,6 @@ export const apiRoutes = new Hono();
 const AGENT_RULES_MAX_CHARS = 12000;
 const CLAUDE_TRANSCRIPT_ROOT = join(homedir(), ".claude", "projects");
 const CODEX_TRANSCRIPT_ROOT = join(homedir(), ".codex", "sessions");
-const CLAUDE_TRANSCRIPT_TAIL_BYTES = 2_000_000;
 const claudeTranscriptCache = new Map<string, string>();
 const codexTranscriptCache = new Map<string, string>();
 const liveCodexTranscripts = new WeakMap<object, { until: number; result: Promise<LocalCodexIdentity | null> }>();
@@ -318,31 +317,6 @@ function recoverCodexTranscriptId(session: Session): string | null {
   if (!best) return null;
   codexTranscriptCache.set(best.id, best.path);
   return best.id;
-}
-
-function readFileTail(file: string, maxBytes = CLAUDE_TRANSCRIPT_TAIL_BYTES): string {
-  const size = statSync(file).size;
-  const length = Math.min(size, maxBytes);
-  if (length <= 0) return "";
-
-  const buffer = Buffer.alloc(length);
-  const descriptor = openSync(file, "r");
-  try {
-    readSync(descriptor, buffer, 0, length, size - length);
-  } finally {
-    closeSync(descriptor);
-  }
-
-  const text = buffer.toString("utf8");
-  if (size <= maxBytes) return text;
-  const firstLineBreak = text.indexOf("\n");
-  return firstLineBreak >= 0 ? text.slice(firstLineBreak + 1) : "";
-}
-
-function readTranscriptWindow(file: string): string {
-  const size = statSync(file).size;
-  if (size <= CLAUDE_TRANSCRIPT_TAIL_BYTES) return readFileSync(file, "utf8");
-  return `${readFilePrefix(file)}\n${readFileTail(file)}`;
 }
 
 function getAgentRulesFile(): string {
@@ -1803,6 +1777,14 @@ apiRoutes.get("/agents", (c) => {
       color: "#7A9DFF",
       icon: "codex",
     },
+    {
+      id: "gemini",
+      name: "Gemini",
+      command: "gemini",
+      description: "Google's Gemini CLI",
+      color: "#4796E3",
+      icon: "gemini",
+    },
   ];
   return c.json(agents);
 });
@@ -1914,14 +1896,18 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
     }
 
     try {
-      const transcriptStat = statSync(transcriptFile);
+      let transcriptStat: { size: number; mtimeMs: number } = statSync(transcriptFile);
       const goalSnapshot = readCodexGoal(dirname(CODEX_TRANSCRIPT_ROOT), session.codexSessionId!);
       const goalVersion = createHash("sha256").update(JSON.stringify(goalSnapshot)).digest("hex").slice(0, 16);
-      const etag = `"chat-v3-${transcriptStat.mtimeMs}-${transcriptStat.size}-${goalVersion}-${controlVersion}"`;
-      c.header("ETag", etag);
+      const tag = () => `"chat-v5-${transcriptStat.mtimeMs}-${transcriptStat.size}-${goalVersion}-${controlVersion}"`;
       c.header("Cache-Control", "private, no-cache");
-      if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
-      const parsed = parseCodexConversation(readTranscriptWindow(transcriptFile));
+      if (c.req.header("If-None-Match") === tag()) { c.header("ETag", tag()); return c.body(null, 304); }
+      // The tag describes the bytes that were actually read, so a line written
+      // during the read is never skipped by the next refresh.
+      const transcript = await readCodexTranscript(transcriptFile);
+      transcriptStat = transcript;
+      c.header("ETag", tag());
+      const parsed = transcript.value;
       return c.json({
         available: true,
         state: "ready",
@@ -1959,12 +1945,14 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
   }
 
   try {
-    const transcriptStat = statSync(transcriptFile);
-    const etag = `"chat-v4-${transcriptStat.mtimeMs}-${transcriptStat.size}-${controlVersion}"`;
-    c.header("ETag", etag);
+    let transcriptStat: { size: number; mtimeMs: number } = statSync(transcriptFile);
+    const tag = () => `"chat-v5-${transcriptStat.mtimeMs}-${transcriptStat.size}-${controlVersion}"`;
     c.header("Cache-Control", "private, no-cache");
-    if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
-    const messages = parseClaudeConversation(readTranscriptWindow(transcriptFile));
+    if (c.req.header("If-None-Match") === tag()) { c.header("ETag", tag()); return c.body(null, 304); }
+    const transcript = await readClaudeTranscript(transcriptFile);
+    transcriptStat = transcript;
+    c.header("ETag", tag());
+    const messages = transcript.value;
     return c.json({
       available: true,
       state: "ready",
@@ -2455,6 +2443,7 @@ apiRoutes.delete("/sessions/:sessionId", (c) => {
 
   if (success) {
     saveState(sessions);
+    deleteBuffer(sessionId);
     return c.json({ success: true });
   }
   return c.json({ error: "Session not found" }, 404);
@@ -2479,8 +2468,10 @@ apiRoutes.post("/sessions/:sessionId/soft-delete", (c) => {
     if (s && s.pendingDelete) {
       if (s.pty) s.pty.kill();
       if (s.stateTrackerPty) s.stateTrackerPty.kill();
+      resetAgentScreen(s);
       sessions.delete(sessionId);
       saveState(sessions);
+      deleteBuffer(sessionId);
       log(`[session] Hard-deleted ${sessionId} after timeout`);
     }
   }, 10_000);

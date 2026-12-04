@@ -36,3 +36,13 @@ test('browser MCP attaches per launch without changing existing config; shell qu
  }
  assert.equal(withPaneBrowser('echo hi','shell',path),'echo hi');
 });
+
+test('Gemini launches with a model and approval mode, and nothing it does not have', async () => {
+ const { agentLaunchCommand } = await import('../dist/electron/server/services/agentModels.js');
+ assert.equal(agentLaunchCommand('gemini', { model: 'gemini-4-neon' }), "gemini --model 'gemini-4-neon'");
+ assert.equal(agentLaunchCommand('gemini', { model: 'gemini-4-carbon', permissionMode: 'yolo' }), "gemini --model 'gemini-4-carbon' --approval-mode yolo");
+ assert.throws(() => agentLaunchCommand('gemini', { model: 'neon; rm -rf ~' }));
+ assert.throws(() => agentLaunchCommand('gemini', { permissionMode: 'bypassPermissions' }));
+ assert.throws(() => agentLaunchCommand('gemini', { effort: 'high' }));
+ assert.throws(() => agentLaunchCommand('cursor', { model: 'x' }));
+});

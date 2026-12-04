@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
-import { classifyAgentScreen, readAgentScreen } from "./agentChatControl";
+import { classifyAgentScreen, readAgentScreenDetail } from "./agentChatControl";
 import { parseAgentQuestion } from "./agentQuestion";
 import type { Session } from "../types";
 
 /** A presentation of the live CLI, never a second source of command state. */
-export function commandView(session: Session, screen: string, command = "") {
-  const control = classifyAgentScreen(session, screen);
+export function commandView(session: Session, screen: string, command = "", typedScreen = screen) {
+  const control = classifyAgentScreen(session, screen, typedScreen);
   const lines = screen.trimEnd().split("\n");
-  const prompt = [...screen.matchAll(/^[ \t]*[›❯>][ \t]*(.*)$/gm)].at(-1)?.[1]?.trim() || "";
+  // Read the prompt without greyed suggestions, the same way the chat does.
+  const typedLines = typedScreen.split("\n");
+  const promptAt = lines.map(line => /^[ \t]*[›❯>][ \t\u00a0]*/.test(line)).lastIndexOf(true);
+  const prompt = promptAt >= 0 ? (typedLines[promptAt] ?? lines[promptAt]).replace(/^[ \t]*[›❯>]?[ \t\u00a0]*/, "").trim() : "";
   const browsing = /^\/[\w.:-]*$/.test(prompt) && !control.menu;
   const commands = browsing ? lines.flatMap(line => {
     const match = line.match(/^\s*(?:[›❯>]\s*)?(\/[a-z][\w.:-]*)\s{2,}(.+)$/i);
@@ -18,6 +21,11 @@ export function commandView(session: Session, screen: string, command = "") {
   const token = command.trim().split(/\s/)[0];
   const echo = token.startsWith("/") ? lines.map(line => line.trim().replace(/^[›❯>]\s*/, "") === command.trim()).lastIndexOf(true) : -1;
   let body = echo >= 0 ? lines.slice(echo + 1) : lines;
+  // The shell echoes the launch command above the agent's first screen. It is
+  // not part of any question the agent asks.
+  const launch = body.findIndex(line => /(?:^|\s)command (?:claude|codex)\s/.test(line));
+  const launchEnd = launch >= 0 ? body.findIndex((line, index) => index > launch && !line.trim()) : -1;
+  if (launchEnd >= 0) body = body.slice(launchEnd + 1);
   const lastPrompt = body.map(line => /^[ \t]*[›❯>][ \t]*(?:$|Ask Codex|Try ["“'])/.test(line)).lastIndexOf(true);
   if (control.canSend && lastPrompt >= 0) body = body.slice(0, lastPrompt);
   const text = body.map(line => line.replace(/^\s*[│┃] ?/, "").replace(/\s*[│┃]\s*$/, "").trimEnd())
@@ -43,7 +51,8 @@ export function commandView(session: Session, screen: string, command = "") {
 }
 
 export async function readCommandView(session: Session, command = "") {
-  return commandView(session, await readAgentScreen(session), command);
+  const screen = await readAgentScreenDetail(session);
+  return commandView(session, screen.text, command, screen.typed);
 }
 
 export function commandInput(view: ReturnType<typeof commandView>, body: { action?: unknown; key?: unknown; text?: unknown }): string[] {

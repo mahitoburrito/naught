@@ -11,6 +11,9 @@ import { Terminal } from "./Terminal";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
 import { focusGrid } from "../utils/focusLayout";
 
+// Only Claude and Codex have a chat view. Every other agent opens in its console.
+const hasChat = (agentId: string | undefined) => /claude|codex/i.test(agentId || "");
+
 const statusConfig: Record<AgentStatus, { label: string; color: string }> = {
   creating: { label: "Creating…", color: "#818CF8" },
   running: { label: "Working", color: "#22C55E" },
@@ -43,7 +46,8 @@ export function FocusMode() {
   const layoutRef = useRef<HTMLDivElement>(null);
   const [layoutWidth, setLayoutWidth] = useState(1024);
   const [activePane, setActivePane] = useState<string | null>(null);
-  const workspaceView = workspaceViews[activePane || focusedSessionIds[0]] || "chat";
+  const activeId = activePane || focusedSessionIds[0];
+  const workspaceView = hasChat(sessions.get(activeId)?.agentId) ? workspaceViews[activeId] || "chat" : "terminal";
   const setWorkspaceView = useCallback((view: WorkspaceView) => {
     const id = activePane || focusedSessionIds[0];
     if (id) saveWorkspaceView(id, view);
@@ -156,7 +160,7 @@ export function FocusMode() {
     const status = statusConfig[info.status] || statusConfig.idle;
     const color = getAgentAccentColor(info.agentId, info.customColor || info.color);
     const title = info.customName || info.agentName;
-    const paneView = workspaceViews[entry.nodeId] || "chat";
+    const paneView = hasChat(info.agentId) ? workspaceViews[entry.nodeId] || "chat" : "terminal";
     if (paneView !== "chat") terminalVisited.current.add(entry.nodeId);
 
     const terminal = (
@@ -234,8 +238,10 @@ export function FocusMode() {
           <details className="pane-workspace-menu titlebar-no-drag" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>
             <summary aria-label={`${title}: View options`}><Codicon name="ellipsis" size={16} /></summary>
             <div className="pane-workspace-options" onClick={event => { const details = event.currentTarget.closest("details"); if (details) details.open = false; }}>
-              {(["chat", "terminal", "split"] as const).map(view => <button key={view} type="button" aria-pressed={paneView === view} aria-label={`${title}: ${view === "split" ? "Chat and terminal" : view === "chat" ? "Chat" : "Terminal"}`} onClick={() => { activatePane(entry.nodeId); saveWorkspaceView(entry.nodeId, view); }}><Codicon name={view === "chat" ? "comment-discussion" : view === "terminal" ? "terminal" : "layout-sidebar-right"} size={14} />{view === "chat" ? "Chat" : view === "terminal" ? "Console" : "Chat and console"}</button>)}
+              {hasChat(info.agentId) && (["chat", "terminal", "split"] as const).map(view => <button key={view} type="button" aria-pressed={paneView === view} aria-label={`${title}: ${view === "split" ? "Chat and terminal" : view === "chat" ? "Chat" : "Terminal"}`} onClick={() => { activatePane(entry.nodeId); saveWorkspaceView(entry.nodeId, view); }}><Codicon name={view === "chat" ? "comment-discussion" : view === "terminal" ? "terminal" : "layout-sidebar-right"} size={14} />{view === "chat" ? "Chat" : view === "terminal" ? "Console" : "Chat and console"}</button>)}
               <button type="button" onClick={() => { if (researchPanelOpen) closeResearchPanel(); else { researchPanelDismissedRef.current = false; setResearchPanelOpen(true); } }}><Codicon name="graph-line" size={14} />Model training beside chat</button>
+              <button type="button" onClick={() => handleRemoveFocusedSession(entry.nodeId)}><Codicon name="close" size={14} />Close pane<kbd>⌘W</kbd></button>
+              <button type="button" className="pane-workspace-danger" onClick={() => useStore.getState().requestDeleteSessions([entry.nodeId])}><Codicon name="trash" size={14} />Delete chat…<kbd>⇧⌘⌫</kbd></button>
             </div>
           </details>
           <WorkspaceIconButton

@@ -7,6 +7,7 @@ import { launchAgentChat } from "../src/utils/agentLauncher";
 const agents = [
   { id: "claude", name: "Claude Code", command: "claude", description: "", color: "#D97757", icon: "claude" },
   { id: "codex", name: "Codex", command: "codex", description: "", color: "#7A9DFF", icon: "codex" },
+  { id: "gemini", name: "Gemini", command: "gemini", description: "", color: "#4796E3", icon: "gemini" },
 ];
 const response = (data: unknown, ok = true) => ({ ok, json: async () => data }) as Response;
 const keyboard = (overrides = {}) => ({ key: "n", code: "KeyN", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...overrides });
@@ -15,7 +16,7 @@ beforeEach(() => {
   Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
   useStore.setState({ agents, agentSetups:{}, lastChatAgent:"claude", recentWorkingDirectories:[], sessions: new Map(), nodes: [], launchCwd: "/work/project", selectedNodeId: null,
     launchingAgents: [], agentLaunchError: null, focusedSessionIds: [], workspaceViews: {}, viewMode: "canvas",
-    addAgentModalOpen: false, newSessionModalOpen: false, commandPaletteOpen: false, newSessionForNodeId: null, deleteSelection: [] });
+    addAgentModalOpen: false, newSessionModalOpen: false, commandPaletteOpen: false, focusPickerOpen: false, newSessionForNodeId: null, deleteSelection: [] });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ sessionId: "real-session", cwd: "/work/project" })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete window.electronAPI; });
@@ -100,5 +101,52 @@ describe("agent shortcuts", () => {
     expect(useStore.getState().sessions.size).toBe(1);
     hook.unmount();
     expect(window.electronAPI.removeAllListeners).toHaveBeenCalledWith("pane:new-agent");
+  });
+});
+
+describe("Gemini, Focus and pane shortcuts", () => {
+  const chat = (id: string, agentId = "claude", command = agentId) => ({ id, sessionId: `${id}-session`, agentId, agentName: agentId, command, cwd: "/work/project", color: "#fff", createdAt: "2026-11-30T00:00:00Z", status: "idle" }) as AgentSession;
+
+  it("starts Gemini in its console with the default model, then reuses the last Gemini setup", async () => {
+    const first = await launchAgentChat("gemini");
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]!.body))).toMatchObject({ agentId: "gemini", command: "gemini", model: "gemini-4-neon", cwd: "/work/project" });
+    expect(useStore.getState().workspaceViews[first!]).toBe("terminal");
+    expect(useStore.getState().lastChatAgent).toBe("gemini");
+    expect(useStore.getState().agentSetups).toEqual({});
+    useStore.setState({ sessions: new Map([["g", chat("g", "gemini", "gemini --model gemini-4-carbon --yolo")]]) });
+    await launchAgentChat("gemini");
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]!.body))).toMatchObject({ model: "gemini-4-carbon", permissionMode: "yolo" });
+  });
+
+  it("maps the new keys without stealing typing shortcuts", () => {
+    expect(agentShortcut(keyboard({ key: "#", code: "Digit3", shiftKey: true }))).toBe("gemini");
+    expect(agentShortcut(keyboard({ key: "o", code: "KeyO" }))).toBe("focus");
+    expect(agentShortcut(keyboard({ key: "w", code: "KeyW" }))).toBe("close-pane");
+    expect(agentShortcut(keyboard({ key: "Backspace", code: "Backspace", shiftKey: true }))).toBe("delete-chat");
+    // Command-Backspace alone clears a line of text; it must stay with the editor.
+    expect(agentShortcut(keyboard({ key: "Backspace", code: "Backspace" }))).toBeNull();
+    expect(agentShortcut(keyboard({ key: "o", code: "KeyO", metaKey: false }))).toBeNull();
+  });
+
+  it("opens the Add to Focus list, closes the pane in front, and asks before deleting", () => {
+    useStore.setState({ sessions: new Map([["a", chat("a")], ["b", chat("b")]]), viewMode: "focus", focusedSessionIds: ["a", "b"], selectedNodeId: "b" });
+    renderHook(() => useAgentShortcuts());
+    act(() => { fireEvent.keyDown(window, keyboard({ key: "o", code: "KeyO" })); });
+    expect(useStore.getState().focusPickerOpen).toBe(true);
+    act(() => { fireEvent.keyDown(window, keyboard({ key: "o", code: "KeyO" })); });
+    expect(useStore.getState().focusPickerOpen).toBe(false);
+    act(() => { fireEvent.keyDown(window, keyboard({ key: "w", code: "KeyW" })); });
+    expect(useStore.getState().focusedSessionIds).toEqual(["a"]);
+    expect(useStore.getState().selectedNodeId).toBe("a");
+    expect(useStore.getState().sessions.size).toBe(2);
+    act(() => { fireEvent.keyDown(window, keyboard({ key: "Backspace", code: "Backspace", shiftKey: true })); });
+    expect(useStore.getState().deleteSelection).toEqual(["a"]);
+    expect(fetch).not.toHaveBeenCalled();
+    useStore.setState({ deleteSelection: [] });
+    // Closing the last pane returns to Canvas; on Canvas the key does nothing.
+    act(() => { fireEvent.keyDown(window, keyboard({ key: "w", code: "KeyW" })); });
+    expect(useStore.getState().viewMode).toBe("canvas");
+    act(() => { fireEvent.keyDown(window, keyboard({ key: "w", code: "KeyW" })); });
+    expect(useStore.getState().sessions.size).toBe(2);
   });
 });

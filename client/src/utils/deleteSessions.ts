@@ -5,7 +5,9 @@ import { destroyCachedTerminal } from "../components/Terminal";
 // remove a row or hide a running terminal.
 export async function deleteSessions(nodeIds: string[]): Promise<string[]> {
   const initial = useStore.getState();
-  if (initial.deleteToast) throw new Error("Finish or undo the previous delete first.");
+  // A new delete settles the one before it: its undo offer ends now, so
+  // clearing several chats in a row never waits on a ten-second timer.
+  if (initial.deleteToast) initial.setDeleteToast(null);
   const queue = [...new Set(nodeIds)];
   const failed: string[] = [];
   const deleted: DeletedSession[] = [];

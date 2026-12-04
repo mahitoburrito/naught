@@ -1,7 +1,7 @@
 import { FocusLayoutTools } from "./FocusLayoutTools";
-import { agentWorkingDirectory } from "../utils/agentLauncher";
+import { agentWorkingDirectory, focusPickerShortcutLabel } from "../utils/agentLauncher";
 import type { RefObject } from "react";
-import { Code2, Bell, Globe, LayoutGrid, LineChart, MessagesSquare, Search, Users } from "lucide-react";
+import { Code2, Bell, Globe, LayoutGrid, LineChart, MessagesSquare, Plus, Search, Users } from "lucide-react";
 import { useStore } from "../stores/useStore";
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 
@@ -20,6 +20,7 @@ export function WorkspaceRail({ chatsOpen, toggleChats, searchChats, addChats, t
     <button type="button" aria-label="Canvas" title="Canvas" aria-current={store.viewMode === "canvas" ? "page" : undefined} onClick={() => { store.setSidebarOpen(false); store.setViewMode("canvas"); }}><LayoutGrid size={19} strokeWidth={1.6} /></button>
     <button ref={triggerRef} type="button" aria-label={chatsOpen ? "Hide chats" : "Show chats"} title={`Chats (⌘B)`} aria-expanded={chatsOpen} aria-controls="workspace-sessions" data-active={chatsOpen} onClick={toggleChats}><MessagesSquare size={19} strokeWidth={1.6} /></button>
     <button type="button" aria-label="Find a chat" title="Search chats" onClick={searchChats}><Search size={18} strokeWidth={1.6} /></button>
+    <button type="button" aria-label="Add to Focus" title={`Add a chat or agent to Focus (${focusPickerShortcutLabel()})`} data-active={store.focusPickerOpen} onClick={() => store.setFocusPickerOpen(true)}><Plus size={19} strokeWidth={1.6} /></button>
     {store.viewMode === "focus" && <FocusLayoutTools addChats={addChats} />}
     <span className="workspace-rail-divider" />
     <button type="button" aria-label="Web preview" title="Web preview" data-active={store.browserPanelOpen} onClick={() => store.setBrowserPanelOpen(!store.browserPanelOpen)}><Globe size={18} strokeWidth={1.6} /></button>

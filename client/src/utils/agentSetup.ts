@@ -1,4 +1,7 @@
 export type ChatAgentId = "claude" | "codex";
+/** Agents Pane can start with one keystroke. Gemini runs in the console; it has no chat view yet. */
+export type LaunchAgentId = ChatAgentId | "gemini";
+export const isChatAgent = (id: unknown): id is ChatAgentId => id === "claude" || id === "codex";
 export interface AgentSetup { model?: string; effort?: string; permissionMode?: string; sandboxMode?: string }
 export function cleanAgentSetup(value: unknown): AgentSetup {
   const input = value && typeof value === "object" ? value as AgentSetup : {};

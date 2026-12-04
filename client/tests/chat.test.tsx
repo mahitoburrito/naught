@@ -514,3 +514,39 @@ it('keeps a generic attention screen from taking over the chat composer', async 
  expect(screen.getByRole('button', {name:'Open details'})).toBeTruthy();
  expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
 });
+
+it("a message written while the agent starts sends itself once the agent is ready", async () => {
+  const control = (phase: string, canSend: boolean) => ({ ok: true, json: async () => ({ state: phase === "starting" ? "connecting" : "ready", available: canSend, messages: [], control: { phase, title: phase === "starting" ? "Starting the agent…" : "Ready", detail: "", canSend, canResume: false, canStop: false } }) }) as Response;
+  vi.mocked(fetch).mockResolvedValue(control("starting", false));
+  render(<SessionChat sessionId="starting" directory="/repo" statusLabel="Creating…" statusColor="blue" agentId="claude" agentName="Claude" agentColor="blue" />);
+  act(() => Socket.instances[0].open()); await flush();
+  const input = screen.getByRole("textbox", { name: "Message Claude" });
+  fireEvent.change(input, { target: { value: "Fix the login bug" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  // Nothing is typed into a half-started agent; the words stay in the composer.
+  expect(Socket.instances[0].sent.filter(value => JSON.parse(value).type === "chat-input")).toHaveLength(0);
+  expect((input as HTMLTextAreaElement).value).toBe("Fix the login bug");
+  expect(screen.getByText(/sends as soon as it is ready/)).toBeTruthy();
+  vi.mocked(fetch).mockResolvedValue(control("ready", true));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); }); await flush();
+  const sent = Socket.instances[0].sent.map(value => JSON.parse(value)).filter(message => message.type === "chat-input");
+  expect(sent).toHaveLength(1);
+  expect(sent[0].data).toBe("Fix the login bug");
+  expect((input as HTMLTextAreaElement).value).toBe("");
+});
+
+it("a waiting message is not sent into a login or question that appears instead", async () => {
+  const response = (control: object, state = "ready") => ({ ok: true, json: async () => ({ state, messages: [], control: { detail: "", canResume: false, canStop: false, ...control } }) }) as Response;
+  vi.mocked(fetch).mockResolvedValue(response({ phase: "starting", title: "Starting the agent…", canSend: false }, "connecting"));
+  render(<SessionChat sessionId="trust" directory="/repo" statusLabel="Creating…" statusColor="blue" agentId="claude" agentName="Claude" agentColor="blue" />);
+  act(() => Socket.instances[0].open()); await flush();
+  const input = screen.getByRole("textbox", { name: "Message Claude" });
+  fireEvent.change(input, { target: { value: "Ship it" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  vi.mocked(fetch).mockResolvedValue(response({ phase: "attention", title: "The agent needs your choice", canSend: false }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); }); await flush();
+  vi.mocked(fetch).mockResolvedValue(response({ phase: "ready", title: "Ready", canSend: true }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); }); await flush();
+  expect(Socket.instances[0].sent.filter(value => JSON.parse(value).type === "chat-input")).toHaveLength(0);
+  expect((input as HTMLTextAreaElement).value).toBe("Ship it");
+});

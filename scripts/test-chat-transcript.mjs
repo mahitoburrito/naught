@@ -149,3 +149,80 @@ test("Claude internal recaps and injected context do not become messages or rese
   assert.equal(parsed[2].turn.status, "complete");
   assert.match(parsed[3].text, /My own pasted note/);
 });
+
+// ---- Whole-conversation window and the incremental reader ----
+const { conversationWindow } = require("../dist/electron/server/services/chatTranscript.js");
+const { readClaudeTranscript, forgetTranscript } = require("../dist/electron/server/services/transcriptReader.js");
+const claudeUser = (uuid, text, extra = {}) => ({ type: "user", uuid, timestamp: "2026-11-30T20:00:00.000Z", message: { role: "user", content: text }, ...extra });
+const claudeTool = (uuid, id) => ({ type: "assistant", uuid, timestamp: "2026-11-30T20:00:01.000Z", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command: "ls" } }] } });
+const claudeResult = (uuid, id, content = "ok") => ({ type: "user", uuid, timestamp: "2026-11-30T20:00:02.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] } });
+
+test("a long working turn keeps the message that started it", () => {
+  const records = [claudeUser("u0", "old question"), { type: "assistant", uuid: "a0", message: { content: [{ type: "text", text: "old answer" }], stop_reason: "end_turn" } }, claudeUser("u1", "build the whole thing")];
+  for (let i = 0; i < 700; i++) records.push(claudeTool(`a${i + 1}`, `tool-${i}`), claudeResult(`r${i}`, `tool-${i}`, "x".repeat(5000)));
+  const parsed = parseClaudeConversation(jsonl(records));
+  assert.equal(parsed.filter(entry => entry.role === "user").at(-1).text, "build the whole thing");
+  assert.equal(parsed.at(-1).id, "tool-699");
+  assert.ok(parsed.length <= 401, `window stays bounded, got ${parsed.length}`);
+  // Recent tool output is complete; older output is shortened and says so.
+  assert.equal(parsed.at(-1).toolOutput.length, 5000);
+  const old = parsed.find(entry => entry.role === "tool");
+  assert.ok(old.toolOutput.length < 2100 && old.toolOutput.endsWith("[shortened in chat history]"));
+});
+
+test("whole old turns drop first, never the middle of the conversation", () => {
+  const entries = [];
+  for (let turn = 0; turn < 5; turn++) {
+    entries.push({ id: `u${turn}`, role: "user", text: `q${turn}` });
+    for (let step = 0; step < 30; step++) entries.push({ id: `t${turn}-${step}`, role: "tool" });
+  }
+  const window = conversationWindow(entries, 70);
+  assert.deepEqual(window.filter(entry => entry.role === "user").map(entry => entry.id), ["u3", "u4"]);
+  assert.equal(window[0].id, "u3");
+});
+
+test("Escape ends the turn; the marker is not shown as something the user said", () => {
+  const parsed = parseClaudeConversation(jsonl([claudeUser("u1", "run the build"), claudeTool("a1", "tool-1"),
+    { type: "user", uuid: "u2", timestamp: "2026-11-30T20:00:09.000Z", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] } }]));
+  assert.deepEqual(parsed.map(entry => entry.role), ["user", "tool"]);
+  assert.equal(parsed[0].turn.status, "interrupted");
+  assert.equal(parsed[1].toolStatus, "interrupted");
+});
+
+test("an image returned by a tool is named, not printed as bytes", () => {
+  const parsed = parseClaudeConversation(jsonl([claudeUser("u1", "look"), claudeTool("a1", "tool-1"),
+    claudeResult("r1", "tool-1", [{ type: "text", text: "screenshot.png" }, { type: "image", source: { type: "base64", data: "A".repeat(90000) } }])]));
+  assert.equal(parsed[1].toolOutput, "screenshot.png\n[image]");
+});
+
+test("the reader shows every message of a chat far larger than the old 2 MB window, then only reads what is new", async () => {
+  const { mkdtempSync, writeFileSync, appendFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "pane-transcript-"));
+  const file = join(dir, "chat.jsonl");
+  try {
+    // Claude journals request bodies between messages; they dwarf the chat.
+    const blob = JSON.stringify({ type: "api-request-blob", sessionId: "s", hash: "h", data: "z".repeat(900_000) });
+    const lines = [JSON.stringify(claudeUser("u1", "the first thing I asked"))];
+    for (let i = 0; i < 6; i++) lines.push(blob, JSON.stringify(claudeTool(`a${i}`, `tool-${i}`)), JSON.stringify(claudeResult(`r${i}`, `tool-${i}`)));
+    writeFileSync(file, lines.join("\n") + "\n");
+    forgetTranscript();
+    const first = await readClaudeTranscript(file);
+    assert.ok(first.size > 5_000_000);
+    assert.equal(first.value.find(entry => entry.role === "user").text, "the first thing I asked");
+    assert.equal(first.value.filter(entry => entry.role === "tool").length, 6);
+    // A line still being written is held back until it is complete.
+    const reply = JSON.stringify({ type: "assistant", uuid: "done", message: { content: [{ type: "text", text: "All done." }], stop_reason: "end_turn" } });
+    appendFileSync(file, reply.slice(0, 40));
+    assert.equal((await readClaudeTranscript(file)).value.at(-1).role, "tool");
+    appendFileSync(file, reply.slice(40) + "\n");
+    const next = await readClaudeTranscript(file);
+    assert.equal(next.value.at(-1).text, "All done.");
+    assert.equal(next.value.find(entry => entry.role === "user").turn.status, "complete");
+    // A replaced file is read again from the start.
+    writeFileSync(file, JSON.stringify(claudeUser("n1", "a new chat")) + "\n");
+    const replaced = await readClaudeTranscript(file);
+    assert.deepEqual(replaced.value.filter(entry => entry.role !== "system").map(entry => entry.text), ["a new chat"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); forgetTranscript(); }
+});

@@ -77,7 +77,8 @@ describe("open chats together", () => {
     useStore.getState().openSessionsInFocus(["a", "b", "c", "d"]);
     render(<><SessionListPanel /><FocusMode /></>);
     fireEvent.change(screen.getByRole("textbox", { name: "Chat a" }), { target: { value: "Unsent draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add chats to Focus" }));
+    fireEvent.click(screen.getByRole("button", { name: "Arrange chats" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose several chats" }));
     expect(screen.getByText("4 selected")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Delete selected" })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Chat e" }));

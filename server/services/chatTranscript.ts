@@ -20,7 +20,7 @@ type ChatTurn = {
   status: "working" | "complete" | "interrupted";
 };
 
-type ClaudeChatEntry = {
+export type ClaudeChatEntry = {
   id: string;
   role: "user" | "assistant" | "tool" | "system";
   text?: string;
@@ -99,9 +99,67 @@ function formatClaudeToolDetail(value: unknown, maxLength = 48_000): string {
   }
 }
 
-export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
+// Tool results arrive as text or as blocks. Show the text and name an image
+// instead of printing its bytes.
+function toolResultText(content: unknown): unknown {
+  if (!Array.isArray(content)) return content;
+  const parts = content
+    .map((block: any) => block?.type === "text" && typeof block.text === "string" ? block.text : block?.type === "image" ? "[image]" : "")
+    .filter(Boolean);
+  return parts.length ? parts.join("\n") : content;
+}
+
+const WINDOW_TURNS = 60;
+const WINDOW_ENTRIES = 400;
+const FULL_DETAIL_TOOLS = 40;
+const OLD_DETAIL_CHARS = 2_000;
+const PARSER_KEEP = 3_000;
+
+function shortenDetail(value: string | undefined): string | undefined {
+  return value && value.length > OLD_DETAIL_CHARS ? `${value.slice(0, OLD_DETAIL_CHARS)}\n… [shortened in chat history]` : value;
+}
+
+/**
+ * The newest whole turns that fit. A turn is never cut from the top first: a
+ * long run of tool calls must not push out the message that started it.
+ */
+export function conversationWindow(entries: ClaudeChatEntry[], limit = WINDOW_ENTRIES): ClaudeChatEntry[] {
+  const starts: number[] = [];
+  entries.forEach((entry, index) => { if (entry.role === "user") starts.push(index); });
+  let from = starts.length > WINDOW_TURNS ? starts[starts.length - WINDOW_TURNS] : 0;
+  for (const start of starts) {
+    if (entries.length - from <= limit) break;
+    if (start > from) from = start;
+  }
+  let window = entries.slice(from);
+  if (window.length > limit) {
+    window = window[0]?.role === "user" ? [window[0], ...window.slice(-(limit - 1))] : window.slice(-limit);
+  }
+  // Recent tool calls keep their full input and output. Older ones keep enough
+  // to recognise, so one long working turn cannot make every refresh heavy.
+  let detailed = 0;
+  const result = new Array<ClaudeChatEntry>(window.length);
+  for (let index = window.length - 1; index >= 0; index--) {
+    const entry = window[index];
+    if (entry.role !== "tool" || detailed++ < FULL_DETAIL_TOOLS) { result[index] = entry; continue; }
+    result[index] = { ...entry, toolInput: shortenDetail(entry.toolInput), toolOutput: shortenDetail(entry.toolOutput) };
+  }
+  return result;
+}
+
+function pruneParsedEntries(entries: ClaudeChatEntry[], tools: Map<string, ClaudeChatEntry>) {
+  if (entries.length <= PARSER_KEEP * 2) return;
+  for (const removed of entries.splice(0, entries.length - PARSER_KEEP)) {
+    if (removed.role === "tool") tools.delete(removed.id);
+  }
+}
+
+const CLAUDE_INTERRUPTED = /^\[Request interrupted by user(?: for tool use)?\]$/;
+
+/** Feed one transcript line at a time; `snapshot` is the chat to show now. */
+export function createClaudeParser() {
   const entries: ClaudeChatEntry[] = [];
-  const toolIndexes = new Map<string, number>();
+  const toolIndexes = new Map<string, ClaudeChatEntry>();
   const seenMessageIds = new Set<string>();
   const startup = {
     version: undefined as string | undefined,
@@ -123,12 +181,24 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
     timestamp?: string,
   ) => {
     if (!text || seenMessageIds.has(id)) return;
+    // Escape writes this marker as a user record. It ends the turn; it is not
+    // something the user said.
+    if (role === "user" && CLAUDE_INTERRUPTED.test(text)) {
+      if (turn && turn.status === "working") {
+        turn.status = "interrupted";
+        turn.completedAt = timestamp;
+        const elapsed = Date.parse(timestamp || "") - Date.parse(turn.startedAt || "");
+        if (Number.isFinite(elapsed) && elapsed >= 0) turn.durationMs = elapsed;
+        for (const entry of entries) if (entry.turn === turn && entry.toolStatus === "running") entry.toolStatus = "interrupted";
+      }
+      return;
+    }
     seenMessageIds.add(id);
     if (role === "user") turn = { id, startedAt: timestamp, status: "working" };
     entries.push({ id, role, text, timestamp, turn });
   };
 
-  raw.split("\n").forEach((line) => {
+  const push = (line: string) => {
     if (!line.trim()) return;
     let record: any;
     try {
@@ -210,8 +280,7 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
         const toolId = typeof block.id === "string" ? block.id : `${messageId}-tool-${blockIndex}`;
         if (toolIndexes.has(toolId)) return;
         const toolName = typeof block.name === "string" ? block.name : "Tool";
-        toolIndexes.set(toolId, entries.length);
-        entries.push({
+        const tool: ClaudeChatEntry = {
           id: toolId,
           role: "tool",
           toolName,
@@ -220,16 +289,18 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
           toolStatus: "running",
           timestamp,
           turn,
-        });
+        };
+        toolIndexes.set(toolId, tool);
+        entries.push(tool);
         return;
       }
 
       if (record.type === "user" && block?.type === "tool_result") {
         const toolId = typeof block.tool_use_id === "string" ? block.tool_use_id : "";
-        const toolIndex = toolIndexes.get(toolId);
-        if (toolIndex === undefined) return;
-        entries[toolIndex].toolStatus = block.is_error ? "error" : "complete";
-        entries[toolIndex].toolOutput = formatClaudeToolDetail(block.content);
+        const tool = toolIndexes.get(toolId);
+        if (!tool) return;
+        tool.toolStatus = block.is_error ? "error" : "complete";
+        tool.toolOutput = formatClaudeToolDetail(toolResultText(block.content));
       }
     });
 
@@ -247,8 +318,10 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
       const last = entries[entries.length - 1];
       if (last?.role === "assistant") last.phase = "final";
     }
-  });
+    pruneParsedEntries(entries, toolIndexes);
+  };
 
+  const snapshot = (): ClaudeChatEntry[] => {
   const hasStartup = Boolean(
     startup.version ||
     startup.model ||
@@ -256,7 +329,7 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
     startup.permissionMode ||
     startup.notices.length > 0,
   );
-  const conversation = entries.slice(hasStartup ? -119 : -120);
+  const conversation = conversationWindow(entries);
   if (!hasStartup) return conversation;
 
   return [
@@ -277,6 +350,15 @@ export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
     },
     ...conversation,
   ];
+  };
+
+  return { push, snapshot };
+}
+
+export function parseClaudeConversation(raw: string): ClaudeChatEntry[] {
+  const parser = createClaudeParser();
+  for (const line of raw.split("\n")) parser.push(line);
+  return parser.snapshot();
 }
 
 function extractCodexMessageText(content: unknown): string {
@@ -320,9 +402,10 @@ function parseJsonValue(value: unknown): unknown {
   }
 }
 
-export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry[]; working: boolean; goal: ChatGoal | null } {
+/** Feed one rollout line at a time; `snapshot` is the chat to show now. */
+export function createCodexParser() {
   const entries: ClaudeChatEntry[] = [];
-  const toolIndexes = new Map<string, number>();
+  const toolIndexes = new Map<string, ClaudeChatEntry>();
   const seenMessageIds = new Set<string>();
   const startup = {
     version: undefined as string | undefined,
@@ -351,7 +434,7 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
     entries.push({ id, role, text, timestamp, phase, turn });
   };
 
-  raw.split("\n").forEach((line) => {
+  const push = (line: string) => {
     if (!line.trim()) return;
     let record: any;
     try {
@@ -423,8 +506,7 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
       if (toolIndexes.has(toolId)) return;
       const toolName = typeof payload.name === "string" ? payload.name : "Tool";
       const input = parseJsonValue(payload.arguments ?? payload.input);
-      toolIndexes.set(toolId, entries.length);
-      entries.push({
+      const tool: ClaudeChatEntry = {
         id: toolId,
         role: "tool",
         toolName,
@@ -433,24 +515,28 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
         toolStatus: payload.status === "failed" ? "error" : "running",
         timestamp,
         turn,
-      });
+      };
+      toolIndexes.set(toolId, tool);
+      entries.push(tool);
+      pruneParsedEntries(entries, toolIndexes);
       return;
     }
 
     if (payload.type === "function_call_output" || payload.type === "custom_tool_call_output") {
       const toolId = typeof payload.call_id === "string" ? payload.call_id : "";
-      const toolIndex = toolIndexes.get(toolId);
-      if (toolIndex === undefined) return;
+      const tool = toolIndexes.get(toolId);
+      if (!tool) return;
       const output = parseJsonValue(payload.output);
-      entries[toolIndex].toolOutput = formatClaudeToolDetail(output);
-      entries[toolIndex].toolStatus = isToolError(output) ? "error" : "complete";
+      tool.toolOutput = formatClaudeToolDetail(output);
+      tool.toolStatus = isToolError(output) ? "error" : "complete";
     }
-  });
+  };
 
+  const snapshot = (): { messages: ClaudeChatEntry[]; working: boolean; goal: ChatGoal | null } => {
   const hasStartup = Boolean(
     startup.version || startup.model || startup.cwd || startup.permissionMode,
   );
-  const conversation = entries.slice(hasStartup ? -119 : -120);
+  const conversation = conversationWindow(entries);
   if (!hasStartup) return { messages: conversation, working, goal };
 
   return {
@@ -475,4 +561,13 @@ export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry
       ...conversation,
     ],
   };
+  };
+
+  return { push, snapshot };
+}
+
+export function parseCodexConversation(raw: string): { messages: ClaudeChatEntry[]; working: boolean; goal: ChatGoal | null } {
+  const parser = createCodexParser();
+  for (const line of raw.split("\n")) parser.push(line);
+  return parser.snapshot();
 }

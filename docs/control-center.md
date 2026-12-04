@@ -4,12 +4,20 @@
 | --- | --- |
 | `/claude` · ⌘⇧1 | Claude Code, in the current or last folder |
 | `/codex` · ⌘⇧2 | Codex, in the current or last folder |
+| `/gemini` · ⌘⇧3 | Gemini, in its console (it has no chat view yet) |
 | `/agent` · ⌘⇧N | The last agent, with its saved setup |
+| `/focus` · ⌘O | A list of every chat. Enter adds one to Focus; ⇧Enter keeps choosing; ⌘Enter also pins it |
 | `/editor` | Project files beside the chat |
 | `/browser https://example.com` | The page in Pane's browser |
 | `/research` | Existing research runs and metrics |
 
 On Windows/Linux, use Ctrl instead of ⌘. The command palette also lists these tools.
+
+In Focus, ⌘W closes the chat pane in front (the chat keeps running) and ⇧⌘⌫ asks to delete it. ⇧⌘W closes the window. Each row in Chats has two buttons on hover: **+** adds the chat to Focus and the pin keeps it there. A pinned chat is always in Focus; removing it from Focus unpins it.
+
+While any agent is running, Pane holds off idle sleep (File → Keep Mac Awake While Agents Run). The display can still sleep, and closing the lid still sleeps the Mac.
+
+The browser opens by itself only for a line that announces a page, such as `Local: http://localhost:5173/`. Addresses inside commands and API calls never open it.
 
 For example, `/codex Build a timer` opens Codex with “Build a timer” as an **unsent draft**. Nothing runs until you send it.
 
