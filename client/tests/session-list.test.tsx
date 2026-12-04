@@ -19,7 +19,7 @@ describe("chat history", () => {
   it("keeps offline history reachable and sorts by activity instead of creation", () => {
     useStore.setState({ statusFilter: "running" }); render(<SessionListPanel />);
     const recent = screen.getByRole("region", { name: "Recents" });
-    expect(within(recent).getAllByRole("button").filter(x => x.className === "chat-list-row").map(x => x.textContent)).toEqual(["Review launch video", "Fix checkout spinner"]);
+    expect(within(recent).getAllByRole("button").filter(x => x.className === "chat-list-row").map(x => x.querySelector(".chat-list-title")?.textContent)).toEqual(["Review launch video", "Fix checkout spinner"]);
     fireEvent.click(screen.getByRole("button", { name: "Review launch video Offline" }));
     expect(useStore.getState().selectedNodeId).toBe("b");
     expect(useStore.getState().sidebarOpen).toBe(true);
@@ -106,7 +106,9 @@ describe("chat history", () => {
     expect(useStore.getState().focusedSessionIds).toEqual(["a"]);
     expect(useStore.getState().pinnedSessionIds).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Remove Fix checkout spinner from Focus" }));
-    expect(useStore.getState().viewMode).toBe("canvas");
+    // The workspace is home: closing the last pane leaves it empty, not elsewhere.
+    expect(useStore.getState().viewMode).toBe("focus");
+    expect(useStore.getState().focusedSessionIds).toEqual([]);
     expect(useStore.getState().sessions.size).toBe(2);
   });
   it("opens the Add to Focus list from the sidebar", () => {
@@ -156,14 +158,23 @@ it("opens search from the rail and focuses it without changing the current chat"
   expect(useStore.getState().selectedNodeId).toBe("a");
 });
 
-it("returns to Canvas from the same rail without discarding the open chats", () => {
-  useStore.setState({ viewMode: "focus", selectedNodeId: "a", focusedSessionIds: ["a", "b"] });
+it("opens Canvas beside the open chats from the rail, and closes it again", () => {
+  useStore.setState({ viewMode: "focus", selectedNodeId: "a", focusedSessionIds: ["a", "b"], canvasPanelOpen: false, sidePanelTab: "timeline" });
   render(<SessionListPanel />);
   const rail = screen.getByRole("navigation", { name: "Workspace navigation" });
   fireEvent.click(within(rail).getByRole("button", { name: "Canvas", exact: true }));
-  expect(useStore.getState().viewMode).toBe("canvas");
+  // The canvas is a side panel now: the panes underneath stay as they were.
+  expect(useStore.getState().viewMode).toBe("focus");
+  expect(useStore.getState().canvasPanelOpen).toBe(true);
+  expect(useStore.getState().sidePanelTab).toBe("canvas");
   expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
   expect(within(rail).getByRole("button", { name: "Canvas", exact: true }).getAttribute("aria-current")).toBe("page");
+  fireEvent.click(within(rail).getByRole("button", { name: "Timeline" }));
+  expect(useStore.getState().sidePanelTab).toBe("timeline");
+  expect(within(rail).getByRole("button", { name: "Canvas", exact: true }).getAttribute("aria-current")).toBeNull();
+  fireEvent.click(within(rail).getByRole("button", { name: "Timeline" }));
+  expect(useStore.getState().canvasPanelOpen).toBe(false);
+  expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
   fireEvent.click(within(rail).getByRole("button", { name: "Hide chats" }));
   expect(screen.queryByRole("complementary", { name: "Chats" })).toBeNull();
   expect(screen.getByRole("navigation", { name: "Workspace navigation" })).toBe(rail);

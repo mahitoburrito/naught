@@ -99,7 +99,11 @@ describe("open chats together", () => {
     store.openSessionInFocus("a");
     store.removeFocusedSession("b");
     expect(useStore.getState().pinnedSessionIds).toEqual(["b"]);
+    // "canvas" is the old name for home and no longer leaves the workspace.
     store.setViewMode("canvas");
+    expect(useStore.getState().viewMode).toBe("focus");
+    expect(useStore.getState().focusedSessionIds).toEqual(["a"]);
+    store.setViewMode("research");
     store.setViewMode("focus");
     expect(useStore.getState().focusedSessionIds).toEqual(["a", "b"]);
     store.togglePinnedSession("b");

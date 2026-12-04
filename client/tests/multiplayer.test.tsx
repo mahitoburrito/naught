@@ -129,6 +129,45 @@ it("shares the current chat with one action and no permission picker", async () 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("adds a note and this chat's conversation to a chat shared with a teammate", async () => {
+  const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
+  const shared = { id: "mp-1", name: "Launch plan", agent: "codex", ownerId: "mahit", ownerName: "Mahit", permission: "prompt", area: "shared", sharedWith: { ash: "prompt" } };
+  const mine = { id: "mp-2", name: "My notes", agent: "codex", ownerId: "ash", ownerName: "Ash", permission: "owner", area: "private", sharedWith: {} };
+  const request = vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.endsWith("/members") ? [me.user, { id: "mahit", name: "Mahit", username: "mahit" }] : path.endsWith("/multiplayer/sessions") ? [shared, mine] : path.endsWith("/notifications") || path.endsWith("/items") ? [] : path === "/api/sessions/native-current/messages" ? { messages: [{ role: "user", text: "Why is login slow?" }, { role: "tool", text: "ignored" }, { role: "assistant", text: "The token check runs twice." }] } : {} }));
+  vi.stubGlobal("fetch", request);
+  render(<Multiplayer embedded />); await flush();
+  act(() => useMultiplayerUI.getState().sendInto({ id: "native-current", name: "Fix login" })); await flush();
+  const dialog = screen.getByRole("dialog", { name: "Add to a shared chat" });
+  // Only chats that are live between two people are offered, never a private one.
+  expect(Array.from(dialog.querySelectorAll("option")).map(option => option.textContent)).toEqual(["Launch plan · Mahit"]);
+  expect(useMultiplayerUI.getState().overlay).toBe(true);
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Can you look at this?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await flush();
+  const sent = request.mock.calls.find(([path]) => path === "/api/multiplayer/sessions/mp-1/prompt") as any;
+  expect(sent).toBeTruthy();
+  const body = JSON.parse(sent[1].body);
+  expect(body.attachments).toEqual([]);
+  expect(body.text).toBe('From Ash: Can you look at this?\n\nContext from "Fix login":\nUser:\nWhy is login slow?\n\nAssistant:\nThe token check runs twice.');
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(useMultiplayerUI.getState().sendSource).toBeNull();
+  expect(useMultiplayerUI.getState().overlay).toBe(false);
+  expect(screen.getByRole("status").textContent).toContain("Sent to Launch plan");
+});
+
+it("sends a share note only when one was written, and offers sharing when nothing is shared yet", async () => {
+  const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
+  const request = vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.endsWith("/members") ? [me.user, { id: "mahit", name: "Mahit", username: "mahit" }] : path.endsWith("/sessions") || path.endsWith("/notifications") || path.endsWith("/items") ? [] : path.endsWith("/share") ? { recipientName: "Mahit" } : {} }));
+  vi.stubGlobal("fetch", request);
+  render(<Multiplayer embedded />); await flush();
+  act(() => useMultiplayerUI.getState().sendInto({ id: "native-current", name: "Fix login" })); await flush();
+  expect(screen.getByText(/No chat is shared with a teammate yet/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Share this chat instead" })); await flush();
+  expect(screen.getByRole("dialog", { name: "Share session" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "  Draft is ready  " } });
+  fireEvent.click(screen.getByRole("button", { name: "Share", exact: true })); await flush();
+  expect(request).toHaveBeenCalledWith("/api/multiplayer/local-sessions/native-current/share", expect.objectContaining({ method: "POST", body: JSON.stringify({ userId: "mahit", message: "Draft is ready" }) }));
+});
+
 it("opens a new device link in an already-open OpenUI tab", async () => {
   const me = { user: { id: "ash", name: "Ash", username: "ash", role: "owner" }, preferences: { theme: "light", fontSize: 14 }, publicOrigin: "" };
   vi.stubGlobal("fetch", vi.fn(async (path: string) => ({ ok: true, json: async () => path.endsWith("/me") ? me : path.includes("/device-pairing/") ? { name: "Mahit’s computer", deviceId: "ABCDEFG-REST", approved: false } : path.endsWith("/sessions") || path.endsWith("/notifications") || path.endsWith("/items") || path.endsWith("/members") ? [] : {} })));

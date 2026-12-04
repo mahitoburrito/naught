@@ -7,6 +7,7 @@ import { AgentIcon } from "./components/AgentIcon";
 import "./multiplayer.css";
 import { MultiplayerCanvas, multiplayerNodes, useMultiplayerUI, isMultiplayerNode, sessionArea, type MultiplayerCanvasSession, type CanvasArea } from "./components/MultiplayerCanvas";
 import { useStore } from "./stores/useStore";
+import { contextFromMessages } from "./components/chat/contextImport";
 import { useMultiplayerUpdates } from "./hooks/useMultiplayerUpdates";
 import { SharedItemView } from "./components/SharedItemView";
 import { isSharedItem } from "./components/MultiplayerCanvas";
@@ -63,7 +64,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
   const setSelectedId = ui.select;
   const [setupId, setSetupId] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [panel, setPanel] = useState<"new" | "settings" | "share" | "team" | "tools" | "inbox" | "phone" | null>(null);
+  const [panel, setPanel] = useState<"new" | "settings" | "share" | "send" | "team" | "tools" | "inbox" | "phone" | null>(null);
   const [phone, setPhone] = useState<{ url: string; qr: string; temporary: boolean } | null>(null);
   const [notifications, setNotifications] = useState<SessionNotification[]>([]);
   const [incoming, setIncoming] = useState<SessionNotification | null>(null);
@@ -112,6 +113,9 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
   const shareTarget = ui.shareTarget;
   const shareTitle = shareTarget?.kind ? `Share ${shareTarget.kind}` : "Share session";
   useEffect(() => { if (me && ui.shareTarget) { setPanel("share"); useMultiplayerUI.setState({ open: false }); } }, [me?.user.id, ui.shareTarget]);
+  useEffect(() => { if (me && ui.sendSource) { setPanel("send"); useMultiplayerUI.setState({ open: false }); } }, [me?.user.id, ui.sendSource]);
+  // Chats a note can be sent into: live chats shared between me and a teammate.
+  const sendTargets = sessions.filter(item => !isSharedItem(item) && sessionArea(item) === "shared" && !item.paused && !item.preparingShare);
   async function refresh(signal?: AbortSignal) {
     const userId = accountId.current;
     const version = ++refreshVersion.current;
@@ -142,7 +146,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
       }
     }), api("/me").then(setMe).catch(() => {})]).catch(e => setConnectionError(`Sharing is unavailable. ${e.message === "fetch failed" ? "Could not reach the sharing server." : e.message}`)).finally(() => setLoading(false));
   }, [embedded]);
-  useEffect(() => { if (embedded && ui.open && me && !ui.shareTarget) { if (!incomingLink.get("session")) setPanel("team"); useMultiplayerUI.setState({ open: false }); } }, [embedded, ui.open, me]);
+  useEffect(() => { if (embedded && ui.open && me && !ui.shareTarget && !ui.sendSource) { if (!incomingLink.get("session")) setPanel("team"); useMultiplayerUI.setState({ open: false }); } }, [embedded, ui.open, me]);
   useEffect(() => { if (ui.inboxOpen && me) { setPanel("inbox"); useMultiplayerUI.setState({ inboxOpen: false }); } }, [ui.inboxOpen, me]);
   useEffect(() => { useMultiplayerUI.setState({ unread: notifications.filter(item => !item.readAt).length }); }, [notifications]);
   useEffect(() => {
@@ -183,7 +187,33 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
     void load(); const timer = setInterval(load, 2000);
     return () => { controller.abort(); clearInterval(timer); };
   }, [panel, me?.user.id]);
-  function closePanel() { setPanel(null); useMultiplayerUI.setState({ shareTarget: null }); }
+  function closePanel() { setPanel(null); useMultiplayerUI.setState({ shareTarget: null, sendSource: null }); }
+  // The native browser page paints above everything, so it needs to know when
+  // a sharing dialog, the sign-in screen or a shared chat is on screen.
+  const coversWindow = !!panel || !!selected || (embedded && ui.open && !me && !loading);
+  useEffect(() => { useMultiplayerUI.setState({ overlay: coversWindow }); return () => useMultiplayerUI.setState({ overlay: false }); }, [coversWindow]);
+  async function sendIntoChat(values: Record<string, FormDataEntryValue>) {
+    const source = ui.sendSource;
+    if (!source || !me) return;
+    const target = sendTargets.find(item => item.id === values.sessionId);
+    if (!target) throw new Error("Choose a shared chat.");
+    const note = String(values.message || "").trim();
+    let context = "";
+    if (values.includeContext === "on") {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(source.id)}/messages`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error("Could not read this chat. Try again.");
+      context = contextFromMessages(source.name, "Pane chat", data.messages || []).text;
+    }
+    if (!note && !context) throw new Error("Write a note or include the chat.");
+    // The shared chat does not record who typed, so the message says so itself.
+    const header = `From ${me.user.name}${note ? `: ${note}` : ""}`;
+    const room = Math.max(0, 12000 - header.length - source.name.length - 60);
+    const text = context ? `${header}\n\nContext from "${source.name}"${context.length > room ? " (latest part)" : ""}:\n${context.slice(-room)}` : header;
+    await api(`/sessions/${target.id}/prompt`, "POST", { text: text.slice(0, 12000), attachments: [] });
+    closePanel();
+    setNotice(`Sent to ${target.name}. Its agent is working on it now.`);
+  }
   async function action(fn: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
     try { await fn(); } catch (e: any) { setError(e.message); } finally { setBusy(false); }
@@ -192,7 +222,10 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
   async function shareCurrent(values: Record<string, FormDataEntryValue>) {
     if (!shareTarget || !me) return;
     const path = shareTarget.kind ? shareTarget.local ? "/items/publish" : `/items/${shareTarget.id}/send` : shareTarget.local ? `/local-sessions/${encodeURIComponent(shareTarget.id)}/share` : `/sessions/${shareTarget.id}/send`;
-    const result = await api(path, "POST", shareTarget.kind && shareTarget.local ? { ...values, kind: shareTarget.kind, path: shareTarget.path } : values);
+    // An empty note is not sent at all.
+    const { message, ...rest } = values;
+    const body = String(message || "").trim() ? { ...rest, message: String(message).trim() } : rest;
+    const result = await api(path, "POST", shareTarget.kind && shareTarget.local ? { ...body, kind: shareTarget.kind, path: shareTarget.path } : body);
     await refresh(); setPanel(null); useMultiplayerUI.setState({ shareTarget: null });
     if (result.needsLocalSetup) {
       useStore.getState().setViewMode("canvas");
@@ -257,7 +290,7 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
         {canRunHere && <LocalProjectStatus key={`project:${me.user.id}:${selected.id}`} sessionId={selected.id} accountId={me.user.id} />}
         {selectedIsItem ? <SharedItemView key={`${me.user.id}:${selected.id}`} item={selected} accountId={me.user.id} remote={!!desktopOrigin} onAccessEnded={() => setSelectedId(null)} onRemove={selected.permission === "owner" ? () => void action(async () => { await api(`/items/${selected.id}`, "DELETE"); setSelectedId(null); await refresh(); }) : undefined} onShare={selected.permission === "owner" ? () => ui.share({ id: selected.id, name: selected.name, kind: selected.kind as "file" | "folder" }) : undefined} /> : setupId === selected.id && selected.permission === "owner" && selected.kind !== "local" ? <div className="mp mp-agent-setup"><button onClick={() => setSetupId(null)}>Back to chat</button><MultiplayerSetup session={selected} me={me} /></div> : <SessionChat key={`${me.user.id}:${selected.id}`} sessionId={selected.id} sharedAccount={me.user.id} directory={sessionArea(selected) === "shared" ? `Shared with ${selected.permission === "owner" ? "your people" : selected.ownerName}` : "Private workspace"} statusLabel={selected.status || (selected.paused ? "disconnected" : "idle")} statusColor="#818895" agentId={selected.agent} agentName={selected.agent === "claude" ? "Claude Code" : "Codex"} agentColor={selected.agent === "claude" ? "#D97757" : "#7A9DFF"} showHeader={false} onShare={selected.permission === "owner" ? () => ui.share(selected.kind === "local" && selected.sourceSessionId ? { id: selected.sourceSessionId, name: selected.name, local: true } : { id: selected.id, name: selected.name }) : undefined} />}
       </main>, document.getElementById("root") || document.body)}
-      {panel && <div className={`mp-overlay ${panel === "share" ? "mp-send-overlay" : panel === "inbox" ? "mp-inbox-overlay" : ""}`} onClick={closePanel}><section role="dialog" aria-modal="true" aria-label={panel === "inbox" ? "Shared inbox" : panel === "tools" ? "Agent tools" : panel === "settings" ? "My settings" : panel === "share" ? shareTitle : panel === "team" ? "People and invites" : panel === "phone" ? "Open on your phone" : "New session"} className={`mp-dialog ${panel === "share" ? "mp-share-dialog" : panel === "inbox" ? "mp-inbox-dialog" : ""}`} onClick={e => e.stopPropagation()}><button className="mp-close" onClick={closePanel} aria-label="Close dialog"><Codicon name="close" size={18} /></button>
+      {panel && <div className={`mp-overlay ${panel === "share" || panel === "send" ? "mp-send-overlay" : panel === "inbox" ? "mp-inbox-overlay" : ""}`} onClick={closePanel}><section role="dialog" aria-modal="true" aria-label={panel === "inbox" ? "Shared inbox" : panel === "tools" ? "Agent tools" : panel === "settings" ? "My settings" : panel === "share" ? shareTitle : panel === "send" ? "Add to a shared chat" : panel === "team" ? "People and invites" : panel === "phone" ? "Open on your phone" : "New session"} className={`mp-dialog ${panel === "share" || panel === "send" ? "mp-share-dialog" : panel === "inbox" ? "mp-inbox-dialog" : ""}`} onClick={e => e.stopPropagation()}><button className="mp-close" onClick={closePanel} aria-label="Close dialog"><Codicon name="close" size={18} /></button>
         {panel === "inbox" && <>
           <h2>Shared with you</h2>
           {notifications.length ? <div className="mp-inbox-list">{notifications.map(item => <button className="mp-inbox-item" key={item.id} aria-label={`Open ${item.sessionName} from ${item.senderName}`} disabled={busy} onClick={() => void action(() => openNotification(item))}>
@@ -284,11 +317,24 @@ export default function Multiplayer({ embedded = false, initialItem, desktopOrig
           <h2>{shareTitle}</h2><p className="mp-share-title">{shareTarget.name}</p>
           {members.length > 1 ? <form className="mp-send-form" onSubmit={e => { const values = form(e); void action(() => shareCurrent(values)); }}>
             <div className="mp-send-recipient"><span>To</span><select name="userId" aria-label="Share with">{members.filter(user => user.id !== me.user.id).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></div>
+            <textarea name="message" aria-label="Note" placeholder="Add a note (optional)" maxLength={500} rows={2} />
             <div className="mp-send-footer"><span>{shareTarget.kind ? <>Share once. Saved changes appear automatically.<br />Only this {shareTarget.kind} is shared.</> : <>Share once. This chat stays connected.<br />You can both prompt. Replies update automatically.</>}</span><button className="mp-primary" disabled={busy}>{busy ? "Sharing…" : "Share"}</button></div>
           </form> : <button className="mp-primary" onClick={() => setPanel("team")}>Invite someone</button>}
           {shareSession && Object.keys(shareSession.sharedWith || {}).length > 0 && <details className="mp-access-details"><summary>Who has access</summary>
             {members.filter(user => shareSession.sharedWith?.[user.id]).map(user => <div key={user.id} className="mp-member"><span>{user.name}</span><button disabled={busy} onClick={() => void action(async () => { await api(`/${isSharedItem(shareSession) ? "items" : "sessions"}/${shareSession.id}/shares/${user.id}`, "DELETE"); await refresh(); })}>Remove</button></div>)}
           </details>}
+        </>}
+        {panel === "send" && ui.sendSource && <>
+          <h2>Add to a shared chat</h2><p className="mp-share-title">{ui.sendSource.name}</p>
+          {sendTargets.length ? <form className="mp-send-form" onSubmit={e => { const values = form(e); void action(() => sendIntoChat(values)); }}>
+            <div className="mp-send-recipient"><span>To</span><select name="sessionId" aria-label="Shared chat">{sendTargets.map(item => <option key={item.id} value={item.id}>{item.name} · {item.permission === "owner" ? "shared by you" : item.ownerName}</option>)}</select></div>
+            <textarea name="message" aria-label="Note" placeholder="What should they know?" maxLength={2000} rows={3} autoFocus />
+            <label className="mp-send-context"><input type="checkbox" name="includeContext" defaultChecked />Include this chat’s conversation</label>
+            <div className="mp-send-footer"><span>This lands in that chat as a message.<br />Its agent starts on it right away.</span><button className="mp-primary" disabled={busy}>{busy ? "Sending…" : "Send"}</button></div>
+          </form> : <>
+            <p>No chat is shared with a teammate yet. Share one first, then you can add notes and context to it.</p>
+            <button className="mp-primary" onClick={() => { const source = ui.sendSource!; ui.share({ id: source.id, name: source.name, local: true }); }}>Share this chat instead</button>
+          </>}
         </>}
         {panel === "tools" && <><p className="mp-eyebrow">You set the limits</p><h2>Agent tools</h2><p>{toolScopes.length ? "Agent access is on." : "Agent access is off."} Your agents can only see the sessions your account can see.</p>
           <form key={toolScopes.join(",")} onSubmit={e => { e.preventDefault(); const values = new FormData(e.currentTarget); const scopes = values.getAll("scope"); void action(async () => {

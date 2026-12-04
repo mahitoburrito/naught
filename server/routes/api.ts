@@ -5,6 +5,8 @@ import { parseAgentMenu } from "../services/agentMenu";
 import { readCommandView, commandInput } from "../services/agentCommandView";
 import { readAgentScreen, readAgentControl, readAgentDisplayStatus, recordAgentOutput, resetAgentScreen, resumeAgentCommand } from "../services/agentChatControl";
 import { bodyLimit } from "hono/body-limit";
+import { deleteRecording, observeStatus, readRecordings, recordEvent, recordPrompt, recordTranscript } from "../services/sessionRecorder";
+import { readGeminiEntries } from "../services/geminiRecording";
 import { submitSessionChat, drainSessionChat, enqueueSessionInput } from "../services/chatSubmission";
 import { IMAGE_MAX_BYTES, saveChatImage, readChatImage, decorateChatAttachments, saveChatFile, readChatFile } from "../services/chatAttachments";
 import { readClaudeTranscript, readCodexTranscript } from "../services/transcriptReader";
@@ -1789,7 +1791,56 @@ apiRoutes.get("/agents", (c) => {
   return c.json(agents);
 });
 
+/** The status the interface shows, written to the session's recording when it changes. */
+async function observedStatus(id: string, session: Session) {
+  const status = await readAgentDisplayStatus(session).catch(() => session.status);
+  observeStatus(id, status);
+  // "creating" counts: an agent that is starting may already be on its first turn.
+  if (status === "running" || status === "tool_calling" || status === "creating") lastWorkingAt.set(id, Date.now());
+  return status;
+}
+
+/** Keeps recording while no window is asking: statuses for every chat, and
+ *  the transcript (tools, prompts) of any Claude or Codex chat that is working
+ *  or stopped in the last few seconds, whether or not its chat is open. */
+let lastSessionListAt = 0;
+const lastWorkingAt = new Map<string, number>();
+const lastTranscriptAt = new Map<string, number>();
+export function recordSessionStatuses() {
+  const now = Date.now();
+  if (now - lastSessionListAt >= 4000) for (const [id, session] of sessions) if (!session.pendingDelete) void observedStatus(id, session).catch(() => {});
+  for (const id of lastWorkingAt.keys()) if (!sessions.has(id)) { lastWorkingAt.delete(id); lastTranscriptAt.delete(id); }
+  for (const [id, session] of sessions) {
+    if (session.pendingDelete || !/claude|codex|gemini/i.test(session.agentId)) continue;
+    const worked = lastWorkingAt.get(id) || 0;
+    if (!worked || now - worked > 15000 || now - (lastTranscriptAt.get(id) || 0) < 4500) continue;
+    lastTranscriptAt.set(id, now);
+    if (/gemini/i.test(session.agentId)) {
+      // Gemini has no chat view here; its own chat file still says what ran.
+      try { recordTranscript(id, readGeminiEntries(id, session)); } catch { /* Best-effort, like all recording. */ }
+      continue;
+    }
+    // Reading through the route reuses its transcript lookup and cache.
+    void Promise.resolve(apiRoutes.request(`/sessions/${encodeURIComponent(id)}/messages`)).catch(() => {});
+  }
+}
+
+// Everything the agents did, newest first. Local only, like every /api route.
+apiRoutes.get("/recordings", (c) => {
+  const sessionId = c.req.query("sessionId") || undefined;
+  const since = Number(c.req.query("since")) || 0;
+  const limit = Number(c.req.query("limit")) || 200;
+  const events = readRecordings({ sessionId, since, limit }).map(event => {
+    const session = sessions.get(event.sessionId);
+    return session && !session.pendingDelete
+      ? { ...event, live: true, nodeId: session.nodeId, name: session.customName || event.name || session.agentName, agentId: session.agentId }
+      : { ...event, live: false };
+  });
+  return c.json({ events, recording: true });
+});
+
 apiRoutes.get("/sessions", async (c) => {
+  lastSessionListAt = Date.now();
   const sessionList = await Promise.all(Array.from(sessions.entries()).filter(([, session]) => !session.pendingDelete).map(async ([id, session]) => ({
     sessionId: id,
     nodeId: session.nodeId,
@@ -1806,7 +1857,7 @@ apiRoutes.get("/sessions", async (c) => {
     cwd: session.cwd,
     originalCwd: session.originalCwd,
     gitBranch: session.gitBranch,
-    status: await readAgentDisplayStatus(session).catch(() => session.status),
+    status: await observedStatus(id, session),
     customName: session.customName,
     customColor: session.customColor,
     notes: session.notes,
@@ -1908,6 +1959,8 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
       transcriptStat = transcript;
       c.header("ETag", tag());
       const parsed = transcript.value;
+      lastTranscriptAt.set(sessionId, Date.now());
+      recordTranscript(sessionId, parsed.messages);
       return c.json({
         available: true,
         state: "ready",
@@ -1953,6 +2006,8 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
     transcriptStat = transcript;
     c.header("ETag", tag());
     const messages = transcript.value;
+    lastTranscriptAt.set(sessionId, Date.now());
+    recordTranscript(sessionId, messages);
     return c.json({
       available: true,
       state: "ready",
@@ -2157,7 +2212,9 @@ apiRoutes.post("/sessions", async (c) => {
   }
 
   saveState(sessions);
+  recordEvent(sessionId, "created", { agentId: result.session.agentId, name: result.session.customName || result.session.agentName, cwd: result.cwd });
   if (starterTitlePrompt) {
+    recordPrompt(sessionId, starterTitlePrompt, "launch");
     scheduleSessionTitleGeneration(sessionId, starterTitlePrompt);
   }
   return c.json({
@@ -2361,6 +2418,7 @@ apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
 
   // PTY exit handler for restarted sessions
   ptyProcess.onExit(({ exitCode, signal }) => {
+    recordEvent(sessionId, "exited", { status: String(exitCode ?? signal ?? "") });
     log(`[session] Restarted PTY exited for ${sessionId} (code=${exitCode}, signal=${signal})`);
     session.status = "disconnected";
     session.pty = null;
@@ -2444,6 +2502,7 @@ apiRoutes.delete("/sessions/:sessionId", (c) => {
   if (success) {
     saveState(sessions);
     deleteBuffer(sessionId);
+    deleteRecording(sessionId);
     return c.json({ success: true });
   }
   return c.json({ error: "Session not found" }, 404);
@@ -2472,6 +2531,7 @@ apiRoutes.post("/sessions/:sessionId/soft-delete", (c) => {
       sessions.delete(sessionId);
       saveState(sessions);
       deleteBuffer(sessionId);
+      deleteRecording(sessionId);
       log(`[session] Hard-deleted ${sessionId} after timeout`);
     }
   }, 10_000);
@@ -2541,6 +2601,7 @@ apiRoutes.post("/status-update", async (c) => {
     }
 
     if (userPrompt && matchedSessionId) {
+      recordPrompt(matchedSessionId, userPrompt, "terminal");
       scheduleSessionTitleGeneration(matchedSessionId, userPrompt);
     }
 

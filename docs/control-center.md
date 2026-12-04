@@ -10,6 +10,8 @@
 | `/editor` | Project files beside the chat |
 | `/browser https://example.com` | The page in Pane's browser |
 | `/research` | Existing research runs and metrics |
+| `/canvas` · ⇧⌘M | The canvas of every chat, in a panel beside your panes |
+| `/timeline` | What every agent did, newest first |
 
 On Windows/Linux, use Ctrl instead of ⌘. The command palette also lists these tools.
 

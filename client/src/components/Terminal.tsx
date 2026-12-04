@@ -248,6 +248,8 @@ function flushPendingLocalPreview(entry: CachedTerminal) {
   if (now - lastOpenedAt < AUTO_PREVIEW_COOLDOWN_MS) return;
   recentAutoPreviewOpens.set(key, now);
 
+  // A chat that is not on screen must not replace the page someone is reading.
+  if (!isFocusedSession && store.browserPanelOpen) return;
   store.setBrowserUrl(url);
   if (isFocusedSession) {
     // Mark the open as automatic so the dock can show its "Auto" chip.

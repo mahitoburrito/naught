@@ -10,6 +10,8 @@ import type { MultiplayerSyncStatus } from "../hooks/useMultiplayerUpdates";
 export type CanvasArea = "private" | "shared";
 export type MultiplayerCanvasSession = { id: string; name: string; agent: string; ownerId: string; ownerName: string; hostName?: string; runner?: { generation: number; state: string; hostName: string }; permission: "owner" | "view" | "prompt" | "control"; kind?: "local" | "isolated" | "file" | "folder"; sourceSessionId?: string; localMirror?: boolean; status?: string; sharedWith?: Record<string, string>; paused?: boolean; area?: CanvasArea; handoff?: string; preparingShare?: boolean; shareRequestedAt?: number };
 export type ShareTarget = { id: string; name: string; local?: boolean; kind?: "file" | "folder"; path?: string };
+/** A local chat whose note or context is being sent into a chat shared with a teammate. */
+export type SendSource = { id: string; name: string };
 export const isSharedItem = (item: MultiplayerCanvasSession) => item.kind === "file" || item.kind === "folder";
 export const isMultiplayerNode = (node: { type?: string }) => node.type === "multiplayer" || node.type === "multiplayerArea";
 export const sessionArea = (session: MultiplayerCanvasSession): CanvasArea => session.area || (session.permission !== "owner" || Object.keys(session.sharedWith || {}).length ? "shared" : "private");
@@ -19,10 +21,15 @@ export const useMultiplayerUI = create<{
   syncStatus: MultiplayerSyncStatus;
   shareTarget: ShareTarget | null;
   share: (target: ShareTarget) => void;
+  sendSource: SendSource | null;
+  sendInto: (source: SendSource) => void;
+  // True while a sharing dialog or a shared chat covers part of the window.
+  overlay: boolean;
   show: () => void; select: (id: string | null) => void; navigate: (area: CanvasArea) => void;
 }>(set => ({ open: false, inboxOpen: false, activeId: null, name: null, count: 0, unread: 0, area: "private", navigation: 0, syncStatus: "connecting",
-  shareTarget: null, share: shareTarget => set({ shareTarget, open: true }),
-  show: () => set({ open: true, shareTarget: null }), select: activeId => set({ activeId }), navigate: area => set(state => ({ area, navigation: state.navigation + 1 })) }));
+  shareTarget: null, share: shareTarget => set({ shareTarget, sendSource: null, open: true }),
+  sendSource: null, sendInto: sendSource => set({ sendSource, shareTarget: null, open: true }), overlay: false,
+  show: () => set({ open: true, shareTarget: null, sendSource: null }), select: activeId => set({ activeId }), navigate: area => set(state => ({ area, navigation: state.navigation + 1 })) }));
 
 export function MultiplayerNode({ data, selected }: NodeProps) {
   const session = data.session as MultiplayerCanvasSession;

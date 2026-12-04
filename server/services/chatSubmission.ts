@@ -2,6 +2,7 @@ import { readAgentControl } from "./agentChatControl";
 import { sessions, scheduleSessionTitleGeneration } from "./sessionManager";
 import { resolveChatAttachments, withAttachmentPaths } from "./chatAttachments";
 import { assertLocalChatWritable } from "./localChatFence";
+import { recordPrompt } from "./sessionRecorder";
 
 // The local composer and shared composer use the same submission path. Keep
 // paste + Return together so two people cannot interleave their messages.
@@ -34,7 +35,10 @@ export function submitSessionChat(sessionId: string, input: unknown, attachments
     if (session.pty !== target || session.pendingDelete) throw new Error("Session ended before submission");
     // A bare slash opens the CLI's own catalogue, including installed skills.
     // Return would select its first entry before the user has chosen anything.
-    if (text !== "/") target.write("\r");
+    if (text !== "/") {
+      target.write("\r");
+      recordPrompt(sessionId, text, command ? "command" : "chat", files.images.length + files.files.length);
+    }
     if (!command) scheduleSessionTitleGeneration(sessionId, text);
   });
 }

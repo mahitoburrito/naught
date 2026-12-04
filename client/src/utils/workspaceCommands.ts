@@ -10,10 +10,12 @@ export const workspaceCommands = [
   ["Open project files beside chat", "/editor"],
   ["Open Pane browser · optional URL", "/browser"],
   ["View research runs", "/research"],
+  ["Canvas beside your chats", "/canvas"],
+  ["Timeline · what every agent did", "/timeline"],
 ];
-export function isWorkspaceCommand(text:string) {return /^\/(claude|codex|gemini|agent|focus|editor|browser|research)(?:\s|$)/i.test(text.trim());}
+export function isWorkspaceCommand(text:string) {return /^\/(claude|codex|gemini|agent|focus|editor|browser|research|canvas|timeline)(?:\s|$)/i.test(text.trim());}
 export async function runWorkspaceCommand(text:string, cwd=agentWorkingDirectory()):Promise<void> {
-  const match=/^\/(claude|codex|gemini|agent|focus|editor|browser|research)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  const match=/^\/(claude|codex|gemini|agent|focus|editor|browser|research|canvas|timeline)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if(!match) throw new Error("Choose a Pane command.");
   const name=match[1].toLowerCase(), argument=match[2]?.trim()||"", store=useStore.getState();
   if(["claude","codex","gemini","agent"].includes(name)) {
@@ -29,5 +31,6 @@ export async function runWorkspaceCommand(text:string, cwd=agentWorkingDirectory
     if(name==="focus") store.setFocusPickerOpen(true);
     if(name==="editor") {if(!cwd) throw new Error("Choose a project folder first.");store.openEditor(cwd);}
     if(name==="research") {store.setEditorOpen(false);store.setSidebarOpen(false);store.setViewMode("research");}
+    if(name==="canvas"||name==="timeline") {if(store.viewMode!=="focus") store.setViewMode("focus");store.openSidePanel(name);}
   }
 }

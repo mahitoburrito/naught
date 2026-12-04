@@ -102,7 +102,12 @@ export interface DeleteToast {
   timeout: ReturnType<typeof setTimeout>;
 }
 
+// "focus" is the workspace: the home view. "canvas" is kept as an accepted
+// value for older callers and means "go home"; the canvas itself is now a
+// side panel (canvasPanelOpen) that floats over the workspace.
 export type ViewMode = "canvas" | "focus" | "markdown" | "diff" | "research";
+export type SidePanelTab = "canvas" | "timeline";
+export type SessionListGrouping = "status" | "recent" | "project";
 export type StatusFilter = AgentStatus | "all";
 
 export interface AgentActivityEvent {
@@ -220,14 +225,22 @@ interface AppState {
   toggleSessionGroup: (groupKey: string) => void;
   pinnedSessionIds: string[];
   togglePinnedSession: (nodeId: string) => void;
-  sessionListGrouping: "recent" | "project";
-  setSessionListGrouping: (grouping: "recent" | "project") => void;
+  sessionListGrouping: SessionListGrouping;
+  setSessionListGrouping: (grouping: SessionListGrouping) => void;
   sessionReadAt: Record<string, number>;
   markSessionRead: (nodeId: string, at?: number) => void;
 
-  // Focus Mode (multi-terminal view)
+  // Workspace (split panes) is home; other modes are full views over it.
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
+  // Canvas side panel: the map of every chat, floating beside the workspace.
+  canvasPanelOpen: boolean;
+  setCanvasPanelOpen: (open: boolean) => void;
+  canvasPanelWidth: number;
+  setCanvasPanelWidth: (width: number) => void;
+  // The side panel shows the canvas map or the recorded timeline of every agent.
+  sidePanelTab: SidePanelTab;
+  openSidePanel: (tab: SidePanelTab) => void;
   openSessionsInFocus: (nodeIds: string[]) => void;
   focusLayout: FocusLayout;
   setFocusLayout: (layout: FocusLayout) => void;
@@ -321,7 +334,10 @@ function loadPersistedUIState(): Partial<AppState> {
       return {
         sessionListOpen: parsed.sessionListOpen ?? true,
         pinnedSessionIds: Array.isArray(parsed.pinnedSessionIds) ? [...new Set<string>(parsed.pinnedSessionIds.filter((id: unknown) => typeof id === "string"))].slice(0, 500) : [],
-        sessionListGrouping: parsed.sessionListGrouping === "project" ? "project" : "recent",
+        sessionListGrouping: (["status", "recent", "project"].includes(parsed.sessionListGrouping) ? parsed.sessionListGrouping : "status") as SessionListGrouping,
+        canvasPanelOpen: parsed.canvasPanelOpen === true,
+        sidePanelTab: (parsed.sidePanelTab === "timeline" ? "timeline" : "canvas") as SidePanelTab,
+        canvasPanelWidth: clampCanvasPanelWidth(parsed.canvasPanelWidth),
         sessionReadAt: parsed.sessionReadAt && typeof parsed.sessionReadAt === "object" ? Object.fromEntries(Object.entries(parsed.sessionReadAt).filter(([, at]) => typeof at === "number" && Number.isFinite(at))) as Record<string, number> : {},
         collapsedSessionGroups: Array.isArray(parsed.collapsedSessionGroups)
           ? parsed.collapsedSessionGroups.slice(0, 100)
@@ -403,6 +419,14 @@ function clampBrowserPanelWidth(width: unknown): number {
     return DEFAULT_BROWSER_PANEL_WIDTH;
   }
   return Math.min(MAX_BROWSER_PANEL_WIDTH, Math.max(MIN_BROWSER_PANEL_WIDTH, Math.round(width)));
+}
+
+const DEFAULT_CANVAS_PANEL_WIDTH = 460;
+export const MIN_CANVAS_PANEL_WIDTH = 320;
+export const MAX_CANVAS_PANEL_WIDTH = 960;
+function clampCanvasPanelWidth(width: unknown): number {
+  if (typeof width !== "number" || !Number.isFinite(width)) return DEFAULT_CANVAS_PANEL_WIDTH;
+  return Math.min(MAX_CANVAS_PANEL_WIDTH, Math.max(MIN_CANVAS_PANEL_WIDTH, Math.round(width)));
 }
 
 const persisted = loadPersistedUIState();
@@ -523,7 +547,7 @@ export const useStore = create<AppState>((set) => ({
       focusLayout: "grid",
     };
   }),
-  sessionListGrouping: persisted.sessionListGrouping ?? "recent",
+  sessionListGrouping: persisted.sessionListGrouping ?? "status",
   setSessionListGrouping: (sessionListGrouping) => set({ sessionListGrouping }),
   sessionReadAt: persisted.sessionReadAt ?? {},
   markSessionRead: (nodeId, at = Date.now()) => set((state) => at <= (state.sessionReadAt[nodeId] || 0) ? {} : ({ sessionReadAt: { ...state.sessionReadAt, [nodeId]: at } })),
@@ -539,22 +563,30 @@ export const useStore = create<AppState>((set) => ({
         : [...state.collapsedSessionGroups, groupKey],
     })),
 
-  // Canvas is home on every launch. Keep the saved Focus layout for when opened.
-  viewMode: "canvas",
-  // The browser can sit beside Focus or the native Research view. Other
-  // modes close it so an old page does not reappear later.
-  setViewMode: (mode) =>
-    set((state) => ({
-      viewMode: mode,
-      ...(mode === "focus" && state.viewMode !== "focus" ? {
-        focusedSessionIds: [...new Set([...state.focusedSessionIds, ...state.pinnedSessionIds])].filter(id => state.sessions.has(id)),
-      } : {}),
-      editorOpen: mode === "canvas" ? false : state.editorOpen,
-      browserPanelOpen:
-        mode === "focus" || mode === "research"
-          ? state.browserPanelOpen
-          : false,
-    })),
+  // The workspace is home on every launch, with the panes that were open.
+  viewMode: "focus",
+  // The browser can sit beside the workspace or the native Research view.
+  // Other modes close it so an old page does not reappear later.
+  setViewMode: (requested) =>
+    set((state) => {
+      const mode: ViewMode = requested === "canvas" ? "focus" : requested;
+      return {
+        viewMode: mode,
+        ...(mode === "focus" && state.viewMode !== "focus" ? {
+          focusedSessionIds: [...new Set([...state.focusedSessionIds, ...state.pinnedSessionIds])].filter(id => state.sessions.has(id)),
+        } : {}),
+        browserPanelOpen:
+          mode === "focus" || mode === "research"
+            ? state.browserPanelOpen
+            : false,
+      };
+    }),
+  canvasPanelOpen: persisted.canvasPanelOpen ?? false,
+  setCanvasPanelOpen: (open) => set({ canvasPanelOpen: open }),
+  canvasPanelWidth: clampCanvasPanelWidth(persisted.canvasPanelWidth),
+  setCanvasPanelWidth: (width) => set({ canvasPanelWidth: clampCanvasPanelWidth(width) }),
+  sidePanelTab: persisted.sidePanelTab ?? "canvas",
+  openSidePanel: (tab) => set({ sidePanelTab: tab, canvasPanelOpen: true }),
   focusLayout: persisted.focusLayout ?? "grid",
   setFocusLayout: (layout) => set({ focusLayout: layout }),
   workspaceViews: persisted.workspaceViews ?? {},
@@ -750,6 +782,9 @@ useStore.subscribe((state) => {
         sessionListOpen: state.sessionListOpen,
         pinnedSessionIds: state.pinnedSessionIds,
         sessionListGrouping: state.sessionListGrouping,
+        canvasPanelOpen: state.canvasPanelOpen,
+        sidePanelTab: state.sidePanelTab,
+        canvasPanelWidth: state.canvasPanelWidth,
         sessionReadAt: state.sessionReadAt,
         collapsedSessionGroups: state.collapsedSessionGroups,
         focusedSessionIds: state.focusedSessionIds,

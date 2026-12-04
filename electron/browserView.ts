@@ -34,8 +34,26 @@ let openRequest = 0;
 let navigationError = "";
 let panelRequested = false;
 let pageReady = false;
+// A page that never answers must not leave the panel blank forever.
+const LOAD_TIMEOUT_MS = 30_000;
+// Once the document is parsed, slow images or trackers may hold the load event
+// back for a long time. Show the page after a short grace instead of waiting.
+const DOM_READY_GRACE_MS = 2_500;
+const UNRESPONSIVE_ERROR = "This page is not responding. Try reloading it.";
+let loadTimer: ReturnType<typeof setTimeout> | undefined;
+let domReadyTimer: ReturnType<typeof setTimeout> | undefined;
+let lastCrashReloadAt = 0;
+function clearLoadTimers() {
+  if (loadTimer) { clearTimeout(loadTimer); loadTimer = undefined; }
+  if (domReadyTimer) { clearTimeout(domReadyTimer); domReadyTimer = undefined; }
+}
 function syncPageVisibility() {
-  view?.setVisible(panelRequested && pageReady && !navigationError);
+  if (!view) return;
+  view.setVisible(panelRequested && pageReady && !navigationError);
+  // A closed dock must not keep playing sound. Covering the page with a
+  // dialog for a moment does not interrupt it.
+  const wc = view.webContents;
+  if (!wc.isDestroyed() && wc.isAudioMuted() === panelRequested) wc.setAudioMuted(!panelRequested);
 }
 let browserActivity = "";
 let browserOwner = "";
@@ -61,6 +79,7 @@ async function controlBrowser(input:BrowserAction) {
       if(!target) throw new Error("Use an http or https address.");
       browserOwner=input.label||"Local control";browserOwnerId=input.sessionId||"";browserActivity="Opening page";
       const previousRequest = openRequest;
+      if (!host || host.isDestroyed()) throw new Error("Pane's window is closed. Open Pane and try again.");
       // The renderer exposes the panel and supplies its bounds. It uses the same
       // native navigation path as a typed URL, including all existing guards.
       host?.webContents.send("browser:agent-open",target);
@@ -81,7 +100,7 @@ async function controlBrowser(input:BrowserAction) {
     if(input.action==="read") {
       // Fixed isolated script: page content is returned as data, never executed
       // as agent instructions. Password values are never included.
-      const page=await wc.executeJavaScriptInIsolatedWorld(923,[{code:`(() => ({text:(document.body?.innerText||'').slice(0,24000),elements:Array.from(document.querySelectorAll('a,button,input,textarea,select,[role="button"]')).map(el=>{const r=el.getBoundingClientRect();return {tag:el.tagName.toLowerCase(),label:(el.getAttribute('aria-label')||el.getAttribute('placeholder')||el.innerText||'').slice(0,180),href:el.tagName==='A'?el.href:undefined,type:el.getAttribute('type')||undefined,x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),visible:r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth}}).filter(el=>el.visible).slice(0,100)}))()`}]);
+      const page=await browserDeadline(wc.executeJavaScriptInIsolatedWorld(923,[{code:`(() => ({text:(document.body?.innerText||'').slice(0,24000),elements:Array.from(document.querySelectorAll('a,button,input,textarea,select,[role="button"]')).map(el=>{const r=el.getBoundingClientRect();return {tag:el.tagName.toLowerCase(),label:(el.getAttribute('aria-label')||el.getAttribute('placeholder')||el.innerText||'').slice(0,180),href:el.tagName==='A'?el.href:undefined,type:el.getAttribute('type')||undefined,x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),visible:r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth}}).filter(el=>el.visible).slice(0,100)}))()`}]));
       completed=true;return {...browserSnapshot(),page};
     }
     if(powerMonitor.getSystemIdleState(1)==="locked") throw new Error("Your computer is locked. Unlock it to continue browser actions.");
@@ -116,6 +135,7 @@ const CHANNELS = [
   "browser:setBounds",
   "browser:navigate",
   "browser:reload",
+  "browser:stop",
   "browser:back",
   "browser:forward",
   "browser:hide",
@@ -236,11 +256,29 @@ function ensureView(): WebContentsView {
   const wc = view.webContents;
   wc.on("did-start-navigation", (_event, url, inPlace, mainFrame) => {
     if (!mainFrame) return;
-    if (!inPlace) pageReady = false;
+    if (!inPlace) {
+      pageReady = false;
+      clearLoadTimers();
+      loadTimer = setTimeout(() => {
+        loadTimer = undefined;
+        if (wc.isDestroyed() || pageReady || navigationError) return;
+        wc.stop();
+        navigationError = "This page took too long to respond.";
+        syncPageVisibility();
+        emitState();
+      }, LOAD_TIMEOUT_MS);
+    }
     currentUrl = safeWebNavigationUrl(url) || currentUrl;
     navigationError = "";
     syncPageVisibility();
     emitState();
+  });
+  // A server redirect changes the address being loaded. Without this, a
+  // failure at the redirect target looks like a stale event and is dropped,
+  // which leaves the panel blank with no error.
+  wc.on("did-redirect-navigation", (details) => {
+    if (!details.isMainFrame) return;
+    currentUrl = safeWebNavigationUrl(details.url) || currentUrl;
   });
   wc.on("did-fail-load", (_event, code, description, url, mainFrame) => {
     if (!mainFrame || code === -3) return; // A newer navigation cancelled this one.
@@ -248,14 +286,55 @@ function ensureView(): WebContentsView {
     currentUrl = safeWebNavigationUrl(url) || currentUrl;
     navigationError = description || "Page could not load";
     pageReady = false;
+    clearLoadTimers();
     syncPageVisibility();
     emitState();
   });
-  wc.on("render-process-gone", () => {
-    navigationError = "This page stopped responding. Try reloading it.";
+  wc.on("render-process-gone", (_event, details) => {
+    // A page closed on purpose (the dock being torn down) is not a crash.
+    if (details?.reason === "clean-exit") return;
     pageReady = false;
+    clearLoadTimers();
+    // Recover once on its own; a page that keeps crashing gets the error.
+    if (Date.now() - lastCrashReloadAt > 30_000 && safeWebNavigationUrl(currentUrl)) {
+      lastCrashReloadAt = Date.now();
+      navigationError = "";
+      syncPageVisibility();
+      emitState();
+      void wc.loadURL(currentUrl).catch(() => undefined);
+      return;
+    }
+    navigationError = "This page stopped responding. Try reloading it.";
     syncPageVisibility();
     emitState();
+  });
+  wc.on("unresponsive", () => {
+    if (navigationError) return;
+    navigationError = UNRESPONSIVE_ERROR;
+    syncPageVisibility();
+    emitState();
+  });
+  wc.on("responsive", () => {
+    if (navigationError !== UNRESPONSIVE_ERROR) return;
+    navigationError = "";
+    syncPageVisibility();
+    emitState();
+  });
+  // A page that asks "Leave site?" would cancel the navigation after the
+  // panel was already blanked for it. The dock has no prompt to show, so the
+  // person's navigation wins.
+  wc.on("will-prevent-unload", (event) => event.preventDefault());
+  wc.on("dom-ready", () => {
+    if (pageReady || navigationError || safeWebNavigationUrl(wc.getURL()) !== currentUrl) return;
+    if (domReadyTimer) clearTimeout(domReadyTimer);
+    domReadyTimer = setTimeout(() => {
+      domReadyTimer = undefined;
+      if (wc.isDestroyed() || pageReady || navigationError || safeWebNavigationUrl(wc.getURL()) !== currentUrl) return;
+      pageReady = true;
+      if (loadTimer) { clearTimeout(loadTimer); loadTimer = undefined; }
+      syncPageVisibility();
+      emitState();
+    }, DOM_READY_GRACE_MS);
   });
   wc.on("did-navigate", (_event, url) => {
     currentUrl = safeWebNavigationUrl(url) || "";
@@ -265,11 +344,24 @@ function ensureView(): WebContentsView {
   wc.on("did-navigate-in-page", (_event, url, mainFrame) => { if (mainFrame) currentUrl = safeWebNavigationUrl(url) || currentUrl; emitState(); });
   wc.on("did-finish-load", () => {
     pageReady = !navigationError && safeWebNavigationUrl(wc.getURL()) === currentUrl;
+    if (pageReady) clearLoadTimers();
     syncPageVisibility();
     emitState();
   });
   wc.on("did-start-loading", emitState);
-  wc.on("did-stop-loading", emitState);
+  wc.on("did-stop-loading", () => {
+    // A navigation can start and never commit: a mailto: or app link, a
+    // download, an empty 204 answer. Chromium reports those as "aborted",
+    // which is ignored above, so nothing else would bring the page back.
+    if (!pageReady && !navigationError && !wc.isLoading()) {
+      const committed = safeWebNavigationUrl(wc.getURL());
+      clearLoadTimers();
+      if (committed) { currentUrl = committed; pageReady = true; }
+      else if (currentUrl) navigationError = "This address did not open a page. It may have started a download or opened another app.";
+      syncPageVisibility();
+    }
+    emitState();
+  });
   wc.on("page-title-updated", emitState);
   wc.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown" || input.key !== "Escape" || input.isAutoRepeat) return;
@@ -289,8 +381,11 @@ function ensureView(): WebContentsView {
     }
     if (decision.action === "navigate") {
       // Plain target=_blank links stay in the single-pane browser.
+      // A failed load is reported in the panel by did-fail-load. It must not
+      // also pop the system browser open, which it did for any rejection,
+      // including a newer click that merely replaced this one.
       currentUrl = decision.url;
-      void wc.loadURL(decision.url).catch(() => shell.openExternal(decision.url).catch(() => undefined));
+      void wc.loadURL(decision.url).catch(() => undefined);
     }
     return { action: "deny" };
   });
@@ -321,18 +416,32 @@ function removeExistingHandlers() {
   }
 }
 
+const validBounds = (bounds: unknown): bounds is BrowserBounds => {
+  const value = bounds as BrowserBounds | null;
+  return !!value && [value.x, value.y, value.width, value.height].every(Number.isFinite) && value.width >= 0 && value.height >= 0;
+};
+
 export function registerBrowserViewIpc(window: BrowserWindow) {
   host = window;
   registerPaneBrowser(controlBrowser);
   removeExistingHandlers();
 
-  ipcMain.handle("browser:open", async (_event, url: unknown) => {
+  // The native page paints above Pane's own interface. When that interface
+  // reloads or crashes, nothing is left to hide the page, so hide it here.
+  const hideForHost = () => { panelRequested = false; syncPageVisibility(); };
+  window.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) hideForHost(); });
+  window.webContents.on("render-process-gone", hideForHost);
+
+  ipcMain.handle("browser:open", async (_event, url: unknown, bounds?: unknown) => {
     const target = normalizeWebNavigationInput(url);
-    if (!target) return { ok: false };
+    if (!target) return { ok: false, error: "Use an http or https address." };
     openRequest++;
     lastRequestedUrl = target;
     const browserView = ensureView();
     panelRequested = true;
+    // Bounds sent with the request are current; a page that is already loaded
+    // would otherwise appear for a frame or two at the previous size.
+    if (validBounds(bounds)) lastBounds = bounds;
     applyBounds();
     if (navigationError || target !== currentUrl || (!browserView.webContents.isLoading() && browserView.webContents.getURL() !== target)) {
       pageReady = false;
@@ -347,7 +456,7 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
   });
 
   ipcMain.handle("browser:setBounds", (_event, bounds: BrowserBounds) => {
-    if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width < 0 || bounds.height < 0) return { ok: false };
+    if (!validBounds(bounds)) return { ok: false };
     lastBounds = bounds;
     applyBounds();
     return { ok: true };
@@ -378,6 +487,12 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
     return { ok: true };
   });
 
+  ipcMain.handle("browser:stop", () => {
+    const wc = view?.webContents;
+    if (wc && !wc.isDestroyed() && wc.isLoading()) wc.stop();
+    return { ok: true };
+  });
+
   ipcMain.handle("browser:back", () => {
     if (view?.webContents.navigationHistory.canGoBack()) {
       navigationError = "";
@@ -399,6 +514,8 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
   ipcMain.handle("browser:hide", () => {
     panelRequested = false;
     syncPageVisibility();
+    // Keys must not keep going to a page nobody can see.
+    if (view && !view.webContents.isDestroyed() && view.webContents.isFocused() && host && !host.isDestroyed()) host.webContents.focus();
     return { ok: true };
   });
 
@@ -410,7 +527,7 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
   ipcMain.handle("browser:openExternal", async (_event, url: unknown) => {
     const target = normalizeWebNavigationInput(url);
     if (!target) return { ok: false };
-    await shell.openExternal(target);
+    try { await shell.openExternal(target); } catch { return { ok: false }; }
     return { ok: true };
   });
 }
@@ -435,6 +552,7 @@ export function destroyBrowserView() {
       // Window is already tearing down.
     }
   }
+  clearLoadTimers();
   view = null;
   lastBounds = null;
   currentUrl = "";
@@ -442,4 +560,9 @@ export function destroyBrowserView() {
   navigationError = "";
   panelRequested = false;
   pageReady = false;
+  // An agent's claim on the browser ends with the page it was driving.
+  browserOwner = "";
+  browserOwnerId = "";
+  browserActivity = "";
+  lastCrashReloadAt = 0;
 }

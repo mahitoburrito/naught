@@ -81,6 +81,21 @@ test('shared native chat uses the same conversation; all recipients can prompt, 
     // Old stored "view" grants follow the new rule too: visible means promptable.
     store.state.grants[id].sharedWith[mahit.user.id] = 'view'; store.save();
     assert.equal((await api(mahit, `/sessions/${id}/prompt`, 'POST', { text: 'One shared permission' })).status, 200);
+    // "Add to a shared chat": the exact message Pane sends when someone adds a
+    // note and another chat's conversation. It reaches the same conversation
+    // whole, both ways, and both people see it.
+    const added = 'From Mahit: Can you look at this?\n\nContext from "Fix signup":\nUser:\nWhy is signup slow?\n\nAssistant:\nThe token check runs twice.';
+    assert.equal((await api(mahit, `/sessions/${id}/prompt`, 'POST', { text: added, attachments: [] })).status, 200);
+    assert.equal(conversation.at(-1).text, added);
+    const fromOwner = 'From Ash: ' + 'x'.repeat(11990);
+    assert.equal(fromOwner.length, 12000);
+    assert.equal((await api(ash, `/sessions/${id}/prompt`, 'POST', { text: fromOwner, attachments: [] })).status, 200);
+    assert.equal(conversation.at(-1).text, fromOwner);
+    assert.ok((await api(ash, `/sessions/${id}/messages`)).data.messages.some(message => message.text === added));
+    assert.ok((await api(mahit, `/sessions/${id}/messages`)).data.messages.some(message => message.text === fromOwner));
+    // One character over the limit is refused, and a private chat cannot be reached at all.
+    assert.equal((await api(mahit, `/sessions/${id}/prompt`, 'POST', { text: fromOwner + 'y', attachments: [] })).status, 400);
+    assert.notEqual((await api(mahit, '/sessions/mp-not-shared/prompt', 'POST', { text: added, attachments: [] })).status, 200);
     const rawChat = await socket(mahit, id); const closed = once(rawChat.ws, 'close'); rawChat.ws.send(JSON.stringify({ type: 'input', data: '\r' })); assert.equal((await closed)[0], 1008);
     const image = await fetch(`${base}/api/multiplayer/sessions/${id}/images/${imageId}`, { headers: { Cookie: `openui_multiplayer=${mahit.token}` } }); assert.equal(image.status, 200);
     const revoked = once(mahitChat.ws, 'close');
@@ -90,6 +105,6 @@ test('shared native chat uses the same conversation; all recipients can prompt, 
     assert.deepEqual((await api(mahit, '/notifications')).data, []);
     assert.ok(!requests.some(path => path.includes('secret')), 'private host session is never fetched');
     assert.equal((await api(ash, `/sessions/${id}`, 'DELETE')).status, 200);
-    assert.equal(conversation.length, 4, 'unsharing never deletes original history');
+    assert.equal(conversation.length, 6, 'unsharing never deletes original history');
   } finally { sockets.forEach(ws => ws.terminate()); await runtime.close(); await new Promise(resolve => host.close(resolve)); await rm(directory, { recursive: true, force: true }); }
 });

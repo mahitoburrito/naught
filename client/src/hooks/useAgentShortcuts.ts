@@ -38,7 +38,7 @@ export function useAgentShortcuts() {
         if (!pane) return;
         const rest = state.focusedSessionIds.filter(id => id !== pane);
         state.removeFocusedSession(pane);
-        if (rest.length) state.setSelectedNodeId(rest.at(-1)!); else state.setViewMode("canvas");
+        if (rest.length) state.setSelectedNodeId(rest.at(-1)!);
         return;
       }
       if (state.addAgentModalOpen || state.newSessionModalOpen || state.commandPaletteOpen || state.deleteSelection.length || document.querySelector("dialog[open]")) return;

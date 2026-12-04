@@ -17,7 +17,7 @@ const { registerBrowserViewIpc, destroyBrowserView } = require('../dist/electron
 let server, window;
 async function run() {
   await app.whenReady();
-  let releaseSlow, slowRequests = 0;
+  let releaseSlow, slowRequests = 0, deadUrl = '';
   server = createServer((request, response) => {
     if (request.url === '/slow') {
       slowRequests++;
@@ -25,6 +25,10 @@ async function run() {
       return;
     }
     if (request.url === '/redirect') { response.writeHead(302, { Location: '/second' }); response.end(); return; }
+    if (request.url === '/redirect-dead') { response.writeHead(302, { Location: deadUrl }); response.end(); return; }
+    if (request.url === '/nocontent') { response.writeHead(204); response.end(); return; }
+    if (request.url === '/never') return; // An asset that never answers.
+    if (request.url === '/hang-assets') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<title>Slow assets</title><p>Readable now</p><img src="/never">'); return; }
     response.writeHead(200, { 'Content-Type': 'text/html' });
     response.end(`<title>${request.url}</title><p>Browser test</p><input aria-label="Test field"><button onclick="this.textContent='Clicked successfully'">Test button</button>`);
   });
@@ -60,7 +64,9 @@ async function run() {
   await runPaneBrowser({action:'open',url:base+'/controls',label:'Test agent',sessionId:'test'});
   await until(()=>!states.at(-1).loading);
   let page=await runPaneBrowser({action:'read',label:'Test agent',sessionId:'test'});
-  if(!page.locked) {
+  // PANE_TEST_SKIP_INPUT=1 skips clicks and typing, which macOS drops behind a
+  // lock screen that the idle-state check does not always report.
+  if(!page.locked && !process.env.PANE_TEST_SKIP_INPUT) {
   const button=page.page.elements.find(e=>e.label==='Test button');assert.ok(button);console.log('Browser fixture viewport:',JSON.stringify({viewport:page.viewport,button}));
   await runPaneBrowser({action:'click',x:button.x,y:button.y,sessionId:'test'});
   await new Promise(resolve=>setTimeout(resolve,100));
@@ -79,6 +85,7 @@ async function run() {
   await new Promise(resolve => offline.listen(0, '127.0.0.1', resolve));
   const offlinePort = offline.address().port;
   await new Promise(resolve => offline.close(resolve));
+  deadUrl = `http://127.0.0.1:${offlinePort}/`;
   const failed = await call('open', `http://127.0.0.1:${offlinePort}/`);
   assert.equal(failed.ok, false);
   assert.ok(states.at(-1).error);
@@ -98,7 +105,41 @@ async function run() {
   assert.equal((await call('setBounds', { x: NaN, y: 0, width: 0, height: 0 })).ok, false);
   await call('hide');
   assert.equal((await call('open', `${base}/recovered`)).ok, true);
-  console.log('Browser integration passed: open, redirects, back, forward, failure, recovery, reload, reopen, and invalid bounds.');
+  // A link that starts loading but never becomes a page (a download, a mail
+  // link, an empty answer) must not leave the panel blank.
+  await until(() => recoveredView.getVisible() && !states.at(-1).loading);
+  await recoveredView.webContents.executeJavaScript('location.href = "/nocontent"; 0');
+  await new Promise(resolve => setTimeout(resolve, 400));
+  await until(() => recoveredView.getVisible() && !states.at(-1).loading);
+  assert.equal(states.at(-1).url, `${base}/recovered`, 'the page that was showing stays');
+  assert.equal(states.at(-1).error, '');
+  // A redirect that lands on a dead address reports the failure.
+  const redirectedDead = await call('open', `${base}/redirect-dead`);
+  assert.equal(redirectedDead.ok, false, 'a failed redirect target must report an error');
+  assert.ok(states.at(-1).error);
+  assert.equal(recoveredView.getVisible(), false);
+  // The size sent with a request applies before the page shows, and a closed
+  // dock is silent.
+  await call('hide');
+  assert.equal(recoveredView.webContents.isAudioMuted(), true, 'a closed dock must not play sound');
+  assert.equal((await call('open', `${base}/recovered`, { x: 40, y: 30, width: 320, height: 240 })).ok, true);
+  assert.deepEqual(recoveredView.getBounds(), { x: 40, y: 30, width: 320, height: 240 });
+  assert.equal(recoveredView.webContents.isAudioMuted(), false);
+  // A page whose images never arrive is shown once it can be read, and
+  // Stop ends the wait without hiding it.
+  const hanging = call('open', `${base}/hang-assets`);
+  assert.equal(recoveredView.getVisible(), false);
+  await until(() => recoveredView.getVisible());
+  assert.equal(states.at(-1).loading, true);
+  await call('stop');
+  await hanging;
+  await until(() => !states.at(-1).loading);
+  assert.equal(recoveredView.getVisible(), true);
+  assert.equal(states.at(-1).error, '');
+  // Closing the browser ends an agent's claim on it.
+  destroyBrowserView();
+  assert.equal((await runPaneBrowser({action:'status'})).owner, '');
+  console.log('Browser integration passed: open, redirects, back, forward, failure, recovery, reload, reopen, invalid bounds, aborted links, failed redirects, sized reopen, slow assets and stop.');
 }
 async function until(predicate) {
   const deadline = Date.now() + 5000;
@@ -112,4 +153,4 @@ function finish(code) {
   app.exit(code);
 }
 process.on('exit', () => { try { rmSync(temporary, { recursive: true, force: true }); } catch {} });
-setTimeout(() => { console.error('Browser test timed out'); finish(1); }, 25000).unref();
+setTimeout(() => { console.error('Browser test timed out'); finish(1); }, 40000).unref();

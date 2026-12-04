@@ -42,6 +42,22 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // Cmd+Shift+M — canvas beside the workspace ("map" of every chat)
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        const state = useStore.getState();
+        if (state.canvasPanelOpen && state.viewMode === "focus" && state.sidePanelTab === "canvas") state.setCanvasPanelOpen(false);
+        else { if (state.viewMode !== "focus") state.setViewMode("focus"); state.openSidePanel("canvas"); }
+        return;
+      }
+
+      // Cmd+. — agent activity, as in Rex
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ".") {
+        e.preventDefault();
+        setActivityCenterOpen(!activityCenterOpen);
+        return;
+      }
+
       // Cmd+Shift+A — agent activity center
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "a" || e.key === "A")) {
         e.preventDefault();

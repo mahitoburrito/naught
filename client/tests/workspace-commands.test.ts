@@ -15,6 +15,10 @@ it('local commands open tools without sending text to an agent; bad URLs and une
  await runWorkspaceCommand('/editor');expect(useStore.getState().editorRoot).toBe('/work/recent');expect(useStore.getState().editorOpen).toBe(true);
  await runWorkspaceCommand('/browser example.com');expect(useStore.getState().browserUrl).toBe('https://example.com/');expect(useStore.getState().editorOpen).toBe(false);
  await runWorkspaceCommand('/research');expect(useStore.getState().viewMode).toBe('research');expect(fetch).not.toHaveBeenCalled();
+ // The canvas and timeline open beside the workspace, back from a full view.
+ await runWorkspaceCommand('/timeline');expect(useStore.getState()).toMatchObject({viewMode:'focus',canvasPanelOpen:true,sidePanelTab:'timeline'});
+ await runWorkspaceCommand('/canvas');expect(useStore.getState()).toMatchObject({canvasPanelOpen:true,sidePanelTab:'canvas'});
+ await expect(runWorkspaceCommand('/canvas everything')).rejects.toThrow('without extra text');
  await expect(runWorkspaceCommand('/browser javascript:alert(1)')).rejects.toThrow('web address');
  await expect(runWorkspaceCommand('/editor delete files')).rejects.toThrow('without extra text');
  for(const command of ['/agents','/model','/fork','/new','/claudex'])expect(isWorkspaceCommand(command)).toBe(false);

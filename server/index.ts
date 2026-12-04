@@ -14,7 +14,8 @@ import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, chmodSy
 import { homedir } from "os";
 import { startMultiplayer, multiplayerLocalUrl } from "./multiplayer";
 import { TERMINAL_WS_MAX_PAYLOAD_BYTES } from "./services/multiplayerTransport";
-import { apiRoutes } from "./routes/api";
+import { apiRoutes, recordSessionStatuses } from "./routes/api";
+import { pruneRecordings } from "./services/sessionRecorder";
 import { prbeRoutes } from "./routes/prbe";
 import { probeResearchRoutes } from "./routes/probeResearch";
 import {
@@ -154,6 +155,18 @@ async function multiplayerPort() {
   }).catch(error => { multiplayerRuntime = undefined; throw error; });
   return (await multiplayerRuntime).port;
 }
+/** A saved connection to this computer's own sharing service only works while
+ *  that service is running, and after a restart nothing else starts it: every
+ *  request is forwarded to the saved address, and the page waits for an answer
+ *  before it asks to connect. Start it here, the first time it is needed. */
+let localGatewayCheckedAt = 0;
+async function ensureLocalGateway() {
+  const active = desktopConnections?.active;
+  if (!active?.local || Date.now() - localGatewayCheckedAt < 15000) return;
+  const port = Number(process.env.OPENUI_MULTIPLAYER_PORT || 6978);
+  try { if (Number(new URL(active.origin).port) !== port) return; } catch { return; }
+  try { await multiplayerPort(); localGatewayCheckedAt = Date.now(); } catch { localGatewayCheckedAt = 0; }
+}
 /** Trusted native caller; never accepts a browser-supplied credential target. */
 export async function localMultiplayerOrigin() { return `http://localhost:${await multiplayerPort()}`; }
 app.post("/api/multiplayer/open", async (c) => {
@@ -180,6 +193,7 @@ app.all("/api/multiplayer/*", async c => {
   const method = c.req.method;
   const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
   if (body && body.byteLength > (c.req.path.endsWith("/upload-image") ? 20 * 1024 * 1024 + 65536 : c.req.path.endsWith("/prompt") ? 65536 : 32768)) return c.json({ error: "Request too large" }, 413);
+  await ensureLocalGateway();
   if (method === "POST" && /^\/api\/multiplayer\/local-sessions\//.test(c.req.path) && !desktopSources?.owns(c.req.path.split("/")[4]) && (!desktopConnections?.active || desktopConnections.active.local)) {
     const origin = desktopConnections?.active?.origin || await localMultiplayerOrigin();
     const status = await fetch(`${origin}/api/multiplayer/status`, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null) as { protectedLocalSharing?: boolean } | null;
@@ -199,7 +213,7 @@ app.all("/api/multiplayer/*", async c => {
       }
       return await desktopConnections.forward(`${c.req.path}${new URL(c.req.url).search}`, method, new Headers(c.req.raw.headers), body);
     }
-    catch (error) { return c.json({ error: (error as Error).message || "OpenUI connection unavailable" }, 503); }
+    catch (error) { localGatewayCheckedAt = 0; return c.json({ error: (error as Error).message || "OpenUI connection unavailable" }, 503); }
   }
   const port = await multiplayerPort();
   const headers = new Headers({ Origin: `http://localhost:${port}` });
@@ -272,6 +286,8 @@ export async function startServer(): Promise<number> {
   restoreLocalSourceFences(join(process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"), "local-sources"));
   restoreDesktopSourceFences(join(process.env.OPENUI_RUNNERS_DIR || join(homedir(), ".openui-runners"), "sources"));
   await restoreSessions();
+  // Only with chats loaded: an unreadable state file must not wipe history.
+  if (sessions.size) pruneRecordings(sessions.keys());
 
   const MAX_ATTEMPTS = 10;
   let server: any;
@@ -315,7 +331,7 @@ export async function startServer(): Promise<number> {
       if (url.pathname === "/ws" && url.searchParams.get("multiplayer") === "1") {
         if (!loopbackHost(req.headers.host, actualPort) || !trustedBrowserOrigin(req.headers.origin, actualPort)) { socket.destroy(); return; }
         const generation = streamGeneration;
-        const destination = Promise.resolve().then(() => desktopConnections?.active ? desktopConnections.websocket(req.url || "/ws") : multiplayerPort().then(port => ({ url: `ws://localhost:${port}${req.url}`, headers: { Origin: `http://localhost:${port}`, Cookie: req.headers.cookie || "" } })));
+        const destination = ensureLocalGateway().then(() => desktopConnections?.active ? desktopConnections.websocket(req.url || "/ws") : multiplayerPort().then(port => ({ url: `ws://localhost:${port}${req.url}`, headers: { Origin: `http://localhost:${port}`, Cookie: req.headers.cookie || "" } })));
         void destination.then(target => {
           if (generation !== streamGeneration) { socket.destroy(); return; }
           multiplayerWss.handleUpgrade(req, socket, head, downstream => {
@@ -436,6 +452,9 @@ export async function startServer(): Promise<number> {
     setInterval(() => {
       saveState(sessions);
     }, 10000);
+
+    // Keep the session recording moving while no window is polling.
+    setInterval(recordSessionStatuses, 5000).unref();
 
     // Cleanup helper
     const emergencySave = () => {

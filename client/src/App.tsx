@@ -36,10 +36,11 @@ import { PRBEInteractionDialog } from "./components/PRBEInteractionDialog";
 import { usePRBEIPC } from "./hooks/usePRBEIPC";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useAgentShortcuts } from "./hooks/useAgentShortcuts";
-import { AgentLaunchStatus, QuickAgentButtons } from "./components/QuickAgentButtons";
+import { AgentLaunchStatus } from "./components/QuickAgentButtons";
 import { newAgentShortcutLabel, openNewAgentDialog } from "./utils/agentLauncher";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications";
 import { destroyCachedTerminal } from "./components/Terminal";
+import { SidePanel } from "./components/SidePanel";
 
 const nodeTypes = {
   multiplayer: MultiplayerNode,
@@ -63,8 +64,9 @@ async function maybeAutoOpenDiff(repo: string | undefined) {
   } = useStore.getState();
 
   if (!diffAutoOpen) return;
-  // Only auto-open from the canvas; respect focus/markdown/diff views.
-  if (viewMode !== "canvas") return;
+  // Never pull someone out of a chat they are reading: only surface the diff
+  // from an empty workspace, and respect markdown/diff/research views.
+  if (viewMode !== "focus" || useStore.getState().focusedSessionIds.length > 0) return;
   // Already showing this repo — don't re-trigger.
   if (lastAutoOpenedRepo === repo) return;
 
@@ -75,7 +77,7 @@ async function maybeAutoOpenDiff(repo: string | undefined) {
     if (data.error || !Array.isArray(data.files) || data.files.length === 0) return;
 
     // Re-check the view in case the user navigated during the fetch.
-    if (useStore.getState().viewMode !== "canvas") return;
+    if (useStore.getState().viewMode !== "focus" || useStore.getState().focusedSessionIds.length > 0) return;
     lastAutoOpenedRepo = repo;
     setDiffRepoPath(repo);
     setViewMode("diff");
@@ -153,8 +155,6 @@ function AppContent() {
     setNodes: setStoreNodes,
     setAgents,
     setLaunchCwd,
-    setSelectedNodeId,
-    setSidebarOpen,
     updateSession,
     agents,
     addAgentModalOpen,
@@ -168,6 +168,8 @@ function AppContent() {
     browserPanelOpen,
     editorOpen,
     browserPanelWidth,
+    canvasPanelOpen,
+    sidePanelTab,
   } = useStore();
 
   const [nodes, setNodes, onNodesChange] = useNodesState(storeNodes);
@@ -559,20 +561,15 @@ function AppContent() {
 
   const onNodeClick = useCallback(
     (_: React.MouseEvent, node: any) => {
-      // First click keeps the canvas visible and opens a lightweight chat
-      // preview. Double-click and the preview's expand button enter Focus.
-      if (node.type === "agent") {
-        setSelectedNodeId(node.id);
-        setSidebarOpen(true);
-      }
+      // The canvas is a map beside the workspace: picking a card opens that
+      // chat as a pane and leaves the map where it is.
+      if (node.type === "agent") useStore.getState().openSessionInFocus(node.id);
     },
-    [setSelectedNodeId, setSidebarOpen]
+    []
   );
 
-  const onPaneClick = useCallback(() => {
-    setSelectedNodeId(null);
-    setSidebarOpen(false);
-  }, [setSelectedNodeId, setSidebarOpen]);
+  // Clicking the canvas background must not deselect the chat being read.
+  const onPaneClick = useCallback(() => {}, []);
 
   const isEmpty = !showSharedCanvas && !canvasNodes.some(node => !node.hidden);
 
@@ -583,7 +580,7 @@ function AppContent() {
         isFullscreen ? "workspace-shell-fullscreen" : ""
       }`}
       style={{
-        background: viewMode === "focus" ? "var(--app-chrome)" : colorScheme === "light" ? "var(--workspace-bg)" : canvasAtmosphere,
+        background: "var(--app-chrome)",
         "--workspace-bg": workspace.canvas,
         "--workspace-bg-dark": workspace.canvasDark,
         "--workspace-atmosphere": canvasAtmosphere,
@@ -602,52 +599,42 @@ function AppContent() {
           {/* Session List Panel (left sidebar) */}
           <SessionListPanel />
 
-          {/* Canvas stays edge to edge; navigation and chats float above it. */}
-          <div
-            className="canvas-atmosphere absolute inset-0 transition-all duration-300"
-          >
-            <ReactFlow
-              nodes={canvasNodes}
-              edges={[]}
-              onNodesChange={handleNodesChange}
-              onNodeClick={onNodeClick}
-              onPaneClick={onPaneClick}
-              nodeTypes={nodeTypes}
-              fitView
-              fitViewOptions={{ maxZoom: 1, padding: 0.25 }}
-              proOptions={{ hideAttribution: true }}
-              minZoom={0.3}
-              maxZoom={1.5}
-              nodesDraggable
-              nodesConnectable={false}
-              snapToGrid
-              snapGrid={[24, 24]}
-              style={{ background: "transparent" }}
-            >
-              <MultiplayerCanvasNavigation />
-            </ReactFlow>
-
-            {/* Empty state */}
-            {isEmpty && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="pane-welcome text-center pointer-events-auto">
-                  <span className="pane-eyebrow">PROBE</span>
-                  <h2 className="pane-display">A clear view of your work.</h2>
-                  <p className="pane-welcome-copy">Choose an agent. One familiar place to chat.</p>
-                  <QuickAgentButtons />
-                  <button
-                    onClick={openNewAgentDialog}
-                    className="pane-launch-options"
-                  >
-                    Choose a folder or more options <kbd>{newAgentShortcutLabel()}</kbd>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Focus Mode overlay */}
+          {/* The workspace (split panes) is the base layer. */}
           <FocusMode />
+
+          {/* Canvas and the recorded timeline live in one side panel that
+              floats over the workspace instead of replacing it. */}
+          <SidePanel>
+            {canvasPanelOpen && sidePanelTab === "canvas" && <>
+              <ReactFlow
+                nodes={canvasNodes}
+                edges={[]}
+                onNodesChange={handleNodesChange}
+                onNodeClick={onNodeClick}
+                onPaneClick={onPaneClick}
+                nodeTypes={nodeTypes}
+                fitView
+                fitViewOptions={{ maxZoom: 1, padding: 0.25 }}
+                proOptions={{ hideAttribution: true }}
+                minZoom={0.3}
+                maxZoom={1.5}
+                nodesDraggable
+                nodesConnectable={false}
+                snapToGrid
+                snapGrid={[24, 24]}
+                style={{ background: "transparent" }}
+              >
+                <MultiplayerCanvasNavigation />
+              </ReactFlow>
+              {isEmpty && (
+                <div className="side-panel-empty">
+                  <strong>No chats on the canvas yet</strong>
+                  <span>Start an agent and it appears here as a card you can arrange.</span>
+                  <button type="button" onClick={openNewAgentDialog}>New chat <kbd>{newAgentShortcutLabel()}</kbd></button>
+                </div>
+              )}
+            </>}
+          </SidePanel>
 
           {/* Markdown viewer overlay */}
           <MarkdownView />

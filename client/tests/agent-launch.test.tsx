@@ -143,9 +143,10 @@ describe("Gemini, Focus and pane shortcuts", () => {
     expect(useStore.getState().deleteSelection).toEqual(["a"]);
     expect(fetch).not.toHaveBeenCalled();
     useStore.setState({ deleteSelection: [] });
-    // Closing the last pane returns to Canvas; on Canvas the key does nothing.
+    // Closing the last pane leaves the empty workspace; there the key does nothing.
     act(() => { fireEvent.keyDown(window, keyboard({ key: "w", code: "KeyW" })); });
-    expect(useStore.getState().viewMode).toBe("canvas");
+    expect(useStore.getState().viewMode).toBe("focus");
+    expect(useStore.getState().focusedSessionIds).toEqual([]);
     act(() => { fireEvent.keyDown(window, keyboard({ key: "w", code: "KeyW" })); });
     expect(useStore.getState().sessions.size).toBe(2);
   });

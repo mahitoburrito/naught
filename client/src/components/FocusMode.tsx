@@ -10,6 +10,8 @@ import { SessionChat } from "./SessionChat";
 import { Terminal } from "./Terminal";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
 import { focusGrid } from "../utils/focusLayout";
+import { QuickAgentButtons } from "./QuickAgentButtons";
+import { newAgentShortcutLabel, openNewAgentDialog, focusPickerShortcutLabel } from "../utils/agentLauncher";
 
 // Only Claude and Codex have a chat view. Every other agent opens in its console.
 const hasChat = (agentId: string | undefined) => /claude|codex/i.test(agentId || "");
@@ -29,7 +31,6 @@ type WorkspaceView = "chat" | "terminal" | "split";
 export function FocusMode() {
   const {
     viewMode,
-    setViewMode,
     focusedSessionIds,
     focusLayout,
     pinnedSessionIds,
@@ -100,15 +101,6 @@ export function FocusMode() {
   }, [activePane, focusedSessions, selectedNodeId]);
 
   useEffect(() => {
-    // Session data restores after the UI preference. Only leave focus when
-    // there are truly no open ids; an unresolved id may appear a moment
-    // before its live session during startup.
-    if (viewMode === "focus" && focusedSessionIds.length === 0) {
-      setViewMode("canvas");
-    }
-  }, [focusedSessionIds.length, setViewMode, viewMode]);
-
-  useEffect(() => {
     const openWorkspaceView = (event: Event) => {
       const nextView = (event as CustomEvent<WorkspaceView>).detail;
       if (nextView === "chat" || nextView === "terminal" || nextView === "split") {
@@ -144,12 +136,31 @@ export function FocusMode() {
     (nodeId: string) => {
       removeFocusedSession(nodeId);
       if (activePane === nodeId) setActivePane(null);
-      if (focusedSessionIds.length <= 1) setViewMode("canvas");
     },
-    [activePane, focusedSessionIds.length, removeFocusedSession, setViewMode],
+    [activePane, removeFocusedSession],
   );
 
-  if (viewMode !== "focus" || focusedSessions.length === 0) return null;
+  if (viewMode !== "focus") return null;
+
+  // Home with nothing open: say what to do next, and keep the window draggable.
+  if (focusedSessions.length === 0) {
+    const hasChats = sessions.size > 0;
+    return <div className="focus-glass-stage workspace-empty absolute inset-0 z-30 flex flex-col overflow-hidden">
+      <div className="workspace-empty-drag titlebar-drag" aria-hidden="true" />
+      <main className="workspace-empty-main">
+        <div className="pane-welcome text-center">
+          <span className="pane-eyebrow">PROBE</span>
+          <h2 className="pane-display">{hasChats ? "Pick up where you left off." : "A clear view of your work."}</h2>
+          <p className="pane-welcome-copy">{hasChats ? "Open a chat from the list, or start a new agent beside it." : "Choose an agent. Each one opens as a pane you can split."}</p>
+          <QuickAgentButtons />
+          <div className="workspace-empty-actions">
+            {hasChats && <button type="button" className="pane-launch-options" onClick={() => useStore.getState().setFocusPickerOpen(true)}>Open a chat <kbd>{focusPickerShortcutLabel()}</kbd></button>}
+            <button type="button" className="pane-launch-options" onClick={openNewAgentDialog}>Choose a folder or more options <kbd>{newAgentShortcutLabel()}</kbd></button>
+          </div>
+        </div>
+      </main>
+    </div>;
+  }
 
   const renderSessionWorkspace = (
     entry: (typeof focusedSessions)[number],
@@ -221,6 +232,8 @@ export function FocusMode() {
         className="focus-session-pane flex h-full min-h-0 min-w-0 flex-col bg-[var(--focus-charcoal)]"
         style={focusLayout === "grid" ? { gridColumn: `span ${grid.spans[index]}` } : undefined}
         data-active={activePane === entry.nodeId}
+        data-attention={info.status === "waiting_input" || info.status === "error" ? info.status : undefined}
+        data-busy={info.status === "running" || info.status === "tool_calling" || info.status === "creating" ? "true" : undefined}
         aria-label={`${title} focus pane`}
       >
         <header className="focus-pane-header titlebar-drag">

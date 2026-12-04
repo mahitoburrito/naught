@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { motion } from "framer-motion";
 import { useStore } from "../stores/useStore";
+import { usePRBEStore } from "../stores/usePRBEStore";
+import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { Codicon } from "./Codicon";
 import { MicroButton } from "./micro";
 
@@ -72,7 +74,11 @@ export function BrowserView() {
     openBrowserUrl,
   } = useStore();
 
-  const overlayOpen = useStore((s) => !!s.deleteSelection.length || s.activityCenterOpen || s.addAgentModalOpen || s.newSessionModalOpen || s.commandPaletteOpen);
+  // The native page paints above every dialog, so it steps aside for each one.
+  const appOverlayOpen = useStore((s) => !!s.deleteSelection.length || s.activityCenterOpen || s.addAgentModalOpen || s.newSessionModalOpen || s.commandPaletteOpen || s.focusPickerOpen);
+  const sharingOverlayOpen = useMultiplayerUI((s) => s.overlay);
+  const probeDialogOpen = usePRBEStore((s) => !!s.pendingInteraction);
+  const overlayOpen = appOverlayOpen || sharingOverlayOpen || probeDialogOpen;
   const addressFocusedRef = useRef(false);
   const nativeUrlRef = useRef("");
   const lastNativeNavigationKey = useRef(-1);
@@ -240,23 +246,19 @@ export function BrowserView() {
   // width (set imperatively during resize) and the entrance animation's
   // transform — so the native view tracks the panel instead of popping to
   // its final position after the slide finishes.
-  const syncNativeBounds = useCallback(() => {
-    if (!isNativeBrowser || !window.electronAPI || !browserPanelOpen) return;
+  const measureNativeBounds = useCallback(() => {
     const rect = contentRef.current?.getBoundingClientRect();
-    if (!rect || rect.height <= 0) return;
-
+    if (!rect || rect.height <= 0) return null;
     const x = Math.max(0, Math.round(rect.left) + RESIZE_GUTTER);
     const y = Math.max(0, rect.top);
-    const width = Math.max(1, window.innerWidth - x);
-    const height = Math.max(1, Math.min(rect.height, window.innerHeight - y));
+    return { x, y, width: Math.max(1, window.innerWidth - x), height: Math.max(1, Math.min(rect.height, window.innerHeight - y)) };
+  }, []);
 
-    void window.electronAPI.invoke("browser:setBounds", {
-      x,
-      y,
-      width,
-      height,
-    });
-  }, [browserPanelOpen, isNativeBrowser]);
+  const syncNativeBounds = useCallback(() => {
+    if (!isNativeBrowser || !window.electronAPI || !browserPanelOpen) return;
+    const bounds = measureNativeBounds();
+    if (bounds) void window.electronAPI.invoke("browser:setBounds", bounds);
+  }, [browserPanelOpen, isNativeBrowser, measureNativeBounds]);
 
   const syncNativeBoundsFor = useCallback(
     (_panelWidth: number) => {
@@ -312,13 +314,16 @@ export function BrowserView() {
     // A new explicit request (including re-entering the same URL) uses src.
     const target = lastNativeNavigationKey.current === loadKey ? nativeUrlRef.current || src : src;
     lastNativeNavigationKey.current = loadKey;
-    void window.electronAPI.invoke("browser:open", target).then((result) => {
+    // The size travels with the request, so a page that is already loaded
+    // appears at the right size instead of flashing at its previous one.
+    const bounds = measureNativeBounds();
+    void (bounds ? window.electronAPI.invoke("browser:open", target, bounds) : window.electronAPI.invoke("browser:open", target)).then((result) => {
       if (cancelled) return;
       if (result?.external) setExternalHandoff({ url: src, reason: "oauth" });
       if (result?.ok === false) setNavigationError(result.error || "Page could not load. Try again.");
     }).catch(() => { if (!cancelled) setNavigationError("Browser could not connect. Try again."); });
     return () => { cancelled = true; };
-  }, [overlayOpen, browserPanelOpen, externalHandoff?.url, isNativeBrowser, scheduleNativeBoundsSync, src, loadKey]);
+  }, [overlayOpen, browserPanelOpen, externalHandoff?.url, isNativeBrowser, scheduleNativeBoundsSync, measureNativeBounds, src, loadKey]);
 
   // The native view hides its own failed page. Repeating that asynchronously
   // from an old error event can hide a newer page that has already loaded.
@@ -517,13 +522,14 @@ export function BrowserView() {
         </MicroButton>
         <MicroButton
           interaction="rotate"
-          onClick={reload}
+          onClick={isNativeBrowser && nativeState.loading ? () => { void window.electronAPI?.invoke("browser:stop"); } : reload}
           className="workspace-icon-button flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 hover:text-white disabled:opacity-40"
           disabled={!src}
-          title="Reload"
+          title={isNativeBrowser && nativeState.loading ? "Stop loading" : "Reload"}
+          aria-label={isNativeBrowser && nativeState.loading ? "Stop loading" : "Reload"}
         >
           {isNativeBrowser && nativeState.loading ? (
-            <Codicon name="loading" size={14} className="codicon-modifier-spin" />
+            <Codicon name="close" size={14} />
           ) : (
             <Codicon name="refresh" size={14} />
           )}

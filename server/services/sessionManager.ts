@@ -11,6 +11,7 @@ import { generateSessionTitle, fallbackSessionTitleFromHistory } from "./titleGe
 import { assertLocalChatWritable, localChatBlocked } from "./localChatFence";
 
 import { recordAgentOutput, resetAgentScreen } from "./agentChatControl";
+import { recordEvent } from "./sessionRecorder";
 
 const execAsync = promisify(execCb);
 
@@ -692,6 +693,7 @@ export async function createSession(params: {
   // PTY exit handler — detect when Claude goes offline
   ptyProcess.onExit(({ exitCode, signal }) => {
     log(`[session] PTY exited for ${sessionId} (code=${exitCode}, signal=${signal})`);
+    recordEvent(sessionId, "exited", { status: String(exitCode ?? signal ?? "") });
     session.status = "disconnected";
     session.pty = null;
 

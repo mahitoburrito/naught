@@ -6,6 +6,8 @@ import { openNewAgentDialog, newAgentShortcutLabel, focusPickerShortcutLabel } f
 import { ProbeLogo } from "./ProbeLogo";
 import { Codicon } from "./Codicon";
 import { WorkspaceRail } from "./WorkspaceRail";
+import { AgentIcon, getAgentAccentColor } from "./AgentIcon";
+import { useMultiplayerUI } from "./MultiplayerCanvas";
 
 const statusLabel: Record<AgentStatus, string> = {
   creating: "Starting", running: "Working", tool_calling: "Working",
@@ -19,8 +21,22 @@ function titleFor({ session, node }: Entry) {
   return session.customName?.trim() || session.ticketTitle?.trim() ||
     (label && label !== session.agentName && label !== session.agentId ? label : "") || `New ${session.agentName || "agent"} chat`;
 }
+const isBusy = (status: AgentStatus) => status === "running" || status === "tool_calling" || status === "creating";
+const needsYou = (status: AgentStatus) => status === "waiting_input" || status === "error";
+/** Short age for a row: now, 6m, 2h, 3d. */
+export function shortAge(at: number, now = Date.now()) {
+  if (!at) return "";
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
+  if (seconds < 60) return "now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
 function activityAt({ session }: Entry) { return session.lastActivityAt || Date.parse(session.createdAt) || 0; }
 function projectFor({ session }: Entry) { return session.originalCwd || session.cwd || "Other"; }
+function projectName(entry: Entry) { const path = projectFor(entry); return path.split("/").filter(Boolean).at(-1) || path; }
 
 export function SessionListPanel() {
   const store = useStore();
@@ -74,7 +90,20 @@ export function SessionListPanel() {
     const pinned = filtered.filter(entry => pinnedSessionIds.includes(entry.nodeId));
     const recent = filtered.filter(entry => !pinnedSessionIds.includes(entry.nodeId));
     const result: Group[] = pinned.length ? [{ key: "chat-pinned", name: "Pinned", entries: pinned }] : [];
-    if (sessionListGrouping === "recent") result.push({ key: "chat-recent", name: query ? "Results" : "Recents", entries: recent });
+    if (sessionListGrouping === "status" && !query) {
+      // What needs a person comes first, then what is moving, then what just
+      // finished and has not been read. Everything else is history.
+      const unreadDone = (entry: Entry) => (lastDone[entry.nodeId] || 0) > (sessionReadAt[entry.nodeId] || 0);
+      const blocked = recent.filter(entry => needsYou(entry.session.status));
+      const working = recent.filter(entry => isBusy(entry.session.status));
+      const done = recent.filter(entry => !needsYou(entry.session.status) && !isBusy(entry.session.status) && unreadDone(entry));
+      const rest = recent.filter(entry => !needsYou(entry.session.status) && !isBusy(entry.session.status) && !unreadDone(entry));
+      if (blocked.length) result.push({ key: "chat-blocked", name: "Needs you", entries: blocked });
+      if (working.length) result.push({ key: "chat-working", name: "Working", entries: working });
+      if (done.length) result.push({ key: "chat-done", name: "Done", entries: done });
+      result.push({ key: "chat-recent", name: "Recents", entries: rest });
+    }
+    else if (sessionListGrouping !== "project") result.push({ key: "chat-recent", name: query ? "Results" : "Recents", entries: recent });
     else {
       const projects = new Map<string, Group>();
       for (const entry of recent) {
@@ -85,7 +114,7 @@ export function SessionListPanel() {
       result.push(...projects.values());
     }
     return result;
-  }, [filtered, pinnedSessionIds, sessionListGrouping, query]);
+  }, [filtered, pinnedSessionIds, sessionListGrouping, query, lastDone, sessionReadAt]);
   let budget = visibleCount;
   const visibleGroups = groups.map(group => {
     const collapsed = !query && collapsedSessionGroups.includes(group.key);
@@ -139,11 +168,10 @@ export function SessionListPanel() {
     // A pinned chat returns to Focus by design, so taking it out unpins it.
     if (pinnedSessionIds.includes(nodeId)) togglePinnedSession(nodeId);
     store.removeFocusedSession(nodeId);
-    if (inFocus && store.focusedSessionIds.length <= 1) store.setViewMode("canvas");
   };
   const openMenu = (nodeId: string | null, button: HTMLButtonElement) => {
     const rect = button.getBoundingClientRect();
-    setMenu({ nodeId, left: Math.max(8, Math.min(rect.right - 200, window.innerWidth - 208)), top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 230)) });
+    setMenu({ nodeId, left: Math.max(8, Math.min(rect.right - 200, window.innerWidth - 208)), top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 310)) });
   };
   const rename = async (entry: Entry) => {
     const clean = name.trim(); if (!clean || saving) return;
@@ -182,10 +210,19 @@ export function SessionListPanel() {
             const isPinned = pinnedSessionIds.includes(nodeId);
             // A chat is "in Focus" when it has a pane there, whichever view is showing.
             const isOpen = store.focusedSessionIds.includes(nodeId);
-            return <div key={nodeId} className="chat-list-item" data-selected={selectedNodeId === nodeId} data-editing={renaming === nodeId} data-open={isOpen} data-pinned={isPinned}>
+            const detail = attention ? (session.status === "error" ? "Error" : "Waiting for you") : busy ? (session.status === "creating" ? "Starting" : session.currentTool ? `Using ${session.currentTool}` : "Working") : unread ? "Finished" : "";
+            return <div key={nodeId} className="chat-list-item" data-selected={selectedNodeId === nodeId} data-editing={renaming === nodeId} data-open={isOpen} data-pinned={isPinned} data-state={attention ? "attention" : busy ? "busy" : unread ? "done" : "idle"}>
               {renaming === nodeId ? <form className="chat-list-rename" onSubmit={event => { event.preventDefault(); void rename(entry); }}><input autoFocus aria-label="Chat title" maxLength={120} value={name} disabled={saving} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /><button type="submit" aria-label="Save title" disabled={saving || !name.trim()}><Codicon name="check" size={15} /></button><button type="button" aria-label="Cancel rename" disabled={saving} onClick={() => { setRenaming(null); setError(""); }}><Codicon name="close" size={14} /></button>{error && <p role="alert">{error}</p>}</form> : <>
-                <button type="button" className="chat-list-row" aria-label={`${title} ${statusLabel[session.status]}`} aria-current={selectedNodeId === nodeId ? "page" : undefined} aria-pressed={selectionMode ? selectedIds.has(nodeId) : undefined} title={`${title}\n${session.agentName} · ${projectFor(entry)} · ${statusLabel[session.status]}`} onClick={() => openChat(nodeId)} onDoubleClick={() => { if (!selectionMode) { setRenaming(nodeId); setName(title); } }}><span className="chat-list-title">{title}</span>{isOpen && <span className="chat-list-open-mark" title="In Focus" aria-hidden="true" />}</button>
+                <button type="button" className="chat-list-row" aria-label={`${title} ${statusLabel[session.status]}`} aria-current={selectedNodeId === nodeId ? "page" : undefined} aria-pressed={selectionMode ? selectedIds.has(nodeId) : undefined} title={`${title}\n${session.agentName} · ${projectFor(entry)} · ${statusLabel[session.status]}`} onClick={() => openChat(nodeId)} onDoubleClick={() => { if (!selectionMode) { setRenaming(nodeId); setName(title); } }}>
+                  <span className="chat-list-icon" aria-hidden="true"><AgentIcon agentId={session.agentId} iconId={(entry.node?.data?.icon as string) || session.agentId} className="h-[13px] w-[13px]" style={{ color: getAgentAccentColor(session.agentId, session.customColor || session.color) }} /></span>
+                  <span className="chat-list-text">
+                    <span className="chat-list-title">{title}</span>
+                    <span className="chat-list-meta" aria-hidden="true"><span>{projectName(entry)}</span>{detail && <em data-tone={attention ? (session.status === "error" ? "error" : "attention") : busy ? "busy" : "done"}>{detail}</em>}</span>
+                  </span>
+                  {isOpen && <span className="chat-list-open-mark" title="In Focus" aria-hidden="true" />}
+                </button>
                 {selectionMode ? <input type="checkbox" checked={selectedIds.has(nodeId)} onChange={() => toggleSelected(nodeId)} aria-label={`Select ${title}`} /> : <>
+                  <time className="chat-list-time" aria-hidden="true">{shortAge(activityAt(entry))}</time>
                   {busy ? <span className="chat-list-working" role="status" aria-label="Working"><Codicon name="loading" size={12} /></span> : attention ? <span className="chat-list-attention" title={statusLabel[session.status]} aria-label={statusLabel[session.status]}><Codicon name="circle-outline" size={11} /></span> : unread ? <span className="chat-list-unread" aria-label="Unread reply" title="Unread reply" /> : null}
                   <button type="button" className="chat-list-quick" aria-label={isOpen ? `Remove ${title} from Focus` : `Add ${title} to Focus`} title={isOpen ? "Remove from Focus" : "Add to Focus"} aria-pressed={isOpen}
                     onClick={() => { if (isOpen) removeFromFocus(nodeId); else openChat(nodeId, true); }}><Codicon name={isOpen ? "close" : "add"} size={14} /></button>
@@ -209,9 +246,12 @@ export function SessionListPanel() {
         {store.focusedSessionIds.includes(menuEntry.nodeId)
           ? <button role="menuitem" type="button" onClick={() => { removeFromFocus(menuEntry.nodeId); setMenu(null); }}><Codicon name="close" size={14} />Remove from Focus</button>
           : <button role="menuitem" type="button" onClick={() => { openChat(menuEntry.nodeId, true); setMenu(null); }}><Codicon name="split-horizontal" size={14} />Add to Focus</button>}
+        <button role="menuitem" type="button" onClick={() => { useMultiplayerUI.getState().share({ id: menuEntry.session.sessionId, name: titleFor(menuEntry), local: true }); setMenu(null); }}><Codicon name="send" size={14} />Share with a teammate…</button>
+        <button role="menuitem" type="button" onClick={() => { useMultiplayerUI.getState().sendInto({ id: menuEntry.session.sessionId, name: titleFor(menuEntry) }); setMenu(null); }}><Codicon name="comment-discussion" size={14} />Add to a shared chat…</button>
         <button role="menuitem" type="button" onClick={() => { navigator.clipboard.writeText(menuEntry.session.sessionId).then(() => setNotice("Chat ID copied"), () => setNotice("Could not copy the chat ID")); setMenu(null); }}><Codicon name="copy" size={14} />Copy chat ID</button>
         <button role="menuitem" type="button" onClick={() => { store.requestDeleteSessions([menuEntry.nodeId]); setMenu(null); }}><Codicon name="trash" size={14} />Delete chat…</button>
       </> : <>
+        <button role="menuitemradio" aria-checked={sessionListGrouping === "status"} type="button" onClick={() => { setSessionListGrouping("status"); setMenu(null); }}><Codicon name="pulse" size={14} />Group by status</button>
         <button role="menuitemradio" aria-checked={sessionListGrouping === "recent"} type="button" onClick={() => { setSessionListGrouping("recent"); setMenu(null); }}><Codicon name="history" size={14} />Recent chats</button>
         <button role="menuitemradio" aria-checked={sessionListGrouping === "project"} type="button" onClick={() => { setSessionListGrouping("project"); setMenu(null); }}><Codicon name="folder" size={14} />Group by project</button>
         <button role="menuitem" type="button" onClick={() => { setSelectingForFocus(false); setSelectionMode(true); setMenu(null); }}><Codicon name="checklist" size={14} />Select chats</button>

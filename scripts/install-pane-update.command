@@ -10,7 +10,8 @@
 set -e
 
 ROOT="${0:A:h:h}"
-NEW="$ROOT/release-polish/mac-arm64/Pane.app/Contents/Resources/app.asar"
+NEW="$ROOT/release-rex/mac-arm64/Pane.app/Contents/Resources/app.asar"
+[ -f "$NEW" ] || NEW="$ROOT/release-polish/mac-arm64/Pane.app/Contents/Resources/app.asar"
 APP="/Applications/Pane.app"
 LIVE="$APP/Contents/Resources/app.asar"
 BACKUP="$APP/Contents/Resources/app.asar.before-$(date +%Y%m%d-%H%M%S)"
