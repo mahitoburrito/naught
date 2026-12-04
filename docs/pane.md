@@ -58,7 +58,7 @@ npm run test:chat-api
 npm run test:browser
 npm run build:electron && node scripts/test-session-recorder.cjs
 ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron scripts/test-recording-route.cjs
-node --test scripts/test-local-gateway-restart.mjs scripts/test-multiplayer-chat.mjs
+node --test scripts/test-local-gateway-restart.mjs scripts/test-multiplayer-chat.mjs scripts/test-add-to-shared-chat.mjs
 ```
 
 `npm run test:browser` clicks and types in a real window. macOS drops those behind a lock screen, so on a locked Mac run it with `PANE_TEST_SKIP_INPUT=1`.
