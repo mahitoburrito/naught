@@ -23,7 +23,7 @@ beforeEach(() => {
       ["done", chat("done", "Write the tests", now - 300_000)],
     ]),
     nodes: [], viewMode: "focus", sidebarOpen: false, sessionListOpen: true, selectedNodeId: null, focusedSessionIds: [], pinnedSessionIds: [],
-    sessionListGrouping: "status", collapsedSessionGroups: [], sessionReadAt: {}, statusFilter: "all", deleteSelection: [], canvasPanelOpen: false, sidePanelTab: "canvas",
+    sessionListGrouping: "status", collapsedSessionGroups: [], sessionReadAt: {}, statusFilter: "all", deleteSelection: [], canvasPanelOpen: false, sidePanelTab: "canvas", canvasPanelWide: true,
     agentActivityEvents: [{ id: "e1", nodeId: "done", sessionId: "session-done", title: "Write the tests", body: "done", status: "idle", color: "#fff", createdAt: now - 1000 }],
   });
   useMultiplayerUI.setState({ shareTarget: null, sendSource: null, open: false });
@@ -77,10 +77,18 @@ describe("side panel", () => {
     render(<SidePanel><div>canvas map</div></SidePanel>);
     expect(screen.queryByRole("complementary")).toBeNull();
     act(() => useStore.getState().openSidePanel("canvas"));
+    // The canvas opens across the workspace; it can be shrunk to a strip and
+    // that choice is kept. The timeline is always a strip.
+    expect(screen.getByRole("complementary", { name: "Canvas" }).getAttribute("data-wide")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Shrink to the side" }));
+    expect(screen.getByRole("complementary", { name: "Canvas" }).getAttribute("data-wide")).toBe("false");
+    expect(JSON.parse(localStorage.getItem("openui-desktop-ui-state")!).canvasPanelWide).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Expand canvas" }));
     expect(screen.getByRole("complementary", { name: "Canvas" })).toBeTruthy();
     expect(screen.getByText("canvas map")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
-    expect(screen.getByRole("complementary", { name: "Timeline" })).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Timeline" }).getAttribute("data-wide")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Shrink to the side" })).toBeNull();
     expect(screen.queryByText("canvas map")).toBeNull();
     expect(await screen.findByText(/Nothing recorded yet/)).toBeTruthy();
     // A full view owns the window; the panel returns with the workspace.
@@ -93,7 +101,7 @@ describe("side panel", () => {
     expect(JSON.parse(localStorage.getItem("openui-desktop-ui-state")!).sidePanelTab).toBe("timeline");
   });
   it("resizes from the keyboard within its limits and leaves Escape to a text field", () => {
-    useStore.setState({ canvasPanelOpen: true, canvasPanelWidth: 460 });
+    useStore.setState({ canvasPanelOpen: true, canvasPanelWidth: 460, canvasPanelWide: false });
     render(<><input aria-label="draft" /><SidePanel><div>canvas map</div></SidePanel></>);
     const handle = screen.getByRole("separator", { name: "Resize side panel" });
     fireEvent.keyDown(handle, { key: "ArrowLeft" });

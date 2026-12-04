@@ -255,7 +255,7 @@ function SessionConversation({
     : "";
 
   return (
-    <section className="focus-chat-surface chat-conversation relative flex h-full min-h-0 flex-col overflow-hidden" data-empty={visibleMessages.length === 0 && !isAgentThinking}>
+    <section className="focus-chat-surface chat-conversation relative flex h-full min-h-0 flex-col overflow-hidden" data-agent={/claude/i.test(agentId) ? "claude" : /codex/i.test(agentId) ? "codex" : "other"} data-empty={visibleMessages.length === 0 && !isAgentThinking}>
       <div className="chat-history-region">
       <div ref={scrollRef} className="chat-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-8 sm:px-8" onScroll={() => {
         const scroll = scrollRef.current;

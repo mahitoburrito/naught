@@ -614,7 +614,7 @@ function AppContent() {
                 onPaneClick={onPaneClick}
                 nodeTypes={nodeTypes}
                 fitView
-                fitViewOptions={{ maxZoom: 1, padding: 0.25 }}
+                fitViewOptions={{ maxZoom: 1, minZoom: 0.5, padding: 0.2 }}
                 proOptions={{ hideAttribution: true }}
                 minZoom={0.3}
                 maxZoom={1.5}

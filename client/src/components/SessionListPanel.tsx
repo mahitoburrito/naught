@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { type Node } from "@xyflow/react";
 import { useStore, type AgentSession, type AgentStatus } from "../stores/useStore";
 import { openNewAgentDialog, newAgentShortcutLabel, focusPickerShortcutLabel } from "../utils/agentLauncher";
-import { ProbeLogo } from "./ProbeLogo";
 import { Codicon } from "./Codicon";
 import { WorkspaceRail } from "./WorkspaceRail";
 import { AgentIcon, getAgentAccentColor } from "./AgentIcon";
@@ -188,11 +187,11 @@ export function SessionListPanel() {
   const menuEntry = menu?.nodeId ? allEntries.find(entry => entry.nodeId === menu.nodeId) : null;
 
   return <>
-    {inFocus && <div className="focus-corner-brand titlebar-drag" aria-hidden="true"><ProbeLogo /></div>}
     <WorkspaceRail addChats={() => { setFocusOpen(true); setQuery(""); setSelectingForFocus(true); setSelectionMode(true); setSelectedIds(new Set(store.focusedSessionIds.filter(id => sessions.has(id)))); }} chatsOpen={showPanel} triggerRef={triggerRef} toggleChats={() => inFocus ? setFocusOpen(open => !open) : setSessionListOpen(!sessionListOpen)} searchChats={() => { if (inFocus) setFocusOpen(true); else setSessionListOpen(true); setSearchRequested(true); }} />
     {showPanel && <aside ref={panelRef} id="workspace-sessions" aria-label="Chats" className={`chat-list-panel ${inFocus ? "chat-list-panel-focus" : ""}`}>
       <header className="chat-list-header"><span>{selectionMode ? `${selectedIds.size} selected` : "Chats"}</span><div>
         {!selectionMode && <button type="button" aria-label="Chat list options" onClick={event => openMenu(null, event.currentTarget)}><Codicon name="ellipsis" size={17} /></button>}
+        {!selectionMode && <button type="button" aria-label="Collapse sidebar" title="Hide chats (⌘B)" onClick={() => { closePanel(); triggerRef.current?.focus(); }}><Codicon name="layout-sidebar-left-off" size={15} /></button>}
       </div></header>
       {!selectionMode && <button type="button" className="chat-list-new" onClick={() => { closePanel(); openNewAgentDialog(); }}><Codicon name="edit" size={14} /><span>New chat</span><kbd>{newAgentShortcutLabel()}</kbd></button>}
       {!selectionMode && <button type="button" className="chat-list-new" onClick={() => store.setFocusPickerOpen(true)}><Codicon name="split-horizontal" size={14} /><span>Add to Focus</span><kbd>{focusPickerShortcutLabel()}</kbd></button>}

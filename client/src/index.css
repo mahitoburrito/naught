@@ -1374,3 +1374,49 @@ button.timeline-row:focus-visible { outline:2px solid var(--link); outline-offse
 .timeline-detail { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:12px; line-height:1.45; color:var(--ink-soft); overflow-wrap:anywhere; }
 .timeline-title { align-items:center; }
 .timeline-chat :is(svg, .codicon) { flex-shrink:0; font-size:11px !important; line-height:1; }
+
+/* ==== Tidy rail: brand at the foot, nothing repeated from the chat list ==== */
+.focus-corner-brand { display:none; }
+.workspace-rail { gap:6px; }
+.workspace-rail-bottom { gap:6px; align-items:center; }
+.workspace-rail-brand { display:grid; place-items:center; width:36px; height:30px; margin-top:6px; padding-top:8px; border-top:1px solid var(--line-soft); color:var(--ink-muted); }
+.workspace-rail-brand .probe-logo { width:20px; height:17px; opacity:.85; }
+.chat-list-header > div { gap:0; }
+
+/* ---- Pane header says what the agent is doing ---- */
+.focus-pane-state { flex-shrink:0; max-width:40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--ink-muted); }
+.focus-pane-state[data-tone="attention"] { color:var(--accent-orange); }
+.focus-pane-state[data-tone="error"] { color:var(--error); }
+.focus-pane-state[data-tone="off"] { opacity:.7; }
+
+/* ---- Work shown as it happens ---- */
+.chat-work-live[data-with-steps="true"] { padding-top:2px; }
+.chat-current-step { display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink-muted); }
+.chat-current-step::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; opacity:.7; }
+@media (prefers-reduced-motion:no-preference) { .chat-current-step::before { animation:chat-step-pulse 1.2s ease-in-out infinite; } }
+@keyframes chat-step-pulse { 50% { opacity:.2; } }
+
+/* ==== Claude chats read like Claude: warm paper tones, serif replies, a quiet
+   grey bubble for what you said, clay accent. Codex keeps the cool blue look. */
+.focus-session-pane[data-agent="claude"] { --focus-charcoal:#262624; --focus-charcoal-raised:#30302e; --app-chat:#262624; --app-composer:#30302e; --claude-clay:#d97757; --claude-line:#3d3d3a; background:#262624; }
+[data-theme="light"] .focus-session-pane[data-agent="claude"] { --focus-charcoal:#faf9f5; --focus-charcoal-raised:#fff; --app-chat:#faf9f5; --app-composer:#fff; --claude-line:#e3e0d6; background:#faf9f5; }
+.chat-conversation[data-agent="claude"] { --claude-clay:#d97757; --link:#d97757; background:var(--app-chat, #262624); }
+.chat-conversation[data-agent="claude"] .chat-user-bubble,
+.focus-glass-stage .chat-conversation[data-agent="claude"] .chat-user-bubble { background:#141413; color:#f0eee6; border-radius:12px; padding:10px 14px; }
+[data-theme="light"] .chat-conversation[data-agent="claude"] .chat-user-bubble,
+[data-theme="light"] .focus-glass-stage .chat-conversation[data-agent="claude"] .chat-user-bubble { background:#f0eee6; color:#141413; }
+.chat-conversation[data-agent="claude"] .chat-turn-answer .chat-message-markdown,
+.chat-conversation[data-agent="claude"] .chat-work-live .chat-message-markdown { font-family:"Tiempos Text", "Iowan Old Style", "Palatino Linotype", ui-serif, Georgia, serif; font-size:calc(var(--chat-text-size, 14px) + 1.5px); line-height:1.7; letter-spacing:0; color:#f0eee6; }
+[data-theme="light"] .chat-conversation[data-agent="claude"] .chat-turn-answer .chat-message-markdown,
+[data-theme="light"] .chat-conversation[data-agent="claude"] .chat-work-live .chat-message-markdown { color:#1f1e1d; }
+.chat-conversation[data-agent="claude"] .chat-message-markdown :is(code, pre) { font-family:ui-monospace, "SF Mono", Menlo, monospace; }
+.chat-conversation[data-agent="claude"] .chat-composer,
+.focus-glass-stage .chat-conversation[data-agent="claude"] .chat-composer { background:var(--app-composer, #30302e); border:1px solid var(--claude-line, #3d3d3a); border-radius:16px; box-shadow:0 4px 18px #00000026; }
+.chat-conversation[data-agent="claude"] .chat-composer:focus-within,
+.focus-glass-stage .chat-conversation[data-agent="claude"] .chat-composer:focus-within { border-color:color-mix(in srgb, var(--claude-clay) 55%, var(--claude-line, #3d3d3a)); }
+[data-theme="light"] .focus-glass-stage .chat-conversation[data-agent="claude"] .chat-composer { border-color:#e3e0d6; box-shadow:0 4px 18px #0000000f; }
+.chat-conversation[data-agent="claude"] .chat-send:not(:disabled) { background:var(--claude-clay); color:#fff; }
+.chat-conversation[data-agent="claude"] .chat-send { border-radius:9px; }
+.chat-conversation[data-agent="claude"] .chat-work-trigger { border-bottom-color:var(--claude-line, #3d3d3a); }
+.chat-conversation[data-agent="claude"] .chat-current-step { color:var(--claude-clay); }
+.chat-conversation[data-agent="claude"] :is(button, textarea, input):focus-visible { outline-color:color-mix(in srgb, var(--claude-clay) 80%, transparent); }

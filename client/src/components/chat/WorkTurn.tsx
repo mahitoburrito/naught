@@ -50,7 +50,9 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
   const metadata = turn.messages.find(m => m.turn)?.turn || turn.user?.turn;
   const running = active && metadata?.status !== "complete" && metadata?.status !== "interrupted";
   const { work, answers } = workParts(turn.messages, running);
-  const [expanded, setExpanded] = useState(false);
+  // Until someone chooses, the steps show while the agent works and stay open
+  // when something failed, so what is happening is never behind a click.
+  const [choice, setChoice] = useState<boolean | null>(null);
   const [now, setNow] = useState(Date.now);
   const detailsId = useId();
   useEffect(() => {
@@ -66,6 +68,7 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
     : stopped ? `Stopped${duration !== undefined ? ` after ${elapsedLabel(duration)}` : ""}`
     : duration !== undefined ? `Worked for ${elapsedLabel(duration)}` : "Work details";
   const failures = work.filter(m => m.toolStatus === "error").length;
+  const expanded = work.length > 0 && (choice ?? (running || failures > 0));
   const latest = work[work.length - 1];
   const latestComment = [...work].reverse().find(m => m.role === "assistant" && m.text);
   const date = turn.user?.timestamp;
@@ -74,7 +77,7 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
     {turn.user && renderMessage(turn.user)}
     {(work.length > 0 || running || duration !== undefined || stopped) && <section className="chat-work" aria-label="Agent work">
       <button type="button" className="chat-work-trigger" disabled={!work.length} aria-expanded={expanded} aria-controls={detailsId}
-        onClick={() => { onInspect(); setExpanded(value => !value); }}>
+        onClick={() => { onInspect(); setChoice(!expanded); }}>
         <span>{label}</span>
         {work.length > 0 && <Codicon name={expanded ? "chevron-down" : "chevron-right"} size={12} />}
         {failures > 0 && <span className="chat-activity-error">{failures} failed</span>}
@@ -85,8 +88,8 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
             : <HighlightedMarkdown text={message.text || ""} className="chat-message-markdown" onOpenLink={onOpenLink} />}
         </div>)}
       </div>
-      {running && !expanded && <div className="chat-work-live" role="status">
-        {latestComment && <HighlightedMarkdown text={latestComment.text || ""} className="chat-message-markdown" onOpenLink={onOpenLink} />}
+      {running && <div className="chat-work-live" role="status" data-with-steps={expanded}>
+        {!expanded && latestComment && <HighlightedMarkdown text={latestComment.text || ""} className="chat-message-markdown" onOpenLink={onOpenLink} />}
         <span className="chat-current-step">{latest?.role === "tool" ? latest.toolSummary || friendlyToolName(latest.toolName) : latestComment ? "Working…" : "Waiting for the agent…"}</span>
       </div>}
     </section>}

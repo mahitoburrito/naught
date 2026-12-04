@@ -17,7 +17,10 @@ export function SidePanel({ children }: { children: ReactNode }) {
   const tab = useStore(state => state.sidePanelTab);
   const width = useStore(state => state.canvasPanelWidth);
   const viewMode = useStore(state => state.viewMode);
-  const [wide, setWide] = useState(false);
+  // The canvas is a map and wants room; the timeline is a list and stays a strip.
+  const canvasWide = useStore(state => state.canvasPanelWide);
+  const wide = tab === "canvas" && canvasWide;
+  const setWide = (next: boolean | ((value: boolean) => boolean)) => useStore.getState().setCanvasPanelWide(typeof next === "function" ? next(useStore.getState().canvasPanelWide) : next);
   const [dragging, setDragging] = useState(false);
   const panel = useRef<HTMLElement>(null);
 
@@ -62,13 +65,13 @@ export function SidePanel({ children }: { children: ReactNode }) {
   if (!open || viewMode !== "focus") return null;
 
   return <aside ref={panel} className="side-panel" data-wide={wide} data-dragging={dragging} data-tab={tab} aria-label={tab === "canvas" ? "Canvas" : "Timeline"} style={wide ? undefined : { width }}>
-    <div className="side-panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize side panel" aria-valuemin={MIN_CANVAS_PANEL_WIDTH} aria-valuemax={MAX_CANVAS_PANEL_WIDTH} aria-valuenow={width} tabIndex={wide ? -1 : 0} onPointerDown={startResize} onKeyDown={resizeWithKeys} onDoubleClick={() => setWide(value => !value)} />
+    <div className="side-panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize side panel" aria-valuemin={MIN_CANVAS_PANEL_WIDTH} aria-valuemax={MAX_CANVAS_PANEL_WIDTH} aria-valuenow={width} tabIndex={wide ? -1 : 0} onPointerDown={startResize} onKeyDown={resizeWithKeys} onDoubleClick={() => { if (tab === "canvas") setWide(value => !value); }} />
     <header className="side-panel-header">
       <div className="side-panel-tabs" role="tablist" aria-label="Side panel">
         {tabs.map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => useStore.getState().openSidePanel(id)}><Icon size={14} strokeWidth={1.7} />{label}</button>)}
       </div>
       <div className="side-panel-actions">
-        <button type="button" aria-label={wide ? "Shrink panel" : "Expand panel"} title={wide ? "Shrink" : "Expand"} aria-pressed={wide} onClick={() => setWide(value => !value)}>{wide ? <Minimize2 size={14} strokeWidth={1.7} /> : <Maximize2 size={14} strokeWidth={1.7} />}</button>
+        {tab === "canvas" && <button type="button" aria-label={wide ? "Shrink to the side" : "Expand canvas"} title={wide ? "Shrink to the side" : "Expand"} aria-pressed={wide} onClick={() => setWide(value => !value)}>{wide ? <Minimize2 size={14} strokeWidth={1.7} /> : <Maximize2 size={14} strokeWidth={1.7} />}</button>}
         <button type="button" aria-label="Close side panel" title={`Close (${sidePanelShortcutLabel()})`} onClick={close}><X size={15} strokeWidth={1.7} /></button>
       </div>
     </header>

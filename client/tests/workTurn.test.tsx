@@ -40,6 +40,25 @@ it("ticks only while working and uses the recorded duration when finished", () =
   act(() => { vi.advanceTimersByTime(10000); });
   expect(screen.getByRole("button", { name: "Worked for 1m 5s" })).toBeTruthy();
 });
+it("shows each step while the agent works, and keeps a failed step in view afterwards", () => {
+  const working = messages.slice(0, 3).map(m => ({ ...m, turn: { ...metadata, durationMs: undefined, status: "working" as const } }));
+  const { unmount } = render(<WorkTurn turn={conversationTurns(working)[0]} active onOpenLink={vi.fn()} onInspect={vi.fn()} renderMessage={renderMessage} />);
+  // No click needed: the steps are on screen with a line saying what is running.
+  const live = screen.getByRole("region", { name: "Agent work" });
+  expect(within(live).getByRole("button", { name: /^Working/ }).getAttribute("aria-expanded")).toBe("true");
+  expect(within(live).getByRole("button", { name: /Read/ })).toBeTruthy();
+  expect(within(live).getByRole("status")).toBeTruthy();
+  // Someone who folds it away keeps it folded.
+  fireEvent.click(within(live).getByRole("button", { name: /^Working/ }));
+  expect(within(live).getByRole("button", { name: /^Working/ }).getAttribute("aria-expanded")).toBe("false");
+  unmount();
+  const failed = messages.map(m => m.role === "tool" ? { ...m, toolStatus: "error" as const } : m);
+  render(<WorkTurn turn={conversationTurns(failed)[0]} active={false} onOpenLink={vi.fn()} onInspect={vi.fn()} renderMessage={renderMessage} />);
+  const done = screen.getByRole("region", { name: "Agent work" });
+  expect(within(done).getByText("1 failed")).toBeTruthy();
+  expect(within(done).getByRole("button", { name: /Worked for/ }).getAttribute("aria-expanded")).toBe("true");
+  expect(within(done).getByRole("button", { name: /Read/ })).toBeTruthy();
+});
 it("keeps old transcripts readable without inventing a duration", () => {
   const old = messages.map(({ turn, phase, ...message }) => message);
   const parts = workParts(old.slice(1), false);

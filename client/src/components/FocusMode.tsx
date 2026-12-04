@@ -173,6 +173,9 @@ export function FocusMode() {
     const title = info.customName || info.agentName;
     const paneView = hasChat(info.agentId) ? workspaceViews[entry.nodeId] || "chat" : "terminal";
     if (paneView !== "chat") terminalVisited.current.add(entry.nodeId);
+    // In words, not only a dot: what this agent is doing right now.
+    const paneState = info.status === "waiting_input" ? "Waiting for you" : info.status === "error" ? "Error" : info.status === "disconnected" ? "Offline"
+      : info.status === "creating" ? "Starting" : info.status === "running" || info.status === "tool_calling" ? (info.currentTool ? `Using ${info.currentTool}` : "Working") : "";
 
     const terminal = (
       <div className="relative h-full min-h-0 overflow-hidden bg-[var(--focus-charcoal)]">
@@ -232,6 +235,7 @@ export function FocusMode() {
         className="focus-session-pane flex h-full min-h-0 min-w-0 flex-col bg-[var(--focus-charcoal)]"
         style={focusLayout === "grid" ? { gridColumn: `span ${grid.spans[index]}` } : undefined}
         data-active={activePane === entry.nodeId}
+        data-agent={/claude/i.test(info.agentId) ? "claude" : /codex/i.test(info.agentId) ? "codex" : "other"}
         data-attention={info.status === "waiting_input" || info.status === "error" ? info.status : undefined}
         data-busy={info.status === "running" || info.status === "tool_calling" || info.status === "creating" ? "true" : undefined}
         aria-label={`${title} focus pane`}
@@ -246,6 +250,7 @@ export function FocusMode() {
             />
           </span>
           <strong title={title} className="pane-heading min-w-0 flex-1 truncate text-[11px] text-zinc-300">{title}</strong>
+          {paneState && <span className="focus-pane-state" aria-hidden="true" data-tone={info.status === "waiting_input" ? "attention" : info.status === "error" ? "error" : info.status === "disconnected" ? "off" : "busy"}>{paneState}</span>}
           <span className="focus-pane-status" role="status" aria-label={status.label} title={status.label} style={{ backgroundColor: status.color }} />
           <button type="button" className="focus-pane-pin titlebar-no-drag" aria-label={`${pinnedSessionIds.includes(entry.nodeId) ? "Unpin" : "Pin"} ${title}`} aria-pressed={pinnedSessionIds.includes(entry.nodeId)} title={pinnedSessionIds.includes(entry.nodeId) ? "Unpin chat" : "Pin chat in Focus"} onClick={() => togglePinnedSession(entry.nodeId)}><Codicon name="pin" size={12} /></button>
           <details className="pane-workspace-menu titlebar-no-drag" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.stopPropagation(); } }}>

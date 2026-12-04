@@ -1,16 +1,18 @@
 import { FocusLayoutTools } from "./FocusLayoutTools";
-import { agentWorkingDirectory, focusPickerShortcutLabel } from "../utils/agentLauncher";
+import { agentWorkingDirectory } from "../utils/agentLauncher";
 import type { RefObject } from "react";
-import { Code2, Bell, Globe, History, LayoutGrid, LineChart, MessagesSquare, Plus, Search, Users } from "lucide-react";
-import { sidePanelShortcutLabel } from "./SidePanel";
+import { Code2, Globe, History, LayoutGrid, LineChart, PanelLeft, Users } from "lucide-react";
 import { useStore } from "../stores/useStore";
 import { useMultiplayerUI } from "./MultiplayerCanvas";
+import { sidePanelShortcutLabel } from "./SidePanel";
+import { ProbeLogo } from "./ProbeLogo";
 
-/** Stable destinations beside both the canvas and the conversation. */
-export function WorkspaceRail({ chatsOpen, toggleChats, searchChats, addChats, triggerRef }: {
+/** The few places that are not a chat. Search, new chat and Add to Focus live
+ *  in the chat list itself, so they are not repeated here. */
+export function WorkspaceRail({ chatsOpen, toggleChats, addChats, triggerRef }: {
   chatsOpen: boolean;
   toggleChats: () => void;
-  searchChats: () => void;
+  searchChats?: () => void;
   addChats: () => void;
   triggerRef: RefObject<HTMLButtonElement>;
 }) {
@@ -26,21 +28,20 @@ export function WorkspaceRail({ chatsOpen, toggleChats, searchChats, addChats, t
     if (store.viewMode !== "focus") store.setViewMode("focus");
     store.openSidePanel(tab);
   };
-  const unread = store.agentActivityEvents.some(event => event.createdAt > store.activityLastSeenAt);
+  // Arranging only means something with two or more panes on screen.
+  const canArrange = store.viewMode === "focus" && store.focusedSessionIds.filter(id => store.sessions.has(id)).length > 1;
   return <nav className="workspace-rail titlebar-no-drag" aria-label="Workspace navigation">
-    <button ref={triggerRef} type="button" aria-label={chatsOpen ? "Hide chats" : "Show chats"} title={`Chats (⌘B)`} aria-expanded={chatsOpen} aria-controls="workspace-sessions" data-active={chatsOpen} onClick={toggleChats}><MessagesSquare size={19} strokeWidth={1.6} /></button>
-    <button type="button" aria-label="Find a chat" title="Search chats" onClick={searchChats}><Search size={18} strokeWidth={1.6} /></button>
-    <button type="button" aria-label="Add to Focus" title={`Add a chat or agent to Focus (${focusPickerShortcutLabel()})`} data-active={store.focusPickerOpen} onClick={() => store.setFocusPickerOpen(true)}><Plus size={19} strokeWidth={1.6} /></button>
-    {store.viewMode === "focus" && <FocusLayoutTools addChats={addChats} />}
+    <button ref={triggerRef} type="button" aria-label={chatsOpen ? "Hide chats" : "Show chats"} title={`${chatsOpen ? "Hide" : "Show"} chats (⌘B)`} aria-expanded={chatsOpen} aria-controls="workspace-sessions" data-active={chatsOpen} onClick={toggleChats}><PanelLeft size={18} strokeWidth={1.6} /></button>
+    {canArrange && <FocusLayoutTools addChats={addChats} />}
     <span className="workspace-rail-divider" />
-    <button type="button" aria-label="Canvas" title={`Canvas beside your chats (${sidePanelShortcutLabel()})`} aria-current={canvasOn ? "page" : undefined} aria-pressed={canvasOn} data-active={canvasOn} onClick={() => toggleSide("canvas")}><LayoutGrid size={18} strokeWidth={1.6} /></button>
+    <button type="button" aria-label="Canvas" title={`Canvas (${sidePanelShortcutLabel()})`} aria-current={canvasOn ? "page" : undefined} aria-pressed={canvasOn} data-active={canvasOn} onClick={() => toggleSide("canvas")}><LayoutGrid size={18} strokeWidth={1.6} /></button>
     <button type="button" aria-label="Timeline" title="Timeline · everything your agents did" aria-pressed={timelineOn} data-active={timelineOn} onClick={() => toggleSide("timeline")}><History size={18} strokeWidth={1.6} /></button>
-    <button type="button" aria-label="Web preview" title="Web preview" data-active={store.browserPanelOpen} onClick={() => store.setBrowserPanelOpen(!store.browserPanelOpen)}><Globe size={18} strokeWidth={1.6} /></button>
+    <button type="button" aria-label="Web preview" title="Browser" data-active={store.browserPanelOpen} onClick={() => store.setBrowserPanelOpen(!store.browserPanelOpen)}><Globe size={18} strokeWidth={1.6} /></button>
     <button type="button" aria-label="Code editor" title="Code editor · /editor" data-active={store.editorOpen} onClick={() => store.editorOpen ? store.setEditorOpen(false) : store.openEditor(agentWorkingDirectory())}><Code2 size={18} strokeWidth={1.6} /></button>
-    <button type="button" aria-label="Agent activity" title="Agent activity" data-active={store.activityCenterOpen} onClick={() => store.setActivityCenterOpen(!store.activityCenterOpen)}><Bell size={18} strokeWidth={1.6} />{unread && <span className="workspace-rail-dot" />}</button>
     <div className="workspace-rail-bottom">
       <button type="button" aria-label="Model training" title="Model training" aria-current={store.viewMode === "research" ? "page" : undefined} onClick={() => { store.setSidebarOpen(false); store.setViewMode(store.viewMode === "research" ? "focus" : "research"); }}><LineChart size={18} strokeWidth={1.6} /></button>
       <button type="button" aria-label="People & shared sessions" title="People & shared sessions" onClick={multiplayer.show}><Users size={18} strokeWidth={1.6} />{multiplayer.unread > 0 && <span className="workspace-rail-dot" />}</button>
+      <span className="workspace-rail-brand" aria-hidden="true"><ProbeLogo /></span>
     </div>
   </nav>;
 }

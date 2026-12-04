@@ -147,15 +147,25 @@ it("copies the stable chat ID only when asked", async () => {
   expect(copy).toHaveBeenCalledWith("b");
 });
 
-it("opens search from the rail and focuses it without changing the current chat", () => {
+it("collapses and reopens the sidebar; the rail holds only places, with search in the list", () => {
   localStorage.setItem("pane-focus-sidebar", "closed");
   useStore.setState({ viewMode: "focus", selectedNodeId: "a", focusedSessionIds: ["a"] });
   render(<SessionListPanel />);
   expect(screen.queryByRole("textbox", { name: "Search chats" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Find a chat" }));
-  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Search chats" }));
+  const rail = screen.getByRole("navigation", { name: "Workspace navigation" });
+  // Nothing the chat list already offers is repeated on the rail, and
+  // arranging panes only appears once there are two of them.
+  expect(within(rail).getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Show chats", "Canvas", "Timeline", "Web preview", "Code editor", "Model training", "People & shared sessions"]);
+  expect(rail.querySelector(".workspace-rail-bottom .workspace-rail-brand")).toBeTruthy();
+  fireEvent.click(within(rail).getByRole("button", { name: "Show chats" }));
+  expect(screen.getByRole("textbox", { name: "Search chats" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+  expect(screen.queryByRole("complementary", { name: "Chats" })).toBeNull();
+  expect(document.activeElement).toBe(within(rail).getByRole("button", { name: "Show chats" }));
   expect(useStore.getState().focusedSessionIds).toEqual(["a"]);
   expect(useStore.getState().selectedNodeId).toBe("a");
+  act(() => useStore.setState({ focusedSessionIds: ["a", "b"] }));
+  expect(within(rail).getByRole("button", { name: "Arrange chats" })).toBeTruthy();
 });
 
 it("opens Canvas beside the open chats from the rail, and closes it again", () => {

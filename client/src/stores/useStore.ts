@@ -238,6 +238,9 @@ interface AppState {
   setCanvasPanelOpen: (open: boolean) => void;
   canvasPanelWidth: number;
   setCanvasPanelWidth: (width: number) => void;
+  // The canvas opens across the whole workspace; it can be shrunk to a side strip.
+  canvasPanelWide: boolean;
+  setCanvasPanelWide: (wide: boolean) => void;
   // The side panel shows the canvas map or the recorded timeline of every agent.
   sidePanelTab: SidePanelTab;
   openSidePanel: (tab: SidePanelTab) => void;
@@ -338,6 +341,7 @@ function loadPersistedUIState(): Partial<AppState> {
         canvasPanelOpen: parsed.canvasPanelOpen === true,
         sidePanelTab: (parsed.sidePanelTab === "timeline" ? "timeline" : "canvas") as SidePanelTab,
         canvasPanelWidth: clampCanvasPanelWidth(parsed.canvasPanelWidth),
+        canvasPanelWide: parsed.canvasPanelWide !== false,
         sessionReadAt: parsed.sessionReadAt && typeof parsed.sessionReadAt === "object" ? Object.fromEntries(Object.entries(parsed.sessionReadAt).filter(([, at]) => typeof at === "number" && Number.isFinite(at))) as Record<string, number> : {},
         collapsedSessionGroups: Array.isArray(parsed.collapsedSessionGroups)
           ? parsed.collapsedSessionGroups.slice(0, 100)
@@ -585,6 +589,8 @@ export const useStore = create<AppState>((set) => ({
   setCanvasPanelOpen: (open) => set({ canvasPanelOpen: open }),
   canvasPanelWidth: clampCanvasPanelWidth(persisted.canvasPanelWidth),
   setCanvasPanelWidth: (width) => set({ canvasPanelWidth: clampCanvasPanelWidth(width) }),
+  canvasPanelWide: persisted.canvasPanelWide ?? true,
+  setCanvasPanelWide: (wide) => set({ canvasPanelWide: wide }),
   sidePanelTab: persisted.sidePanelTab ?? "canvas",
   openSidePanel: (tab) => set({ sidePanelTab: tab, canvasPanelOpen: true }),
   focusLayout: persisted.focusLayout ?? "grid",
@@ -785,6 +791,7 @@ useStore.subscribe((state) => {
         canvasPanelOpen: state.canvasPanelOpen,
         sidePanelTab: state.sidePanelTab,
         canvasPanelWidth: state.canvasPanelWidth,
+        canvasPanelWide: state.canvasPanelWide,
         sessionReadAt: state.sessionReadAt,
         collapsedSessionGroups: state.collapsedSessionGroups,
         focusedSessionIds: state.focusedSessionIds,
