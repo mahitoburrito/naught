@@ -53,6 +53,8 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
   // Until someone chooses, the steps show while the agent works and stay open
   // when something failed, so what is happening is never behind a click.
   const [choice, setChoice] = useState<boolean | null>(null);
+  // A long turn shows its latest steps, plus anything that failed; the rest is one click away.
+  const [showAll, setShowAll] = useState(false);
   const [now, setNow] = useState(Date.now);
   const detailsId = useId();
   useEffect(() => {
@@ -70,6 +72,9 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
   const failures = work.filter(m => m.toolStatus === "error").length;
   const expanded = work.length > 0 && (choice ?? (running || failures > 0));
   const latest = work[work.length - 1];
+  const RECENT = 6;
+  const shown = showAll || work.length <= RECENT + 2 ? work : work.filter((message, index) => index >= work.length - RECENT || message.toolStatus === "error");
+  const hiddenCount = work.length - shown.length;
   const latestComment = [...work].reverse().find(m => m.role === "assistant" && m.text);
   const date = turn.user?.timestamp;
   return <div className="chat-turn" data-chat-turn={turn.id}>
@@ -83,8 +88,9 @@ export function WorkTurn({ turn, active, showDate, onOpenLink, onInspect, render
         {failures > 0 && <span className="chat-activity-error">{failures} failed</span>}
       </button>
       <div id={detailsId} className="chat-work-details" hidden={!expanded}>
-        {work.map(message => <div key={message.id} className="chat-work-step">
-          {message.role === "tool" ? <ToolCallCard message={message} onOpenLink={onOpenLink} onInspect={onInspect} />
+        {hiddenCount > 0 && <button type="button" className="chat-work-earlier" onClick={() => setShowAll(true)}>Show {hiddenCount} earlier step{hiddenCount === 1 ? "" : "s"}</button>}
+        {shown.map(message => <div key={message.id} className="chat-work-step" data-kind={message.role === "tool" ? "tool" : "note"}>
+          {message.role === "tool" ? <ToolCallCard message={message} live={running} onOpenLink={onOpenLink} onInspect={onInspect} />
             : <HighlightedMarkdown text={message.text || ""} className="chat-message-markdown" onOpenLink={onOpenLink} />}
         </div>)}
       </div>

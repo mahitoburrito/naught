@@ -3,7 +3,9 @@ import { Codicon } from "../Codicon";
 import { extractWebUrls } from "../../utils/webLinks";
 import { formatToolValue, friendlyToolName, type ChatMessage } from "./chatModel";
 
-export function ToolCallCard({ message, onOpenLink, onInspect }: { message: ChatMessage; onOpenLink: (url: string) => void; onInspect?: () => void }) {
+export function ToolCallCard({ message, onOpenLink, onInspect, live = true }: { message: ChatMessage; onOpenLink: (url: string) => void; onInspect?: () => void;
+  /** False once the turn is over: a step left "running" in the transcript was cut short, not still going. */
+  live?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [selectedTab, setSelectedTab] = useState<"input" | "output" | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
@@ -11,8 +13,9 @@ export function ToolCallCard({ message, onOpenLink, onInspect }: { message: Chat
   const inputTab = useRef<HTMLButtonElement>(null);
   const outputTab = useRef<HTMLButtonElement>(null);
   const tab = selectedTab ?? (message.toolOutput !== undefined ? "output" : "input");
-  const status = message.toolStatus ?? "complete";
-  const label = status === "interrupted" ? "Interrupted" : status === "error" ? "Failed" : status === "running" ? "Running" : "Done";
+  const recorded = message.toolStatus ?? "complete";
+  const status = recorded === "running" && !live ? "interrupted" : recorded;
+  const label = status === "interrupted" ? "Stopped" : status === "error" ? "Failed" : status === "running" ? "Running" : "Done";
   const value = useMemo(() => expanded ? formatToolValue(tab === "input" ? message.toolInput : message.toolOutput) : "", [expanded, tab, message.toolInput, message.toolOutput]);
   const links = useMemo(() => expanded && tab === "output" ? extractWebUrls(message.toolOutput || "") : [], [expanded, tab, message.toolOutput]);
   const changeTab = (next: "input" | "output") => { setSelectedTab(next); setCopyStatus(""); };

@@ -59,6 +59,20 @@ it("shows each step while the agent works, and keeps a failed step in view after
   expect(within(done).getByRole("button", { name: /Worked for/ }).getAttribute("aria-expanded")).toBe("true");
   expect(within(done).getByRole("button", { name: /Read/ })).toBeTruthy();
 });
+it("shows a long turn's latest steps and any failure, and never calls a finished turn's step Running", () => {
+  const tool = (index: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({ id: `t${index}`, role: "tool", toolName: "Bash", toolSummary: `Step ${index}`, toolStatus: "complete", turn: metadata, ...extra });
+  const long = [messages[0], ...Array.from({ length: 20 }, (_, index) => tool(index, index === 3 ? { toolStatus: "error" } : index === 19 ? { toolStatus: "running" } : {}))];
+  render(<WorkTurn turn={conversationTurns(long)[0]} active={false} onOpenLink={vi.fn()} onInspect={vi.fn()} renderMessage={renderMessage} />);
+  const work = screen.getByRole("region", { name: "Agent work" });
+  const steps = () => within(work).getAllByRole("button").map(button => button.textContent || "").filter(text => text.includes("Step "));
+  // The failed step from early on stays in view with the six most recent.
+  expect(steps().map(text => text.match(/Step \d+/)![0])).toEqual(["Step 3", "Step 14", "Step 15", "Step 16", "Step 17", "Step 18", "Step 19"]);
+  // The turn is over, so its last step was cut short: it is not still running.
+  expect(steps().at(-1)).toContain("Stopped");
+  expect(within(work).queryByText("Running")).toBeNull();
+  fireEvent.click(within(work).getByRole("button", { name: "Show 13 earlier steps" }));
+  expect(steps()).toHaveLength(20);
+});
 it("keeps old transcripts readable without inventing a duration", () => {
   const old = messages.map(({ turn, phase, ...message }) => message);
   const parts = workParts(old.slice(1), false);

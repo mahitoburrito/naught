@@ -1396,27 +1396,53 @@ button.timeline-row:focus-visible { outline:2px solid var(--link); outline-offse
 @media (prefers-reduced-motion:no-preference) { .chat-current-step::before { animation:chat-step-pulse 1.2s ease-in-out infinite; } }
 @keyframes chat-step-pulse { 50% { opacity:.2; } }
 
-/* ==== Claude chats read like Claude: warm paper tones, serif replies, a quiet
-   grey bubble for what you said, clay accent. Codex keeps the cool blue look. */
-.focus-session-pane[data-agent="claude"] { --focus-charcoal:#262624; --focus-charcoal-raised:#30302e; --app-chat:#262624; --app-composer:#30302e; --claude-clay:#d97757; --claude-line:#3d3d3a; background:#262624; }
-[data-theme="light"] .focus-session-pane[data-agent="claude"] { --focus-charcoal:#faf9f5; --focus-charcoal-raised:#fff; --app-chat:#faf9f5; --app-composer:#fff; --claude-line:#e3e0d6; background:#faf9f5; }
-.chat-conversation[data-agent="claude"] { --claude-clay:#d97757; --link:#d97757; background:var(--app-chat, #262624); }
-.chat-conversation[data-agent="claude"] .chat-user-bubble,
-.focus-glass-stage .chat-conversation[data-agent="claude"] .chat-user-bubble { background:#141413; color:#f0eee6; border-radius:12px; padding:10px 14px; }
-[data-theme="light"] .chat-conversation[data-agent="claude"] .chat-user-bubble,
-[data-theme="light"] .focus-glass-stage .chat-conversation[data-agent="claude"] .chat-user-bubble { background:#f0eee6; color:#141413; }
-.chat-conversation[data-agent="claude"] .chat-turn-answer .chat-message-markdown,
-.chat-conversation[data-agent="claude"] .chat-work-live .chat-message-markdown { font-family:"Tiempos Text", "Iowan Old Style", "Palatino Linotype", ui-serif, Georgia, serif; font-size:calc(var(--chat-text-size, 14px) + 1.5px); line-height:1.7; letter-spacing:0; color:#f0eee6; }
-[data-theme="light"] .chat-conversation[data-agent="claude"] .chat-turn-answer .chat-message-markdown,
-[data-theme="light"] .chat-conversation[data-agent="claude"] .chat-work-live .chat-message-markdown { color:#1f1e1d; }
-.chat-conversation[data-agent="claude"] .chat-message-markdown :is(code, pre) { font-family:ui-monospace, "SF Mono", Menlo, monospace; }
-.chat-conversation[data-agent="claude"] .chat-composer,
-.focus-glass-stage .chat-conversation[data-agent="claude"] .chat-composer { background:var(--app-composer, #30302e); border:1px solid var(--claude-line, #3d3d3a); border-radius:16px; box-shadow:0 4px 18px #00000026; }
-.chat-conversation[data-agent="claude"] .chat-composer:focus-within,
-.focus-glass-stage .chat-conversation[data-agent="claude"] .chat-composer:focus-within { border-color:color-mix(in srgb, var(--claude-clay) 55%, var(--claude-line, #3d3d3a)); }
-[data-theme="light"] .focus-glass-stage .chat-conversation[data-agent="claude"] .chat-composer { border-color:#e3e0d6; box-shadow:0 4px 18px #0000000f; }
-.chat-conversation[data-agent="claude"] .chat-send:not(:disabled) { background:var(--claude-clay); color:#fff; }
-.chat-conversation[data-agent="claude"] .chat-send { border-radius:9px; }
-.chat-conversation[data-agent="claude"] .chat-work-trigger { border-bottom-color:var(--claude-line, #3d3d3a); }
-.chat-conversation[data-agent="claude"] .chat-current-step { color:var(--claude-clay); }
-.chat-conversation[data-agent="claude"] :is(button, textarea, input):focus-visible { outline-color:color-mix(in srgb, var(--claude-clay) 80%, transparent); }
+/* ==== One look for every agent: near-black panes, a neutral grey bubble for
+   what you said, the same type and the same quiet send button. No agent gets
+   its own colours; the small icon in the header says which one it is. */
+.workspace-shell[data-view="focus"] { --app-chat:#0a0a0a; --app-chrome:#0f0f0f; --app-composer:#1a1a1a; --app-nav-hover:#1c1c1c; --app-nav-active:#242424; }
+[data-theme="light"] .workspace-shell[data-view="focus"] { --app-chat:#fff; --app-chrome:#f5f5f5; --app-composer:#f6f6f6; --app-nav-hover:#eaeaea; --app-nav-active:#e4e4e7; }
+.chat-conversation .chat-user-bubble,
+.focus-glass-stage .chat-user-bubble { background:#1f1f1f; color:#ededed; border-radius:14px; }
+[data-theme="light"] .chat-conversation .chat-user-bubble,
+[data-theme="light"] .focus-glass-stage .chat-user-bubble { background:#efefef; color:#1a1a1a; }
+.chat-conversation .chat-send:not(:disabled) { background:#ededed; color:#0a0a0a; }
+[data-theme="light"] .chat-conversation .chat-send:not(:disabled) { background:#141414; color:#fff; }
+.focus-glass-stage .chat-composer { border:1px solid #242424; }
+.focus-glass-stage .chat-composer:focus-within { border-color:#3a3a3a; }
+[data-theme="light"] .focus-glass-stage .chat-composer { border-color:#e6e6e8; }
+[data-theme="light"] .focus-glass-stage .chat-composer:focus-within { border-color:#c9c9cf; }
+
+/* ==== Work steps: one quiet line each, not a stack of boxes ================
+   A step is a row: icon, tool, what it did, and a mark for how it went. The
+   words "Done" are dropped (a tick says it); "Failed", "Running" and "Stopped"
+   keep their words because those are the ones worth reading. */
+.chat-work-details { padding:10px 0 2px; }
+.chat-work-step { margin-bottom:10px; }
+.chat-work-step[data-kind="tool"] { margin-bottom:1px; }
+.chat-work-step[data-kind="tool"] + .chat-work-step[data-kind="note"] { margin-top:10px; }
+.chat-work-step .chat-tool-card { border:0; border-radius:8px; }
+.chat-work-step .chat-tool-trigger { min-height:28px; padding:4px 8px; gap:9px; border-radius:8px; }
+.chat-work-step .chat-tool-trigger > .codicon:first-child { opacity:.7; font-size:14px !important; }
+.chat-work-step .chat-tool-label { gap:9px; font-size:12.5px; }
+.chat-work-step .chat-tool-label strong { font-weight:500; max-width:40%; }
+.chat-work-step .chat-tool-status { gap:5px; font-size:11px; }
+.chat-work-step .chat-tool-card[data-status="complete"] .chat-tool-status { font-size:0; opacity:.55; }
+.chat-work-step .chat-tool-card[data-status="complete"] .chat-tool-status .codicon { font-size:12px !important; }
+.chat-work-step .chat-tool-card[data-status="interrupted"] .chat-tool-status { color:var(--ink-muted); }
+.chat-work-step .chat-tool-trigger > .codicon:last-child { opacity:0; }
+.chat-work-step .chat-tool-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) > .codicon:last-child { opacity:.8; }
+.chat-work-step .chat-tool-card:has(.chat-tool-trigger[aria-expanded="true"]) { margin:4px 0 8px; border:1px solid var(--line-soft); }
+.chat-work-earlier { display:block; margin:0 0 6px 8px; padding:3px 0; font-size:12px; color:var(--ink-muted); text-decoration:underline; text-underline-offset:3px; text-decoration-color:color-mix(in srgb, currentColor 40%, transparent); }
+.chat-work-earlier:hover { color:var(--ink); }
+.chat-work-live[data-with-steps="true"] { padding:8px 0 0 8px; }
+/* Small panes stack the tool name over its summary elsewhere; a step stays one line. */
+@container (max-width: 500px) {
+  .chat-work-step .chat-tool-label { display:flex; }
+  .chat-work-step .chat-tool-label strong { display:inline; max-width:40%; }
+  .chat-work-step .chat-tool-label > span { display:inline; margin-top:0; }
+}
+
+/* ---- Offline / needs-attention bar: the button never slides out of the pane ---- */
+.pane-agent-state { flex-wrap:wrap; row-gap:8px; }
+.pane-agent-state > span { flex:1 1 180px; min-width:0; }
+.pane-agent-state > button { flex-shrink:0; white-space:nowrap; }
