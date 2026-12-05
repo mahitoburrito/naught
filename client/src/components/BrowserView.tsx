@@ -54,6 +54,11 @@ interface NativeBrowserState {
   error?: string;
   owner?: string;
   activity?: string;
+  /** "fit" is the panel's own size; otherwise the page is shown at a chosen size. */
+  screenSize?: string;
+  viewport?: { width: number; height: number } | null;
+  /** Errors the page has logged since it loaded. */
+  consoleErrors?: number;
 }
 
 interface ExternalBrowserHandoff {
@@ -570,6 +575,17 @@ export function BrowserView() {
           />
         </div>
 
+        {src && !!nativeState.consoleErrors && <span className="pane-browser-errors" role="status" title="Errors this page logged. An agent can read them with its browser tool.">{nativeState.consoleErrors} {nativeState.consoleErrors === 1 ? "error" : "errors"}</span>}
+        {src && window.electronAPI?.isElectron && (
+          <select className="pane-browser-size" aria-label="Screen size" title="Show the page at a screen size" value={["phone", "tablet", "desktop"].includes(nativeState.screenSize || "") ? nativeState.screenSize : nativeState.screenSize === "custom" ? "custom" : "fit"}
+            onChange={(event) => { if (event.target.value !== "custom") void window.electronAPI?.invoke("browser:setScreenSize", event.target.value); }}>
+            <option value="fit">Fit panel</option>
+            <option value="phone">Phone · 390</option>
+            <option value="tablet">Tablet · 820</option>
+            <option value="desktop">Desktop · 1440</option>
+            {nativeState.screenSize === "custom" && <option value="custom">{nativeState.viewport ? `${nativeState.viewport.width} × ${nativeState.viewport.height}` : "Custom"}</option>}
+          </select>
+        )}
         {src && (
           <MicroButton
             interaction="nudge-right"

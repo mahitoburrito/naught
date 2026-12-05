@@ -32,3 +32,28 @@ New or resumed local Claude/Codex processes receive the `pane_browser` MCP tool 
 The helper also supports `openui-control browser help` when installed on PATH. The MCP tool is attached per process; no global agent config is overwritten.
 
 Research viewing is read-only. `/research` opens the existing run viewer; its browser button opens the Research website. This does not launch training or create runs.
+
+## The browser, for building web pages
+
+Pane's browser sits beside the chat. Claude and Codex can use it while you watch.
+
+Example: "open localhost:5173 at phone size and tell me why the menu is
+broken". The agent opens the page, sets the size, reads the console, and
+answers with the error it found.
+
+| The agent can | With |
+| --- | --- |
+| Open, read, click, type, scroll, take a picture | `open`, `read`, `click`, `type`, `scroll`, `screenshot` |
+| See what the page logged: errors, warnings, logs, files that failed to load | `console` |
+| Show the page at a screen size | `resize` with `phone` (390 × 844), `tablet` (820 × 1180), `desktop` (1440 × 900), `fit`, or a width and height |
+
+- You have the same sizes in the toolbar's **Screen size** menu. A red count
+  next to it shows how many errors the page has logged.
+- A chosen size is exact, like a window dragged to that size. A page too big
+  for the panel is drawn smaller; clicks still land where the agent points.
+- The console is cleared when a new page loads. It keeps the last 200 lines.
+- A chosen size is not a full phone: there is no touch input and no phone
+  browser bars. A page without a viewport tag looks narrower here than the
+  980-pixel layout a real phone would give it.
+- Gemini has no browser tool yet.
+

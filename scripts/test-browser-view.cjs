@@ -27,6 +27,8 @@ async function run() {
     if (request.url === '/redirect') { response.writeHead(302, { Location: '/second' }); response.end(); return; }
     if (request.url === '/redirect-dead') { response.writeHead(302, { Location: deadUrl }); response.end(); return; }
     if (request.url === '/nocontent') { response.writeHead(204); response.end(); return; }
+    if (request.url === '/missing.png') { response.writeHead(404); response.end(); return; }
+    if (request.url === '/broken') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<title>Broken page</title><p>Broken</p><script>console.log("hello from page");console.warn("careful now");console.error("boom happened");</script><script>undefinedFunction()</script><img src="/missing.png">'); return; }
     if (request.url === '/never') return; // An asset that never answers.
     if (request.url === '/hang-assets') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<title>Slow assets</title><p>Readable now</p><img src="/never">'); return; }
     response.writeHead(200, { 'Content-Type': 'text/html' });
@@ -78,6 +80,43 @@ async function run() {
   assert.equal(await native.webContents.executeJavaScript('document.querySelector("input").value'),'Pane test');
   console.log('Browser agent input passed: read, click, and type.');
   const shot=await runPaneBrowser({action:'screenshot',sessionId:'test'});assert.ok(shot.png.length>100);
+  // Screen sizes: the page becomes phone-sized, clicks follow that size, and "fit" gives the panel back.
+  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const inner=()=>native.webContents.executeJavaScript('innerWidth');
+  const panelWidth=await inner();
+  const phone=await runPaneBrowser({action:'resize',preset:'phone',sessionId:'test'});
+  assert.deepEqual(phone.viewport,{width:390,height:844});assert.equal(phone.screenSize,'phone');
+  await pause(200);assert.equal(await inner(),390);
+  await runPaneBrowser({action:'open',url:base+'/phone',sessionId:'test'});await until(()=>states.at(-1).url===`${base}/phone`&&!states.at(-1).loading);
+  assert.equal(await inner(),390,'the chosen size stays when the page changes');
+  page=await runPaneBrowser({action:'read',sessionId:'test'});
+  const phoneButton=page.page.elements.find(e=>e.label==='Test button');assert.ok(phoneButton.x<390);
+  await runPaneBrowser({action:'click',x:phoneButton.x,y:phoneButton.y,sessionId:'test'});await pause(100);
+  page=await runPaneBrowser({action:'read',sessionId:'test'});assert.match(page.page.text,/Clicked successfully/,'a click lands at the chosen size');
+  await assert.rejects(runPaneBrowser({action:'click',x:500,y:10,sessionId:'test'}),/outside the visible page/);
+  const custom=await runPaneBrowser({action:'resize',width:800,height:500,sessionId:'test'});
+  assert.equal(custom.screenSize,'custom');await pause(200);assert.equal(await inner(),800);
+  await assert.rejects(runPaneBrowser({action:'resize',width:10,height:10,sessionId:'test'}),/Choose phone, tablet, desktop or fit/);
+  await assert.rejects(runPaneBrowser({action:'resize',preset:'watch',sessionId:'test'}),/Choose phone/);
+  assert.equal((await handlers.get('browser:setScreenSize')({},'tablet')).ok,true);await pause(200);assert.equal(await inner(),820);
+  assert.equal((await handlers.get('browser:setScreenSize')({},'huge')).ok,false);
+  const fit=await runPaneBrowser({action:'resize',preset:'fit',sessionId:'test'});
+  assert.equal(fit.screenSize,'fit');await pause(200);assert.equal(await inner(),panelWidth);
+  console.log('Browser screen sizes passed: phone, custom, tablet, fit, and clicks at the chosen size.');
+  // The console: what a broken page logged, and nothing left over on the next page.
+  await runPaneBrowser({action:'open',url:base+'/broken',sessionId:'test'});await until(()=>states.at(-1).url===`${base}/broken`&&!states.at(-1).loading);await pause(300);
+  const logged=await runPaneBrowser({action:'console',sessionId:'test'});
+  const has=(level,pattern)=>logged.console.some(entry=>entry.level===level&&pattern.test(entry.text));
+  assert.ok(has('error',/boom happened/),JSON.stringify(logged.console));
+  assert.ok(has('warning',/careful now/));
+  assert.ok(logged.console.some(entry=>/hello from page/.test(entry.text)));
+  assert.ok(has('error',/undefinedFunction/),'an uncaught error is in the console');
+  assert.ok(has('error',/404|missing\.png/),'a file that failed to load is in the console');
+  assert.ok(logged.consoleErrors>=3);assert.equal((await runPaneBrowser({action:'status'})).consoleErrors,logged.consoleErrors);
+  await assert.rejects(runPaneBrowser({action:'console',sessionId:'other'}),/Another agent/);
+  await runPaneBrowser({action:'open',url:base+'/clean',sessionId:'test'});await until(()=>states.at(-1).url===`${base}/clean`&&!states.at(-1).loading);
+  assert.deepEqual((await runPaneBrowser({action:'console',sessionId:'test'})).console.filter(entry=>entry.level==='error'),[]);
+  console.log('Browser console passed: logs, warnings, errors, uncaught errors, failed files, and a clean start on the next page.');
   await assert.rejects(runPaneBrowser({action:'click',x:2,y:2,sessionId:'other'}),/Another agent/);
   await call('hide');await assert.rejects(runPaneBrowser({action:'read',sessionId:'test'}),/closed or covered/);
   } else console.log('SKIP browser input and screenshots: computer is locked. Open/read still verified.');

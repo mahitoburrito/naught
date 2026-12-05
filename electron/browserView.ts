@@ -55,13 +55,55 @@ function syncPageVisibility() {
   const wc = view.webContents;
   if (!wc.isDestroyed() && wc.isAudioMuted() === panelRequested) wc.setAudioMuted(!panelRequested);
 }
+// What the page printed to its console, kept so an agent building a page can
+// see why it broke. Cleared when a new page starts loading.
+type ConsoleEntry = { level: "log" | "info" | "warning" | "error"; text: string; source?: string; line?: number; at: number };
+const MAX_CONSOLE_ENTRIES = 200;
+let consoleEntries: ConsoleEntry[] = [];
+function noteConsole(level: ConsoleEntry["level"], text: unknown, source?: unknown, line?: unknown) {
+  if (typeof text !== "string" || !text) return;
+  consoleEntries.push({ level, text: text.slice(0, 600), source: typeof source === "string" && source ? source.slice(0, 300) : undefined, line: typeof line === "number" && line > 0 ? line : undefined, at: Date.now() });
+  if (consoleEntries.length > MAX_CONSOLE_ENTRIES) consoleEntries.splice(0, consoleEntries.length - MAX_CONSOLE_ENTRIES);
+  // The toolbar shows how many errors there are; a burst is told once.
+  if (level === "error" && !consoleNotice) consoleNotice = setTimeout(() => { consoleNotice = undefined; emitState(); }, 250);
+}
+let consoleNotice: ReturnType<typeof setTimeout> | undefined;
+
+// A page can be shown at a chosen screen size, such as a phone's, instead of
+// the panel's own. It is drawn smaller when it would not fit.
+export const SCREEN_SIZES = { phone: { width: 390, height: 844 }, tablet: { width: 820, height: 1180 }, desktop: { width: 1440, height: 900 } } as const;
+let screenSize: { width: number; height: number; name?: string } | null = null;
+/** How much smaller than life the page is drawn so that it fits the panel. */
+function screenScale() {
+  if (!view || !screenSize) return 1;
+  const bounds = view.getBounds();
+  return Math.min(1, bounds.width / screenSize.width, bounds.height / screenSize.height);
+}
+function applyScreenSize() {
+  const wc = view?.webContents;
+  if (!view || !wc || wc.isDestroyed()) return;
+  if (!screenSize) { wc.disableDeviceEmulation(); return; }
+  const scale = screenScale();
+  // Like a window dragged to that size: the page is exactly this many CSS
+  // pixels, so coordinates an agent reads are the ones it clicks. (Phone
+  // mode would lay a page without a viewport tag out 980 wide.)
+  wc.enableDeviceEmulation({ screenPosition: "desktop", screenSize: { width: screenSize.width, height: screenSize.height }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: { width: screenSize.width, height: screenSize.height }, scale });
+}
+function setScreenSize(input: { preset?: string; width?: number; height?: number }) {
+  if (input.preset === "fit") screenSize = null;
+  else if (input.preset && input.preset in SCREEN_SIZES) screenSize = { ...SCREEN_SIZES[input.preset as keyof typeof SCREEN_SIZES], name: input.preset };
+  else if (!input.preset && typeof input.width === "number" && typeof input.height === "number" && input.width >= 240 && input.width <= 3840 && input.height >= 240 && input.height <= 2160) screenSize = { width: Math.round(input.width), height: Math.round(input.height) };
+  else throw new Error("Choose phone, tablet, desktop or fit, or a width of 240–3840 and a height of 240–2160.");
+  applyScreenSize();
+}
+
 let browserActivity = "";
 let browserOwner = "";
 let browserOwnerId = "";
 let controlling = false;
 function browserSnapshot() {
   const wc=view?.webContents;
-  return {browser:"Pane browser",locked:powerMonitor.getSystemIdleState(1)==="locked",url:currentUrl,error:navigationError,title:wc&&!wc.isDestroyed()?wc.getTitle():"",visible:!!view?.getVisible(),loading:!!wc&&!wc.isDestroyed()&&wc.isLoading(),owner:browserOwner,activity:browserActivity,viewport:view?.getBounds() ? {width:view.getBounds().width,height:view.getBounds().height}:null};
+  return {browser:"Pane browser",locked:powerMonitor.getSystemIdleState(1)==="locked",url:currentUrl,error:navigationError,title:wc&&!wc.isDestroyed()?wc.getTitle():"",visible:!!view?.getVisible(),loading:!!wc&&!wc.isDestroyed()&&wc.isLoading(),owner:browserOwner,activity:browserActivity,viewport:screenSize ? {width:screenSize.width,height:screenSize.height}:view?.getBounds() ? {width:view.getBounds().width,height:view.getBounds().height}:null,screenSize:screenSize?.name||(screenSize?"custom":"fit"),consoleErrors:consoleEntries.filter(entry=>entry.level==="error").length};
 }
 async function browserDeadline<T>(action:Promise<T>):Promise<T> {
   let timer:ReturnType<typeof setTimeout>|undefined;
@@ -93,6 +135,10 @@ async function controlBrowser(input:BrowserAction) {
     }
     if(!view || view.webContents.isDestroyed() || !view.getVisible()) throw new Error("The Pane browser is closed or covered. Open it before continuing.");
     if(browserOwnerId && input.sessionId!==browserOwnerId) throw new Error("Another agent owns this browser. Open a page explicitly to take control.");
+    // What the page logged is useful exactly when it is stuck or broken, so
+    // this does not wait for loading to end.
+    if(input.action==="console") {completed=true;return {...browserSnapshot(),console:consoleEntries.slice(-60),earlier:Math.max(0,consoleEntries.length-60)};}
+    if(input.action==="resize") {browserOwner=input.label||browserOwner||"Local control";setScreenSize(input);completed=true;return browserSnapshot();}
     if(view.webContents.isLoading()) throw new Error("The page is still loading. Check browser status, then try again.");
     browserOwner=input.label||browserOwner||"Local control";
     browserActivity=({read:"Reading page",screenshot:"Taking screenshot",click:"Clicking",type:"Typing",scroll:"Scrolling"} as Record<string,string>)[input.action]||"";emitState();
@@ -112,10 +158,14 @@ async function controlBrowser(input:BrowserAction) {
       if(input.action==="click") {
         const bounds=view.getBounds(), zoom=wc.getZoomFactor();
         const x=input.x!,y=input.y!;
-        if(x>=bounds.width/zoom||y>=bounds.height/zoom) throw new Error("That point is outside the visible page.");
-        await debug("Input.dispatchMouseEvent",{type:"mouseMoved",x,y,button:"none"});
-        await debug("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",clickCount:1});
-        await debug("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",clickCount:1});
+        // At a chosen screen size the page is that size, whatever the panel is.
+        if(screenSize ? x>=screenSize.width||y>=screenSize.height : x>=bounds.width/zoom||y>=bounds.height/zoom) throw new Error("That point is outside the visible page.");
+        // The agent names a point on the page; the mouse acts on the panel,
+        // where a page drawn smaller has that point closer to the corner.
+        const scale=screenScale(), px=x*scale, py=y*scale;
+        await debug("Input.dispatchMouseEvent",{type:"mouseMoved",x:px,y:py,button:"none"});
+        await debug("Input.dispatchMouseEvent",{type:"mousePressed",x:px,y:py,button:"left",clickCount:1});
+        await debug("Input.dispatchMouseEvent",{type:"mouseReleased",x:px,y:py,button:"left",clickCount:1});
       }
       if(input.action==="type") await debug("Input.insertText",{text:input.text!});
       if(input.action==="scroll") await debug("Input.dispatchMouseEvent",{type:"mouseWheel",x:100,y:100,deltaY:input.deltaY!,deltaX:0});
@@ -123,7 +173,7 @@ async function controlBrowser(input:BrowserAction) {
     completed=true;return browserSnapshot();
   } finally {
     controlling=false;
-    browserActivity=completed ? ({open:"Page opened",read:"Read page",screenshot:"Screenshot taken",click:"Clicked",type:"Typed",scroll:"Scrolled"} as Record<string,string>)[input.action] || browserActivity : "Action stopped";
+    browserActivity=completed ? ({open:"Page opened",read:"Read page",screenshot:"Screenshot taken",click:"Clicked",type:"Typed",scroll:"Scrolled",console:"Read console",resize:"Screen size changed"} as Record<string,string>)[input.action] || browserActivity : "Action stopped";
     emitState();
   }
 }
@@ -141,6 +191,7 @@ const CHANNELS = [
   "browser:hide",
   "browser:close",
   "browser:openExternal",
+  "browser:setScreenSize",
 ];
 
 function ensureBrowserSession(): Electron.Session {
@@ -153,6 +204,16 @@ function ensureBrowserSession(): Electron.Session {
   // Chrome must not silently grant camera/mic/location.
   ses.setPermissionRequestHandler((_wc, permission, callback) => {
     callback(permission === "fullscreen" || permission === "clipboard-sanitized-write");
+  });
+  // A file the page asked for and did not get (a 404 image, a script that
+  // would not load) is the usual reason a page looks wrong. Chrome shows these
+  // in its console; they are added to ours. Only this panel's page counts.
+  const ours = (details: { webContentsId?: number }) => !!view && !view.webContents.isDestroyed() && details.webContentsId === view.webContents.id;
+  ses.webRequest.onCompleted(details => {
+    if (ours(details) && details.statusCode >= 400 && details.resourceType !== "mainFrame") noteConsole("error", `Failed to load ${details.url} (${details.statusCode})`);
+  });
+  ses.webRequest.onErrorOccurred(details => {
+    if (ours(details) && details.error !== "net::ERR_ABORTED" && details.resourceType !== "mainFrame") noteConsole("error", `Failed to load ${details.url} (${details.error})`);
   });
   return ses;
 }
@@ -254,9 +315,15 @@ function ensureView(): WebContentsView {
   view.setVisible(false);
   if (host) host.contentView.addChildView(view);
   const wc = view.webContents;
+  // Electron 35+ passes one event object; older versions pass the fields in order.
+  wc.on("console-message", (event: any, oldLevel?: number, oldMessage?: string, oldLine?: number, oldSource?: string) => {
+    const level = typeof event?.level === "string" ? event.level : ["log", "info", "warning", "error"][oldLevel ?? 1];
+    noteConsole(level === "error" ? "error" : level === "warning" ? "warning" : level === "info" ? "info" : "log", event?.message ?? oldMessage, event?.sourceId ?? oldSource, event?.lineNumber ?? oldLine);
+  });
   wc.on("did-start-navigation", (_event, url, inPlace, mainFrame) => {
     if (!mainFrame) return;
     if (!inPlace) {
+      consoleEntries = [];
       pageReady = false;
       clearLoadTimers();
       loadTimer = setTimeout(() => {
@@ -281,6 +348,7 @@ function ensureView(): WebContentsView {
     currentUrl = safeWebNavigationUrl(details.url) || currentUrl;
   });
   wc.on("did-fail-load", (_event, code, description, url, mainFrame) => {
+    if (code !== -3) noteConsole("error", `Could not load ${url}: ${description || `error ${code}`}`);
     if (!mainFrame || code === -3) return; // A newer navigation cancelled this one.
     if (safeWebNavigationUrl(url) !== currentUrl) return; // A superseded page failed late.
     currentUrl = safeWebNavigationUrl(url) || currentUrl;
@@ -324,7 +392,10 @@ function ensureView(): WebContentsView {
   // panel was already blanked for it. The dock has no prompt to show, so the
   // person's navigation wins.
   wc.on("will-prevent-unload", (event) => event.preventDefault());
+  // A new page starts at the panel's size again; put the chosen size back.
+  wc.on("did-navigate", () => { if (screenSize) applyScreenSize(); });
   wc.on("dom-ready", () => {
+    if (screenSize) applyScreenSize();
     if (pageReady || navigationError || safeWebNavigationUrl(wc.getURL()) !== currentUrl) return;
     if (domReadyTimer) clearTimeout(domReadyTimer);
     domReadyTimer = setTimeout(() => {
@@ -408,6 +479,8 @@ function applyBounds() {
     width: Math.max(1, Math.round(lastBounds.width * zoom)),
     height: Math.max(1, Math.round(lastBounds.height * zoom)),
   });
+  // A chosen screen size is redrawn to fit the panel's new size.
+  if (screenSize) applyScreenSize();
 }
 
 function removeExistingHandlers() {
@@ -474,6 +547,13 @@ export function registerBrowserViewIpc(window: BrowserWindow) {
     navigationError = "";
     syncPageVisibility();
     await browserView.webContents.loadURL(target).catch(() => undefined);
+    emitState();
+    return { ok: true };
+  });
+
+  ipcMain.handle("browser:setScreenSize", (_event, preset: unknown) => {
+    if (typeof preset !== "string" || !(preset === "fit" || preset in SCREEN_SIZES)) return { ok: false };
+    setScreenSize({ preset });
     emitState();
     return { ok: true };
   });
