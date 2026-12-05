@@ -122,6 +122,7 @@
       "bin/openui-control.js",
       "bin/pane-browser-mcp.cjs",
       "bin/pane-link.cjs",
+      "bin/pane.cjs",
       "bin/openui-multiplayer-tools.cjs",
       "bin/openui-multiplayer-mcp.cjs",
       "bin/openui-remote-link.cjs"
