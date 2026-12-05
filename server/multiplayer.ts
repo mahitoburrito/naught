@@ -235,7 +235,8 @@ export async function startMultiplayer(options: { port?: number; directory?: str
     if (automation) {
       const path = c.req.path.replace("/api/multiplayer", "");
       let scope: AutomationScope | undefined;
-      if (c.req.method === "GET" && ["/me", "/members", "/sessions", "/health", "/notifications"].includes(path)) scope = "read";
+      if (c.req.method === "GET" && ["/me", "/members", "/sessions", "/health", "/notifications", "/log"].includes(path)) scope = "read";
+      if (c.req.method === "POST" && path === "/log") scope = "share";
       if (c.req.method === "GET" && (path === "/items" || /^\/items\/item-[a-f0-9-]{36}(\/(preview|content))?$/.test(path))) scope = "read";
       if (c.req.method === "POST" && (path === "/items/publish" || /^\/items\/item-[a-f0-9-]{36}\/send$/.test(path))) scope = "share";
       if (c.req.method === "DELETE" && /^\/items\/item-[a-f0-9-]{36}\/shares\/[a-f0-9-]{36}$/.test(path)) scope = "share";
@@ -339,6 +340,10 @@ export async function startMultiplayer(options: { port?: number; directory?: str
   app.get("/api/multiplayer/automation", c => c.json(Object.values(store.state.automation || {}).filter(record => record.userId === c.get("user").id && record.expiresAt > Date.now()).map(({ id, scopes, expiresAt }) => ({ id, scopes, expiresAt }))));
   app.post("/api/multiplayer/automation", async c => c.json(store.issueAutomation(c.get("user"), (await c.req.json()).scopes), 201));
   app.delete("/api/multiplayer/automation", c => { store.revokeAutomation(c.get("user").id); return c.json({ ok: true }); });
+  // The team log: decisions and notes from every member. Chats are not in it.
+  app.get("/api/multiplayer/log", c => c.json({ entries: store.teamLog(c.req.query("q"), Number(c.req.query("limit")) || 60) }));
+  app.post("/api/multiplayer/log", async c => c.json(store.addLogEntries(c.get("user"), (await c.req.json()).entries)));
+  app.delete("/api/multiplayer/log/:id", c => { store.removeLogEntry(c.get("user"), c.req.param("id")); return c.json({ ok: true }); });
   app.get("/api/multiplayer/notifications", c => c.json(store.notifications(c.get("user"))));
   app.patch("/api/multiplayer/notifications/:id", c => {
     const user = c.get("user");

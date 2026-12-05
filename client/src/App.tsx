@@ -37,6 +37,7 @@ import { usePRBEIPC } from "./hooks/usePRBEIPC";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useAgentShortcuts } from "./hooks/useAgentShortcuts";
 import { AgentLaunchStatus } from "./components/QuickAgentButtons";
+import { sendToTeamLog } from "./utils/teamLog";
 import { newAgentShortcutLabel, openNewAgentDialog } from "./utils/agentLauncher";
 import { useDesktopNotifications } from "./hooks/useDesktopNotifications";
 import { destroyCachedTerminal } from "./components/Terminal";
@@ -246,6 +247,13 @@ function AppContent() {
       .then((agents) => setAgents(agents))
       .catch(console.error);
   }, [setAgents, setLaunchCwd]);
+
+  // Decisions an agent wrote down reach the team without the Log being open.
+  // Nothing is sent unless the person is signed in to a team.
+  useEffect(() => {
+    const interval = setInterval(() => { void sendToTeamLog(); }, 60_000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Poll for status updates every second to catch any missed WebSocket messages
   useEffect(() => {

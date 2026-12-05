@@ -57,6 +57,19 @@ export interface SessionNotification {
   createdAt: number;
   readAt?: number;
 }
+/** A decision or note a member wrote down. The whole team can read these; the chat they came from stays private. */
+export interface TeamLogEntry {
+  id: string;
+  userId: string;
+  kind: "decision" | "note";
+  text: string;
+  chat: string;
+  agentId: string;
+  /** The folder's name only, never its path on the author's computer. */
+  project: string;
+  at: number;
+}
+const MAX_TEAM_LOG = 20_000;
 export const AUTOMATION_SCOPES = ["read", "create", "share", "control", "manage", "settings"] as const;
 export type AutomationScope = typeof AUTOMATION_SCOPES[number];
 interface AutomationToken { id: string; userId: string; scopes: AutomationScope[]; expiresAt: number }
@@ -70,6 +83,7 @@ interface State {
   publicOrigin?: string;
   automation?: Record<string, AutomationToken>;
   notifications?: SessionNotification[];
+  log?: TeamLogEntry[];
 }
 export class MultiplayerError extends Error {
   constructor(message: string, readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503 = 400) { super(message); }
@@ -268,6 +282,47 @@ export class MultiplayerStore {
     const previous = this.state.notifications.filter(item => item.userId === userId).slice(-99);
     this.state.notifications = [...this.state.notifications.filter(item => item.userId !== userId), ...previous, notification];
     return notification;
+  }
+  /**
+   * Adds a member's decisions and notes to the team log. An entry keeps the id
+   * it has on its author's computer, so sending it twice adds it once, and a
+   * member can never write over another member's entry.
+   */
+  addLogEntries(user: MultiplayerUser, input: unknown) {
+    if (!Array.isArray(input) || input.length > 200) throw new MultiplayerError("Send up to 200 entries at a time");
+    const log = this.state.log ||= [];
+    const known = new Set(log.map(entry => entry.id));
+    let added = 0;
+    for (const raw of input as Record<string, unknown>[]) {
+      const id = typeof raw?.id === "string" && /^[A-Za-z0-9-]{8,64}$/.test(raw.id) ? raw.id : "";
+      if (!id || known.has(id) || (raw.kind !== "decision" && raw.kind !== "note")) continue;
+      const text = typeof raw.text === "string" ? raw.text.trim().slice(0, 2000) : "";
+      if (!text) continue;
+      const at = typeof raw.at === "number" && Number.isFinite(raw.at) ? Math.min(raw.at, Date.now()) : Date.now();
+      const short = (value: unknown, max: number) => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
+      log.push({ id, userId: user.id, kind: raw.kind, text, chat: short(raw.chat, 120), agentId: short(raw.agentId, 40), project: short(raw.project, 80).split(/[\\/]/).pop() || "", at });
+      known.add(id); added++;
+    }
+    if (log.length > MAX_TEAM_LOG) log.splice(0, log.length - MAX_TEAM_LOG);
+    if (added) this.save();
+    return { added };
+  }
+  /** Every member's decisions and notes, newest first. Every word of a search must appear. */
+  teamLog(query?: string, limit = 60) {
+    const words = (query || "").toLocaleLowerCase().split(/\s+/).filter(Boolean).slice(0, 12);
+    const authors = new Map(this.state.users.map(user => [user.id, user]));
+    return (this.state.log || [])
+      .filter(entry => words.every(word => `${entry.text} ${entry.chat} ${entry.project}`.toLocaleLowerCase().includes(word)))
+      .sort((a, b) => b.at - a.at).slice(0, Math.max(1, Math.min(200, limit)))
+      .map(({ userId, ...entry }) => ({ ...entry, author: { id: userId, name: authors.get(userId)?.name || "Former teammate" } }));
+  }
+  /** The author can take an entry back; so can the workspace host. */
+  removeLogEntry(user: MultiplayerUser, id: string) {
+    const log = this.state.log || [];
+    const index = log.findIndex(entry => entry.id === id);
+    if (index < 0) throw new MultiplayerError("Entry not found", 404);
+    if (log[index].userId !== user.id && user.role !== "owner") throw new MultiplayerError("Only its author or the workspace host can remove this", 403);
+    log.splice(index, 1); this.save();
   }
   notifications(user: MultiplayerUser) {
     // Resolve titles only after access checks. Revoked sessions disappear from inboxes too.

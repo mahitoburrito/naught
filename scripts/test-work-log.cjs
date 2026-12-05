@@ -76,6 +76,34 @@ const make = (name, agentId = 'claude') => ({ nodeId: `node-${name}`, agentId, a
     assert.deepEqual(await removed.json(), { removed: true });
     assert.deepEqual(searchLog('tunnel'), []);
     assert.deepEqual(searchLog('first real request').map(hit => hit.kind), ['note'], 'other chats keep their notes');
-    console.log('Work log passed: conversations are copied without tool output, decisions are written and found, records outlive chats and only the user removes them.');
+    // What has not gone to the team yet comes back oldest first, a few at a time.
+    const { notesSince } = require('../dist/electron/server/services/workLog.js');
+    const unsent = notesSince(0, 1);
+    assert.equal(unsent.length, 1); assert.equal(unsent[0].kind, 'note');
+    assert.deepEqual(notesSince(unsent[0].at, 5), []);
+    assert.equal((await (await api('/worklog/notes?since=0&limit=5')).json()).notes[0].id, unsent[0].id);
+
+    // An agent also finds a teammate's decision, through the agent key the user switched on.
+    const { startMultiplayer } = require('../dist/electron/server/multiplayer.js');
+    const teamDirectory = join(temporary, 'team');
+    const team = await startMultiplayer({ port: 0, directory: teamDirectory, sandbox: { async health() { return { ready: true }; }, async create() {}, async attach() {}, replay() { return ''; }, close() {}, input() {}, resize() {}, async remove() {}, async pause() {} } });
+    const base = `http://localhost:${team.port}`;
+    const account = (path, { method = 'GET', body, cookie } = {}) => fetch(`${base}/api/multiplayer${path}`, { method, headers: { Origin: base, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const join_ = async (token, name, path) => { const response = await account(path, { method: 'POST', body: { token, name, username: name.toLowerCase(), password: 'a long test password!' } }); return response.headers.get('set-cookie').split(';')[0]; };
+    try {
+      const ash = await join_(readFileSync(join(teamDirectory, 'setup-key'), 'utf8'), 'Ash', '/setup');
+      const invite = await (await account('/invites', { method: 'POST', cookie: ash, body: { name: 'Mahit' } })).json();
+      const mahit = await join_(invite.token, 'Mahit', '/accept');
+      await account('/log', { method: 'POST', cookie: mahit, body: { entries: [{ id: '0f8fad5b-d9cb-469f-a165-70867728950e', kind: 'decision', text: 'Use Postgres, because the data is relational.', chat: 'Pick a database', agentId: 'codex', project: 'api', at: Date.now() - 5000 }] } });
+      assert.match((await pane('names-chat', 'search', 'postgres')).err, /Nothing found/, 'without an agent key, only this computer is searched');
+      const key = await (await account('/automation', { method: 'POST', cookie: ash, body: { scopes: [] } })).json();
+      const { mkdirSync, writeFileSync } = require('node:fs');
+      mkdirSync(process.env.OPENUI_MULTIPLAYER_DIR, { recursive: true });
+      writeFileSync(join(process.env.OPENUI_MULTIPLAYER_DIR, 'tool-identity.json'), JSON.stringify({ origin: base, token: key.token, userId: key.userId }));
+      const shared = await pane('names-chat', 'search', 'postgres');
+      assert.match(shared.out, /\[decision\] \d{4}-\d\d-\d\d · Mahit · Pick a database\nUse Postgres/);
+      assert.equal((await (await api('/worklog/search?q=postgres')).json()).hits.length, 0, 'the app asks the team itself; this route adds teammates only when asked');
+    } finally { await team.close(); }
+    console.log('Work log passed: conversations are copied without tool output, decisions are written and found, records outlive chats and only the user removes them, and agents find teammates\' decisions with their own key.');
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

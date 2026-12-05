@@ -1542,4 +1542,5 @@ body:has(.workspace-rail[data-tucked="true"]) .workspace-shell-fullscreen .focus
 .worklog-add button { flex-shrink:0; height:30px; padding:0 12px; border-radius:8px; background:#ededed; color:#0a0a0a; font-size:12px; font-weight:500; }
 [data-theme="light"] .worklog-add button { background:#141414; color:#fff; }
 .worklog-add button:disabled { opacity:.4; cursor:default; }
+.worklog-sharing { flex-shrink:0; margin:0; padding:7px 12px 0; font-size:11px; line-height:1.4; color:var(--ink-muted); }
 

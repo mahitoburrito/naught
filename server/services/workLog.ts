@@ -25,6 +25,8 @@ export interface ArchivedChat {
   createdAt: string; updatedAt: number; messages: ArchivedMessage[];
 }
 export interface LogHit {
+  /** Set for decisions and notes: the same id the entry has in the team log. */
+  id?: string;
   kind: "decision" | "note" | "asked" | "answered";
   sessionId: string; chat: string; agentId: string; at: number; text: string;
 }
@@ -105,6 +107,15 @@ export function recentNotes(limit = 50): LogNote[] {
   return readNotes().sort((a, b) => b.at - a.at).slice(0, Math.max(1, Math.min(200, limit)));
 }
 
+/** Notes written after a moment, oldest first: what has not been sent to the team yet. */
+export function notesSince(since: number, limit = 10): LogNote[] {
+  const later = readNotes().filter(note => note.at > since).sort((a, b) => a.at - b.at);
+  let end = Math.max(1, Math.min(50, limit));
+  // Never split notes written in the same millisecond across two batches.
+  while (end < later.length && later[end].at === later[end - 1].at) end++;
+  return later.slice(0, end);
+}
+
 function archivedChats(): ArchivedChat[] {
   let files: { file: string; at: number }[] = [];
   try { files = readdirSync(chatsDirectory()).filter(name => name.endsWith(".json")).map(name => { const file = join(chatsDirectory(), name); return { file, at: statSync(file).mtimeMs }; }); } catch { return []; }
@@ -134,7 +145,7 @@ export function searchLog(query: unknown, limit = 20): LogHit[] {
   const matches = (text: string) => { const lower = text.toLocaleLowerCase(); return words.every(word => lower.includes(word)); };
   const hits: LogHit[] = [];
   for (const note of readNotes()) {
-    if (matches(`${note.text} ${note.chat}`)) hits.push({ kind: note.kind, sessionId: note.sessionId, chat: note.chat, agentId: note.agentId, at: note.at, text: snippet(note.text, words) });
+    if (matches(`${note.text} ${note.chat}`)) hits.push({ id: note.id, kind: note.kind, sessionId: note.sessionId, chat: note.chat, agentId: note.agentId, at: note.at, text: snippet(note.text, words) });
   }
   for (const chat of archivedChats()) {
     let perChat = 0;

@@ -21,6 +21,27 @@ made in.
   you (`chats/<id>.json` and `notes.jsonl`). On a [Pane server](server.md) the
   log lives on the server, so everything run there lands in one place.
 
+## With a team
+
+Sign in under **People**. From then on:
+
+| | Who sees it |
+| --- | --- |
+| Decisions and notes | Everyone on the team, with the author's name |
+| Conversations | Only you, on your computer |
+
+Example: Mahit writes "Use Postgres, because the data is relational." Your Log
+shows **Mahit · Pick a database** with that text. You cannot open his chat.
+
+- Your decisions and notes are sent to the team log by themselves, within a
+  minute, and at once when you open the Log. Only the folder's name goes with
+  them, never the path on your computer.
+- Signed out, nothing leaves your computer. The Log says which it is.
+- An entry can be taken back by its author or by the workspace host
+  (`DELETE /api/multiplayer/log/<id>`; there is no button for it yet).
+- Agents see teammates' decisions in `pane log search` once you switch on
+  agent tools under People. They use the agent's own key, never your sign-in.
+
 ## Reading it
 
 Open **Work log** in the left rail, or the **Log** tab of the side panel.
@@ -56,9 +77,16 @@ standing line to your agent rules, such as: "Before starting, run
 - A conversation is copied when Pane reads it: while its chat is open, and
   while a Gemini chat is working. A chat that was never opened is not copied.
 - Search is plain word matching, newest first. It does not understand meaning.
-- The log is per Pane install. Two laptops have two logs; a shared server has one.
+- Conversations are per Pane install: two laptops keep two sets. Decisions
+  and notes are shared through the team's account service.
+- Decisions go to the team only while the Pane window is open and signed in.
+  A [Pane server](server.md) with no window open sends them the next time
+  someone connects.
+- Every decision and note written while signed in is shared. There is no
+  "keep this one private" switch yet.
 - Anything typed into a chat is copied as written, including a pasted secret.
   Remove a chat's record with `DELETE /api/worklog/chats/<id>` from the app;
   there is no button for it yet.
-- Checked with a real server and the real command (`scripts/test-work-log.cjs`).
-  Not yet run against live agent chats.
+- Checked with a real server, a real account service with two members and the
+  real command (`scripts/test-work-log.cjs`, `scripts/test-team-log.mjs`).
+  Not yet run against live agent chats or two real computers.

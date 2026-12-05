@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { WorkLog } from "../src/components/WorkLog";
 import { useStore, type AgentSession } from "../src/stores/useStore";
+import { useMultiplayerUI } from "../src/components/MultiplayerCanvas";
 
 const chat = (id: string, name: string): AgentSession => ({ id, sessionId: `session-${id}`, agentId: "claude", agentName: "Claude Code", customName: name, command: "claude", color: "#fff", cwd: "/work/Probe", createdAt: "2026-12-04", status: "idle" });
 const notes = [
@@ -14,6 +15,8 @@ const json = (data: unknown, ok = true) => ({ ok, json: async () => data }) as R
 const settle = async (ms = 0) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); }); };
 
 beforeEach(() => {
+  localStorage.clear();
+  useMultiplayerUI.setState({ name: null });
   useStore.setState({ sessions: new Map([["a", chat("a", "Design the server mode")]]), nodes: [], selectedNodeId: "a", focusedSessionIds: [], pinnedSessionIds: [], viewMode: "focus" });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => init?.method === "POST" ? json({}) : json(String(url).includes("/search") ? { hits } : { notes })));
 });
@@ -49,6 +52,44 @@ describe("work log", () => {
     expect(post[0]).toBe("/api/worklog/notes");
     expect(JSON.parse(String(post[1]!.body))).toEqual({ sessionId: "session-a", kind: "decision", text: "Ship the tunnel first." });
     expect((input as HTMLInputElement).value).toBe("");
+  });
+
+  it("stays on this computer while signed out", async () => {
+    render(<WorkLog />); await settle();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/multiplayer/"))).toBe(false);
+    expect(screen.getByText(/Only on this computer/)).toBeTruthy();
+  });
+
+  it("signed in, sends my decisions to the team and shows everyone's by name", async () => {
+    useMultiplayerUI.setState({ name: "Ash" });
+    const mine = { id: "a1", kind: "decision", sessionId: "session-a", chat: "Design the server mode", agentId: "claude", cwd: "/Users/ash/code/pane", at: 2000, text: "Reach the server through an SSH tunnel." };
+    const team = [
+      { id: "m1", kind: "decision", chat: "Pick a database", agentId: "codex", project: "api", at: 3000, text: "Use Postgres, because the data is relational.", author: { id: "u2", name: "Mahit" } },
+      { id: "a1", kind: "decision", chat: "Design the server mode", agentId: "claude", project: "pane", at: 2000, text: "Reach the server through an SSH tunnel.", author: { id: "u1", name: "Ash" } },
+    ];
+    const posted: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (url: any, init?: RequestInit) => {
+      const path = String(url);
+      if (path.startsWith("/api/worklog/notes?since=")) return json({ notes: path.includes("since=0&") ? [mine] : [] });
+      if (path === "/api/multiplayer/log" && init?.method === "POST") { posted.push(JSON.parse(String(init.body))); return json({ added: 1 }); }
+      if (path.startsWith("/api/multiplayer/log?")) return json({ entries: team });
+      return json({ notes: [mine] });
+    });
+    render(<WorkLog />); await settle(20);
+    // Only the folder's name goes up, never the path.
+    expect(posted).toEqual([{ entries: [{ id: "a1", kind: "decision", text: mine.text, chat: mine.chat, agentId: "claude", project: "pane", at: 2000 }] }]);
+    expect(localStorage.getItem("pane-team-log-sent")).toBe("2000");
+    const rows = screen.getByRole("list", { name: "Latest decisions and notes" }).querySelectorAll("li");
+    expect([...rows].map(row => row.querySelector(".worklog-chat")?.textContent)).toEqual(["Mahit · Pick a database", "Ash · Design the server mode"]);
+    // A teammate's chat lives on their computer: nothing to open, and not called deleted.
+    expect(screen.queryByRole("button", { name: /Pick a database/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Design the server mode/ }));
+    expect(useStore.getState().focusedSessionIds).toEqual(["a"]);
+    expect(screen.getByText(/shared with your team\. Chats stay private/)).toBeTruthy();
+    // Nothing new to send the next time round.
+    cleanup(); posted.length = 0;
+    render(<WorkLog />); await settle(20);
+    expect(posted).toEqual([]);
   });
 
   it("says so when there is nothing yet, and when the log cannot be read", async () => {

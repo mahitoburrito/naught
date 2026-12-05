@@ -126,6 +126,8 @@ Look before you start, so old work is reused instead of redone:
 
   pane log search <words>
       Past decisions, notes and conversations that contain every word.
+      Teammates' decisions and notes are included when the user has
+      switched on agent tools under People; their chats never are.
   pane log recent [how many]
       The latest decisions and notes.
 `;
@@ -140,8 +142,8 @@ async function log(args) {
   }
   if (action === "search") {
     if (!rest.length) fail("Use: pane log search <words>");
-    const { hits } = await api(`/worklog/search?q=${encodeURIComponent(rest.join(" "))}`);
-    for (const hit of hits) console.log(`[${hit.kind}] ${day(hit.at)} · ${hit.chat}\n${hit.text}\n`);
+    const { hits } = await api(`/worklog/search?team=1&q=${encodeURIComponent(rest.join(" "))}`);
+    for (const hit of hits) console.log(`[${hit.kind}] ${day(hit.at)} · ${hit.author ? `${hit.author} · ` : ""}${hit.chat}\n${hit.text}\n`);
     console.error(hits.length ? `${hits.length} found.` : "Nothing found. Try fewer or different words.");
     return;
   }
