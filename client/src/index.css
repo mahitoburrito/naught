@@ -1549,3 +1549,11 @@ body:has(.workspace-rail[data-tucked="true"]) .workspace-shell-fullscreen .focus
 .pane-browser-size:hover, .pane-browser-size:focus-visible { color:var(--ink); border-color:var(--line-strong); outline:none; }
 .pane-browser-errors { flex-shrink:0; padding:2px 7px; border-radius:9px; background:color-mix(in srgb, var(--error) 16%, transparent); color:var(--error); font-size:11px; white-space:nowrap; }
 
+/* ---- A wide side panel reaches the window's corner: its tabs keep clear of the window buttons ---- */
+.side-panel[data-wide="true"] .side-panel-header { padding-left:64px; }
+body:has(.workspace-rail[data-tucked="true"]) .side-panel[data-wide="true"] .side-panel-header { padding-left:124px; }
+@media (min-width:760px) { body:has(.chat-list-panel-focus) .side-panel[data-wide="true"] .side-panel-header { padding-left:10px; } }
+/* Full screen has no window buttons, only the mark above a tucked rail. */
+.workspace-shell-fullscreen .side-panel[data-wide="true"] .side-panel-header { padding-left:10px; }
+body:has(.workspace-rail[data-tucked="true"]) .workspace-shell-fullscreen .side-panel[data-wide="true"] .side-panel-header { padding-left:48px; }
+
