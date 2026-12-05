@@ -128,6 +128,8 @@ export interface PersistedNode {
   launchCheckpoint?: CheckpointSummary;
   claudeSessionId?: string;
   codexSessionId?: string;
+  /** The agent was running at the last save. Such a chat starts again by itself when Pane reopens. */
+  running?: boolean;
 }
 
 export interface PersistedCategory {

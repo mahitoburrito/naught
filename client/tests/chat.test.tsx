@@ -335,6 +335,21 @@ it("shows a stopped chat as one card with its resume button, in place of the com
   fireEvent.click(screen.getByRole("button", { name: "Resume chat" })); await flush();
   expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url) === "/api/sessions/stopped/restart" && init?.method === "POST")).toBe(true);
 });
+it("sends the first message written on Home once the new agent is connected and ready", async () => {
+  const control = (phase: string) => ({ ok: true, json: async () => ({ state: phase === "starting" ? "connecting" : "ready", messages: [], control: { phase, title: phase, detail: "", canSend: phase === "ready", canResume: false, canStop: false } }) }) as Response;
+  sessionStorage.setItem("openui-chat-draft:from-home", "Fix the login redirect");
+  sessionStorage.setItem("openui-chat-send:from-home", "1");
+  // The agent answers "ready" before the chat's own connection is open: the message still waits.
+  vi.mocked(fetch).mockResolvedValue(control("ready"));
+  render(<SessionChat sessionId="from-home" directory="/repo" statusLabel="Ready" statusColor="green" agentId="claude" agentName="Claude" agentColor="blue" />);
+  await flush();
+  expect(sessionStorage.getItem("openui-chat-send:from-home")).toBeNull();
+  expect(Socket.instances[0].sent.filter(value => JSON.parse(value).type === "chat-input")).toHaveLength(0);
+  act(() => Socket.instances[0].open()); await flush();
+  const inputs = Socket.instances[0].sent.map(value => JSON.parse(value)).filter(value => value.type === "chat-input");
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0].data).toBe("Fix the login redirect");
+});
 it("choosing a command preserves an existing draft and does not send anything", async () => {
   render(<SessionChat sessionId="commands" directory="/repo" statusLabel="Ready" statusColor="green" agentId="codex" agentName="Codex" agentColor="blue" />);
   act(() => Socket.instances[0].open()); await flush();

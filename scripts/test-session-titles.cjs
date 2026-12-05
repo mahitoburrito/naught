@@ -10,7 +10,7 @@ process.env.OPENUI_MULTIPLAYER_DIR = join(temporary, 'multiplayer');
 const generator = require('../dist/electron/server/services/titleGenerator.js');
 const pending = [];
 generator.generateSessionTitle = () => new Promise(resolve => pending.push(resolve));
-const { sessions, scheduleSessionTitleGeneration, restoreSessions } = require('../dist/electron/server/services/sessionManager.js');
+const { sessions, scheduleSessionTitleGeneration, nameSessionFromTranscript, restoreSessions } = require('../dist/electron/server/services/sessionManager.js');
 const { saveState, loadState } = require('../dist/electron/server/services/persistence.js');
 const { apiRoutes } = require('../dist/electron/server/routes/api.js');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -45,5 +45,18 @@ const row = { nodeId: 'title-node', pty: null, agentId: 'test', agentName: 'Test
   const list = await (await apiRoutes.request('/sessions')).json();
   assert.equal(list[0].lastActivityAt, row.lastInputTime, 'recency survives a restart');
   assert.equal(list.length, 1);
-  console.log('Title lifecycle passed: immediate fallback, stale replies, manual names, history, persisted recency.');
+  // A prompt that never went through the composer still names its chat: the
+  // first real request in the conversation does, and only while it has no name.
+  const quiet = { ...row, nodeId: 'quiet-node', customName: undefined, generatedTitle: undefined, titlePromptHistory: undefined, clients: new Set() };
+  sessions.set('quiet-chat', quiet);
+  nameSessionFromTranscript('quiet-chat', [{ role: 'assistant', text: 'Ready.' }, { role: 'user', text: '/model' }, { role: 'user', text: 'Please can you fix the login redirect' }, { role: 'user', text: 'Also rename the button' }]);
+  assert.equal(quiet.customName, 'Fix the login redirect');
+  assert.deepEqual(quiet.titlePromptHistory, ['Please can you fix the login redirect']);
+  nameSessionFromTranscript('quiet-chat', [{ role: 'user', text: 'Something else entirely' }]);
+  assert.equal(quiet.customName, 'Fix the login redirect', 'a named chat is left alone');
+  const renamed = { ...row, nodeId: 'renamed-node', customName: 'My own name', generatedTitle: undefined, titlePromptHistory: undefined, clients: new Set() };
+  sessions.set('renamed-chat', renamed);
+  nameSessionFromTranscript('renamed-chat', [{ role: 'user', text: 'Fix the login redirect' }]);
+  assert.equal(renamed.customName, 'My own name');
+  console.log('Title lifecycle passed: immediate fallback, stale replies, manual names, history, persisted recency, names from the first prompt.');
 })().then(() => { sessions.clear(); rmSync(temporary, { recursive: true, force: true }); process.exit(0); }, error => { console.error(error); sessions.clear(); rmSync(temporary, { recursive: true, force: true }); process.exit(1); });

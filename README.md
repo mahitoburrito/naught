@@ -68,6 +68,16 @@ npm run dev
 npm start
 ```
 
+### On a server (agents that keep working when your laptop is closed)
+
+Run Pane on a computer that stays on and open it from your laptop through SSH.
+See [docs/server.md](docs/server.md).
+
+```bash
+node bin/pane-server.cjs serve              # on the server
+node bin/pane-server.cjs connect me@server  # on your laptop
+```
+
 ## Requirements
 
 - **Desktop app:** Just download and run — everything is bundled

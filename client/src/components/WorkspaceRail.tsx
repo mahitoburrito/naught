@@ -9,7 +9,9 @@ import { ProbeLogo } from "./ProbeLogo";
 
 /** The few places that are not a chat. Search, new chat and Add to Focus live
  *  in the chat list itself, so they are not repeated here. */
-export function WorkspaceRail({ chatsOpen, toggleChats, addChats, triggerRef }: {
+export function WorkspaceRail({ chatsOpen, toggleChats, addChats, triggerRef, tucked = false }: {
+  /** Out of the way until the pointer reaches the left edge, or the keyboard enters it. */
+  tucked?: boolean;
   chatsOpen: boolean;
   toggleChats: () => void;
   searchChats?: () => void;
@@ -30,7 +32,9 @@ export function WorkspaceRail({ chatsOpen, toggleChats, addChats, triggerRef }: 
   };
   // Arranging only means something with two or more panes on screen.
   const canArrange = store.viewMode === "focus" && store.focusedSessionIds.filter(id => store.sessions.has(id)).length > 1;
-  return <nav className="workspace-rail titlebar-no-drag" aria-label="Workspace navigation">
+  return <>
+    {tucked && <span className="workspace-rail-edge" aria-hidden="true" />}
+    <nav className="workspace-rail titlebar-no-drag" aria-label="Workspace navigation" data-tucked={tucked || undefined}>
     <button ref={triggerRef} type="button" aria-label={chatsOpen ? "Hide chats" : "Show chats"} title={`${chatsOpen ? "Hide" : "Show"} chats (⌘B)`} aria-expanded={chatsOpen} aria-controls="workspace-sessions" data-active={chatsOpen} onClick={toggleChats}><PanelLeft size={18} strokeWidth={1.6} /></button>
     {canArrange && <FocusLayoutTools addChats={addChats} />}
     <span className="workspace-rail-divider" />
@@ -43,5 +47,6 @@ export function WorkspaceRail({ chatsOpen, toggleChats, addChats, triggerRef }: 
       <button type="button" aria-label="People & shared sessions" title="People & shared sessions" onClick={multiplayer.show}><Users size={18} strokeWidth={1.6} />{multiplayer.unread > 0 && <span className="workspace-rail-dot" />}</button>
       <span className="workspace-rail-brand" aria-hidden="true"><ProbeLogo /></span>
     </div>
-  </nav>;
+    </nav>
+  </>;
 }

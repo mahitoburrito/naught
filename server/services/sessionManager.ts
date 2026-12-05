@@ -356,6 +356,18 @@ function broadcastSessionName(sessionId: string, name: string) {
   }
 }
 
+/**
+ * A chat is named after its first prompt. The composer names a chat as it
+ * sends; a prompt typed straight into the console, or sent before Pane was
+ * watching, is found here, in the conversation itself.
+ */
+export function nameSessionFromTranscript(sessionId: string, entries: { role?: string; text?: string }[]) {
+  const session = sessions.get(sessionId);
+  if (!session || session.customName || session.titlePromptHistory?.length) return;
+  const first = entries.find(entry => entry?.role === "user" && typeof entry.text === "string" && entry.text.trim() && !entry.text.trim().startsWith("/"));
+  if (first?.text) scheduleSessionTitleGeneration(sessionId, first.text);
+}
+
 export function scheduleSessionTitleGeneration(sessionId: string, prompt: string, options: { localOnly?: boolean } = {}) {
   const session = sessions.get(sessionId);
   const titlePrompt = prompt.trim();
@@ -777,8 +789,14 @@ export function deleteSession(sessionId: string) {
   return true;
 }
 
-export async function restoreSessions() {
+/**
+ * Loads the saved chats, all stopped. Returns the ones to start again: Claude
+ * and Codex chats whose agent was running when Pane last closed. They reopen
+ * the same conversation; a chat the user had already stopped stays stopped.
+ */
+export async function restoreSessions(): Promise<string[]> {
   const state = loadState();
+  const wasRunning: string[] = [];
 
   log(`[restore] Found ${state.nodes.length} saved sessions`);
 
@@ -816,6 +834,8 @@ export async function restoreSessions() {
     };
 
     sessions.set(node.sessionId, session);
+    if (node.running && /claude|codex/i.test(node.agentId)) wasRunning.push(node.sessionId);
     log(`[restore] Restored ${node.sessionId} (${node.agentName}) branch: ${gitBranch || "none"}`);
   }
+  return wasRunning;
 }

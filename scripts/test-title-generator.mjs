@@ -99,6 +99,8 @@ check(fallbackSessionTitle("Reply with only OK. Do not use tools or change files
 check(fallbackSessionTitle("Read the attached sample chat. Reply with only the project name.") === "Read sample chat", "sample-chat task does not include reply instructions");
 check(fallbackSessionTitleFromHistory("OK", ["Fix Stripe checkout spinner", "yes", "/model", "Reply with only OK"]) === "Fix Stripe checkout spinner", "follow-ups and smoke tests do not replace the real task");
 check(fallbackSessionTitleFromHistory("latest", ["/model", "Fix Stripe checkout spinner"]) === "Fix Stripe checkout spinner", "a real task replaces slash-command setup");
+check(fallbackSessionTitle("Hello are you working") === "Check the agent is working", "a hello check reads as a phrase, not a bag of keywords");
+check(fallbackSessionTitleFromHistory("latest", ["Hello are you working", "Fix the Stripe checkout spinner"]) === "Fix the Stripe checkout spinner", "the first real request names the chat, not the hello before it");
 const bounded = fallbackSessionTitle("Review the very long document about international customer payment processing integration details");
 check(bounded.length <= 64 && wordCount(bounded) <= 8 && !bounded.endsWith("integrat"), "sidebar names fit without chopping a normal word");
 check(fallbackSessionTitleFromHistory("continue", ["Review Probe launch voice-over", "continue", "thanks"]) === "Review Probe launch voice-over", "sentence case preserves proper names");

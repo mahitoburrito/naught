@@ -78,6 +78,7 @@ export function saveState(sessions: Map<string, Session>) {
       launchCheckpoint: session.launchCheckpoint,
       claudeSessionId: session.claudeSessionId,
       codexSessionId: session.codexSessionId,
+      running: Boolean(session.pty) && !session.isRestored,
     });
 
     saveBuffer(sessionId, session.outputBuffer);

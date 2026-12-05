@@ -14,7 +14,7 @@ import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, chmodSy
 import { homedir } from "os";
 import { startMultiplayer, multiplayerLocalUrl } from "./multiplayer";
 import { TERMINAL_WS_MAX_PAYLOAD_BYTES } from "./services/multiplayerTransport";
-import { apiRoutes, recordSessionStatuses } from "./routes/api";
+import { apiRoutes, recordSessionStatuses, restartSession } from "./routes/api";
 import { pruneRecordings } from "./services/sessionRecorder";
 import { prbeRoutes } from "./routes/prbe";
 import { probeResearchRoutes } from "./routes/probeResearch";
@@ -285,7 +285,7 @@ function tryListen(app: Hono, port: number): Promise<{ server: any; port: number
 export async function startServer(): Promise<number> {
   restoreLocalSourceFences(join(process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"), "local-sources"));
   restoreDesktopSourceFences(join(process.env.OPENUI_RUNNERS_DIR || join(homedir(), ".openui-runners"), "sources"));
-  await restoreSessions();
+  const wasRunning = await restoreSessions();
   // Only with chats loaded: an unreadable state file must not wipe history.
   if (sessions.size) pruneRecordings(sessions.keys());
 
@@ -315,6 +315,17 @@ export async function startServer(): Promise<number> {
   boundPort = actualPort;
   log(`[server] Running on http://localhost:${actualPort}`);
   log(`[server] Launch directory: ${process.env.LAUNCH_CWD || process.cwd()}`);
+
+  // Like Rex: chats that were running when Pane closed come back by themselves,
+  // in the same conversation. The saved flags are cleared before anything
+  // starts, so a chat that takes Pane down is never tried twice.
+  if (wasRunning.length) {
+    saveState(sessions);
+    wasRunning.forEach((sessionId, index) => setTimeout(() => {
+      const result = restartSession(sessionId);
+      log(result.error ? `[restore] Not resuming ${sessionId}: ${result.error}` : `[restore] Resumed ${sessionId}`);
+    }, index * 250));
+  }
 
   return new Promise((resolve) => {
     // Attach WebSocket server to the same HTTP server
@@ -446,8 +457,11 @@ export async function startServer(): Promise<number> {
     });
 
     // Periodic state save — every 10s for crash resilience
+    // Not while quitting: the agents are being stopped, and a save then would
+    // forget which chats were running.
+    let quitting = false;
     setInterval(() => {
-      saveState(sessions);
+      if (!quitting) saveState(sessions);
     }, 10000);
 
     // Keep the session recording moving while no window is polling.
@@ -466,6 +480,7 @@ export async function startServer(): Promise<number> {
     process.on("SIGINT", () => {
       log("[server] Saving state before exit...");
       emergencySave();
+      quitting = true;
       for (const [, session] of sessions) {
         if (session.pty) session.pty.kill();
         if (session.stateTrackerPty) session.stateTrackerPty.kill();

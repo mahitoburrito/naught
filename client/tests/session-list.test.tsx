@@ -157,8 +157,13 @@ it("collapses and reopens the sidebar; the rail holds only places, with search i
   // arranging panes only appears once there are two of them.
   expect(within(rail).getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Show chats", "Canvas", "Timeline", "Web preview", "Code editor", "Model training", "People & shared sessions"]);
   expect(rail.querySelector(".workspace-rail-bottom .workspace-rail-brand")).toBeTruthy();
+  // With the chats hidden the rail tucks away too, behind a strip at the left edge.
+  expect(rail.getAttribute("data-tucked")).toBe("true");
+  expect(document.querySelector(".workspace-rail-edge + .workspace-rail")).toBe(rail);
   fireEvent.click(within(rail).getByRole("button", { name: "Show chats" }));
   expect(screen.getByRole("textbox", { name: "Search chats" })).toBeTruthy();
+  expect(rail.hasAttribute("data-tucked")).toBe(false);
+  expect(document.querySelector(".workspace-rail-edge")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
   expect(screen.queryByRole("complementary", { name: "Chats" })).toBeNull();
   expect(document.activeElement).toBe(within(rail).getByRole("button", { name: "Show chats" }));

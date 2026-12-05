@@ -166,14 +166,23 @@ function SessionConversation({
   // waits in the composer and goes out the moment the agent can take it.
   const starting = !sharedAccount && !commandWithFiles && !transport.sending && !images.blocked
     && (transport.control ? transport.control.phase === "starting" : connected && chatState === "connecting" && !sessionUnavailable);
-  const [sendWhenReady, setSendWhenReady] = useState(false);
+  // A chat started from Home arrives with its first message already written
+  // and asked to be sent: it waits here like one written while the agent starts.
+  const launchSendKey = `openui-chat-send:${sessionId}`;
+  const launchSend = useRef(false);
+  const [sendWhenReady, setSendWhenReady] = useState(() => {
+    try { launchSend.current = !sharedAccount && Boolean(sessionStorage.getItem(launchSendKey)) && Boolean(draft.trim()); } catch { /* Storage is optional. */ }
+    return launchSend.current;
+  });
+  useEffect(() => { try { sessionStorage.removeItem(launchSendKey); } catch { /* Storage is optional. */ } }, [launchSendKey]);
   useEffect(() => { if (!draft.trim() && !images.attachments.length) setSendWhenReady(false); }, [draft, images.attachments.length]);
   useEffect(() => {
     if (!sendWhenReady) return;
-    if (canSend) { setSendWhenReady(false); textareaRef.current?.form?.requestSubmit(); }
+    if (canSend) { launchSend.current = false; setSendWhenReady(false); textareaRef.current?.form?.requestSubmit(); }
     // An agent that stops for a login or a question no longer takes the message unasked.
-    else if (!starting) setSendWhenReady(false);
-  }, [sendWhenReady, canSend, starting]);
+    // A chat that just opened has not heard from its agent yet: keep waiting for that.
+    else if (!starting && !(launchSend.current && !(transport.control && connected && chatState === "ready"))) { launchSend.current = false; setSendWhenReady(false); }
+  }, [sendWhenReady, canSend, starting, transport.control, connected, chatState]);
   const hasRunningTool = visibleMessages.some(
     (message) => message.role === "tool" && message.toolStatus === "running",
   );

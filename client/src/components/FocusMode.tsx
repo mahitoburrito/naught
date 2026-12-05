@@ -10,8 +10,7 @@ import { SessionChat } from "./SessionChat";
 import { Terminal } from "./Terminal";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
 import { focusGrid } from "../utils/focusLayout";
-import { QuickAgentButtons } from "./QuickAgentButtons";
-import { newAgentShortcutLabel, openNewAgentDialog, focusPickerShortcutLabel } from "../utils/agentLauncher";
+import { HomeComposer } from "./HomeComposer";
 
 // Only Claude and Codex have a chat view. Every other agent opens in its console.
 const hasChat = (agentId: string | undefined) => /claude|codex/i.test(agentId || "");
@@ -142,22 +141,12 @@ export function FocusMode() {
 
   if (viewMode !== "focus") return null;
 
-  // Home with nothing open: say what to do next, and keep the window draggable.
+  // Home with nothing open: a chat box to start from, and the window stays draggable.
   if (focusedSessions.length === 0) {
-    const hasChats = sessions.size > 0;
     return <div className="focus-glass-stage workspace-empty absolute inset-0 z-30 flex flex-col overflow-hidden">
       <div className="workspace-empty-drag titlebar-drag" aria-hidden="true" />
       <main className="workspace-empty-main">
-        <div className="pane-welcome text-center">
-          <span className="pane-eyebrow">PROBE</span>
-          <h2 className="pane-display">{hasChats ? "Pick up where you left off." : "A clear view of your work."}</h2>
-          <p className="pane-welcome-copy">{hasChats ? "Open a chat from the list, or start a new agent beside it." : "Choose an agent. Each one opens as a pane you can split."}</p>
-          <QuickAgentButtons />
-          <div className="workspace-empty-actions">
-            {hasChats && <button type="button" className="pane-launch-options" onClick={() => useStore.getState().setFocusPickerOpen(true)}>Open a chat <kbd>{focusPickerShortcutLabel()}</kbd></button>}
-            <button type="button" className="pane-launch-options" onClick={openNewAgentDialog}>Choose a folder or more options <kbd>{newAgentShortcutLabel()}</kbd></button>
-          </div>
-        </div>
+        <HomeComposer />
       </main>
     </div>;
   }

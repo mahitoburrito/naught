@@ -47,6 +47,7 @@ import {
   DEFAULT_PTY_COLS,
   DEFAULT_PTY_ROWS,
   scheduleSessionTitleGeneration,
+  nameSessionFromTranscript,
 } from "../services/sessionManager";
 import { loadState, saveState, savePositions, getDataDir, deleteBuffer } from "../services/persistence";
 import {
@@ -1817,7 +1818,7 @@ export function recordSessionStatuses() {
     lastTranscriptAt.set(id, now);
     if (/gemini/i.test(session.agentId)) {
       // Gemini has no chat view here; its own chat file still says what ran.
-      try { recordTranscript(id, readGeminiEntries(id, session)); } catch { /* Best-effort, like all recording. */ }
+      try { const entries = readGeminiEntries(id, session); recordTranscript(id, entries); nameSessionFromTranscript(id, entries); } catch { /* Best-effort, like all recording. */ }
       continue;
     }
     // Reading through the route reuses its transcript lookup and cache.
@@ -1961,6 +1962,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
       const parsed = transcript.value;
       lastTranscriptAt.set(sessionId, Date.now());
       recordTranscript(sessionId, parsed.messages);
+      nameSessionFromTranscript(sessionId, parsed.messages);
       return c.json({
         available: true,
         state: "ready",
@@ -2008,6 +2010,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
     const messages = transcript.value;
     lastTranscriptAt.set(sessionId, Date.now());
     recordTranscript(sessionId, messages);
+    nameSessionFromTranscript(sessionId, messages);
     return c.json({
       available: true,
       state: "ready",
@@ -2364,15 +2367,24 @@ apiRoutes.post("/sessions/:sessionId/stop", async (c) => {
 });
 
 apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
-  const sessionId = c.req.param("sessionId");
-  if (localChatBlocked(sessionId)) return c.json({ error: "This chat is moving. Continue when it reconnects." }, 409);
+  const result = restartSession(c.req.param("sessionId"));
+  return result.error ? c.json({ error: result.error }, result.status) : c.json({ success: true });
+});
+
+/**
+ * Start a stopped session again. Claude and Codex reopen the same
+ * conversation; other agents run their command afresh. Used by the Resume
+ * button and for chats that were running when Pane last closed.
+ */
+export function restartSession(sessionId: string): { error?: string; status?: 400 | 404 | 409 | 500 } {
+  if (localChatBlocked(sessionId)) return { error: "This chat is moving. Continue when it reconnects.", status: 409 };
   const session = sessions.get(sessionId);
-  if (!session) return c.json({ error: "Session not found" }, 404);
-  if (session.pty) return c.json({ error: "Session already running" }, 400);
+  if (!session) return { error: "Session not found", status: 404 };
+  if (session.pty) return { error: "Session already running", status: 400 };
 
   let resumeCommand: string;
   try { resumeCommand = resumeAgentCommand(session); }
-  catch (error) { return c.json({ error: (error as Error).message }, 400); }
+  catch (error) { return { error: (error as Error).message, status: 400 }; }
   const shell = process.platform === "win32" ? "powershell.exe" : process.env.SHELL || "/bin/zsh";
   const cwd = existsSync(session.cwd) ? session.cwd : homedir();
 
@@ -2393,7 +2405,7 @@ apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
   } catch (e: any) {
     // Probe Agent Error Log Trigger
     logError(`[PRBE_ERROR_4hw6OQ] [session] Failed to restart PTY (shell=${shell}, cwd=${cwd}): ${e.message}`);
-    return c.json({ error: `Failed to spawn terminal: ${e.message}` }, 500);
+    return { error: `Failed to spawn terminal: ${e.message}`, status: 500 };
   }
 
   resetAgentScreen(session);
@@ -2468,8 +2480,8 @@ apiRoutes.post("/sessions/:sessionId/restart", async (c) => {
   }, 300);
 
   log(`[session] Restarted ${sessionId}`);
-  return c.json({ success: true });
-});
+  return {};
+}
 
 apiRoutes.patch("/sessions/:sessionId", async (c) => {
   const sessionId = c.req.param("sessionId");

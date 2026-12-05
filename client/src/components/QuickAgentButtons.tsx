@@ -1,20 +1,5 @@
 import { useStore } from "../stores/useStore";
-import { AgentIcon } from "./AgentIcon";
-import { CHAT_AGENTS, agentShortcutLabel, launchAgentChat } from "../utils/agentLauncher";
-
-export function QuickAgentButtons() {
-  const launching = useStore((state) => state.launchingAgents);
-  const agents = useStore((state) => state.agents);
-  return <div className="pane-agent-choices" aria-label="Start a chat">
-    {CHAT_AGENTS.map((agent) => <button key={agent.id} type="button" className="pane-agent-choice"
-      disabled={launching.includes(agent.id) || !agents.some((item) => item.id === agent.id)}
-      aria-label={`New ${agent.name} chat`} onClick={() => void launchAgentChat(agent.id)}>
-      <AgentIcon agentId={agent.id} className="h-7 w-7" />
-      <span>{launching.includes(agent.id) ? "Starting…" : agent.name}</span>
-      <kbd>{agentShortcutLabel(agent.shortcut)}</kbd>
-    </button>)}
-  </div>;
-}
+import { CHAT_AGENTS } from "../utils/agentLauncher";
 
 export function AgentLaunchStatus() {
   const error = useStore((state) => state.agentLaunchError);

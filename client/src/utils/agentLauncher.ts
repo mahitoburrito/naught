@@ -42,7 +42,7 @@ export function openNewAgentDialog() {
   store.setAddAgentModalOpen(true);
 }
 
-export async function launchAgentChat(agentId: LaunchAgentId, options: AgentSetup & { draft?: string; cwd?: string; replaceNodeId?: string } = {}): Promise<string | null> {
+export async function launchAgentChat(agentId: LaunchAgentId, options: AgentSetup & { draft?: string; /** Send the draft as soon as the new agent is ready. */ send?: boolean; cwd?: string; replaceNodeId?: string } = {}): Promise<string | null> {
   const store = useStore.getState();
   if (store.launchingAgents.includes(agentId)) return null;
   const agent = store.agents.find((item) => item.id === agentId);
@@ -62,14 +62,19 @@ export async function launchAgentChat(agentId: LaunchAgentId, options: AgentSetu
     // Use the installed agent's normal permissions and login. No extra flags.
     const response = await fetch("/api/sessions", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId, agentName: agent.name, command: agent.command, cwd, nodeId, reuseSetup:true, ...setup }),
+      // An agent without a chat view takes its first message from the server, typed in once it is up.
+      body: JSON.stringify({ agentId, agentName: agent.name, command: agent.command, cwd, nodeId, reuseSetup:true, ...setup, ...(options.send && options.draft && !isChatAgent(agentId) ? { initialPrompt: options.draft } : {}) }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "The agent could not start.");
     if (typeof data.sessionId !== "string" || !data.sessionId) throw new Error("The agent did not return a session.");
-    if (options.draft) {
+    if (options.draft && (isChatAgent(agentId) || !options.send)) {
       const key = `openui-chat-draft:${data.sessionId}`;
-      try { sessionStorage.setItem(key, options.draft); localStorage.setItem(key, options.draft); } catch { /* The original chat still has the draft. */ }
+      try {
+        sessionStorage.setItem(key, options.draft); localStorage.setItem(key, options.draft);
+        // The new chat's composer sends it the moment the agent can take it.
+        if (options.send) sessionStorage.setItem(`openui-chat-send:${data.sessionId}`, "1");
+      } catch { /* The original chat still has the draft. */ }
     }
     const current = useStore.getState();
     const color = getAgentAccentColor(agentId, agent.color);
