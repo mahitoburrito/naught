@@ -246,6 +246,10 @@ function SessionConversation({
   }, [autoFocus]);
 
   const answerStartupPrompt = transport.answerStartup;
+  // A stopped agent cannot take a message. Its card replaces the composer; the draft waits behind it.
+  const offline = !sharedAccount && Boolean(transport.control?.canResume);
+  // The bar above the composer already says what the agent is waiting for.
+  const noticeShown = !sharedAccount && Boolean(transport.control) && !["ready", "working"].includes(transport.control!.phase);
   const connectionLabel = transport.control && connected && !["unavailable", "unsupported"].includes(chatState) ? "" : transport.accessEnded ? "Access ended"
     : sessionUnavailable ? "Session offline · history is still available"
     : !connected ? "Reconnecting… Your draft is saved."
@@ -312,7 +316,7 @@ function SessionConversation({
 
             </div>
           ) : (
-            <EmptyConversation agentId={agentId} agentColor={agentColor} state={chatState} control={transport.control} />
+            !offline && <EmptyConversation agentId={agentId} agentColor={agentColor} state={chatState} control={noticeShown ? undefined : transport.control} />
           )}
 
         </article>
@@ -323,9 +327,9 @@ function SessionConversation({
       <div className="chat-composer-region">
       {transport.goal && !transport.accessEnded && <GoalProgress goal={transport.goal} fresh={connected && chatState === "ready" && transport.goalState === "live"} working={transcriptWorking === true} />}
       {showJump && <button type="button" className="chat-jump" onClick={jumpToLatest}><Codicon name="arrow-down" size={14} />Jump to latest</button>}
-      {!sharedAccount && commandDialog === null && <AgentConnection sessionId={sessionId} control={transport.control} onRefresh={transport.retry} onContinue={() => { if (transport.control?.title === "Sign in to continue" && transport.control.canSend) transport.send("/login", [], () => setCommandDialog("/login")); else setCommandDialog("Command"); }} />}
+      {!sharedAccount && commandDialog === null && <AgentConnection sessionId={sessionId} agentId={agentId} control={transport.control} onRefresh={transport.retry} onContinue={() => { if (transport.control?.title === "Sign in to continue" && transport.control.canSend) transport.send("/login", [], () => setCommandDialog("/login")); else setCommandDialog("Command"); }} />}
       {commandDialog !== null && <CommandDialog sessionId={sessionId} command={commandDialog} agentName={agentName} color={agentColor} cwd={directory} onClose={() => { setDismissedAttention(attentionKey); setCommandDialog(null); transport.retry(); }} />}
-      <form hidden={commandDialog !== null} onSubmit={send} className="chat-composer-wrap"
+      <form hidden={commandDialog !== null || offline} onSubmit={send} className="chat-composer-wrap"
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
         onDrop={(event) => { event.preventDefault(); setDragging(false); images.add(Array.from(event.dataTransfer.files)); }}>

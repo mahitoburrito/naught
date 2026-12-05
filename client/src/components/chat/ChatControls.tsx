@@ -1,41 +1,19 @@
 import { workspaceCommands } from "../../utils/workspaceCommands";
 import { ModelPicker } from "./ModelPicker";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { useStore } from "../../stores/useStore";
+import { SessionOffline, useAgentAction } from "./SessionOffline";
 import { Codicon } from "../Codicon";
 import type { ChatMessage, ChatResponse } from "./chatModel";
 
 const codexCommands = [["Model & effort", "/model"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage & status", "/status"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agents"], ["Resume a chat", "/resume"], ["Fork this chat", "/fork"], ["Changes", "/diff"], ["Compact context", "/compact"]];
 const claudeCommands = [["Model", "/model"], ["Effort", "/effort"], ["Permissions", "/permissions"], ["Plan", "/plan"], ["Usage", "/usage"], ["Status", "/status"], ["Context", "/context"], ["Tools", "/mcp"], ["Skills", "/skills"], ["Agents", "/agents"], ["Tasks", "/tasks"], ["Resume a chat", "/resume"], ["Branch this chat", "/branch"], ["Fork to background", "/fork"], ["Rewind", "/rewind"], ["Changes", "/diff"], ["Compact context", "/compact"], ["Sign in", "/login"], ["Help", "/help"]];
 
-function useAgentAction(sessionId: string, onRefresh: () => void) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const action = async (name: "stop" | "restart") => {
-    if (busy) return;
-    setBusy(true); setError("");
-    try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/${name}`, { method: "POST" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Please try again.");
-      if (name === "restart") {
-        const store = useStore.getState();
-        const entry = [...store.sessions.entries()].find(([, s]) => s.sessionId === sessionId);
-        if (entry) store.updateSession(entry[0], { status: "running" });
-      }
-      onRefresh();
-    } catch (error) { setError((error as Error).message); }
-    finally { setBusy(false); }
-  };
-  return { busy, error, action };
-}
-
-export function AgentConnection({ sessionId, control, onRefresh, onContinue }: { sessionId: string; control?: ChatResponse["control"]; onRefresh: () => void; onContinue?: () => void }) {
-  const { busy, error, action } = useAgentAction(sessionId, onRefresh);
+export function AgentConnection({ sessionId, agentId = "", control, onRefresh, onContinue }: { sessionId: string; agentId?: string; control?: ChatResponse["control"]; onRefresh: () => void; onContinue?: () => void }) {
   if (!control || ["ready", "working"].includes(control.phase)) return null;
+  // A stopped agent takes no messages: one card stands in for the composer.
+  if (control.canResume) return <SessionOffline sessionId={sessionId} agentId={agentId} title={control.title} detail={control.detail} onRefresh={onRefresh} />;
   return <div className="pane-chat-controls">
-    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.canResume ? <button type="button" disabled={busy} onClick={() => void action("restart")}>Resume chat</button> : control.phase === "attention" && onContinue ? <button type="button" onClick={onContinue}>{control.title === "Sign in to continue" ? "Sign in" : control.title === "The agent needs attention" ? "Open details" : "Answer question"}</button> : null}</div>
-    {error && <p role="alert">{error}</p>}
+    <div className="pane-agent-state" role="status"><span><strong>{control.title}</strong><small>{control.detail}</small></span>{control.phase === "attention" && onContinue ? <button type="button" onClick={onContinue}>{control.title === "Sign in to continue" ? "Sign in" : control.title === "The agent needs attention" ? "Open details" : "Answer question"}</button> : null}</div>
   </div>;
 }
 

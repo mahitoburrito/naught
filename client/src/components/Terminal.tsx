@@ -6,6 +6,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { useStore, AgentStatus } from "../stores/useStore";
+import { SessionOffline } from "./chat/SessionOffline";
 import {
   clampTerminalFontSize,
   getTerminalFontFamily,
@@ -24,6 +25,8 @@ interface TerminalProps {
   onReady?: (sendInput: (text: string) => void) => void;
   autoFocus?: boolean;
   restoreOnUnmount?: boolean;
+  /** Show the offline card over a stopped session. Off where a chat beside it already does. */
+  offlineCard?: boolean;
 }
 
 // Quote a path for shell pasting if it contains characters that would break tokenization.
@@ -381,7 +384,11 @@ export function Terminal({
   onReady,
   autoFocus = false,
   restoreOnUnmount = false,
+  offlineCard = false,
 }: TerminalProps) {
+  // A stopped session shows the same card as a chat, with a button that works.
+  const stopped = useStore((state) => offlineCard ? state.sessions.get(nodeId) : undefined);
+  const offline = stopped?.status === "disconnected";
   const updateSession = useStore((state) => state.updateSession);
   const preferredTerminalTheme = useStore((state) => state.terminalTheme);
   const isLight = useColorScheme() === "light";
@@ -800,6 +807,11 @@ export function Terminal({
           overflow: "hidden",
         }}
       />
+      {offline && stopped && (
+        <div className="terminal-offline" data-blank={stopped.isRestored ? "true" : undefined}>
+          <SessionOffline sessionId={sessionId} agentId={stopped.agentId} />
+        </div>
+      )}
       {isDragOver && (
         <div
           className="pointer-events-none absolute inset-0 flex items-center justify-center"

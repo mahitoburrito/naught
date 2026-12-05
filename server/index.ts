@@ -368,16 +368,13 @@ export async function startServer(): Promise<number> {
       log(`[ws] Connected to ${sessionId}`);
       session.clients.add(ws);
 
-      // Send buffered output or restoration message
+      // Send buffered output
       if (session.outputBuffer.length > 0 && !session.isRestored && session.pty) {
         const history = session.outputBuffer.join("");
         ws.send(JSON.stringify({ type: "output", data: history }));
-      } else if (session.isRestored || !session.pty) {
-        ws.send(JSON.stringify({
-          type: "output",
-          data: "\x1b[38;5;245mSession was disconnected.\r\nClick \"Spawn Fresh\" to start a new session.\x1b[0m\r\n"
-        }));
       }
+      // A stopped session sends no text: the pane shows its own offline card
+      // with the button that starts it again.
 
       ws.send(JSON.stringify({
         type: "status",

@@ -186,6 +186,7 @@ export function FocusMode() {
           nodeId={entry.nodeId}
           cwd={info.cwd}
           glass
+          offlineCard={paneView === "terminal"}
           onOpenFile={(path) =>
             setOpenedFiles((current) => ({ ...current, [entry.nodeId]: path }))
           }

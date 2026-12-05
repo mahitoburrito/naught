@@ -150,6 +150,7 @@ export function Sidebar() {
                   nodeId={selectedNodeId}
                   cwd={session.cwd}
                   glass
+                  offlineCard
                 />
               </div>
             )}

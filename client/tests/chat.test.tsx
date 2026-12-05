@@ -325,6 +325,16 @@ it("blocks a ready transcript while the agent shows a login screen", async () =>
   expect((screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement).disabled).toBe(true);
   expect(Socket.instances[0].sent).toHaveLength(0);
 });
+it("shows a stopped chat as one card with its resume button, in place of the composer", async () => {
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ state: "ready", messages: [], control: { phase: "offline", title: "Session offline", detail: "Your chat is saved. Resume to keep going.", canSend: false, canResume: true, canStop: false } }) } as Response);
+  render(<SessionChat sessionId="stopped" directory="/repo" statusLabel="Offline" statusColor="grey" agentId="claude" agentName="Claude" agentColor="blue" />);
+  act(() => Socket.instances[0].open()); await flush();
+  expect(screen.getAllByText("Your chat is saved. Resume to keep going.")).toHaveLength(1);
+  expect(screen.queryByRole("heading", { name: "What would you like to build?" })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Message Claude" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Resume chat" })); await flush();
+  expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url) === "/api/sessions/stopped/restart" && init?.method === "POST")).toBe(true);
+});
 it("choosing a command preserves an existing draft and does not send anything", async () => {
   render(<SessionChat sessionId="commands" directory="/repo" statusLabel="Ready" statusColor="green" agentId="codex" agentName="Codex" agentColor="blue" />);
   act(() => Socket.instances[0].open()); await flush();
