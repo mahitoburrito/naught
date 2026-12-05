@@ -78,6 +78,9 @@ node bin/pane-server.cjs serve              # on the server
 node bin/pane-server.cjs connect me@server  # on your laptop
 ```
 
+In the Pane app, **File → Connect to a Server…** opens the server's chats in
+their own window instead.
+
 ## Requirements
 
 - **Desktop app:** Just download and run — everything is bundled

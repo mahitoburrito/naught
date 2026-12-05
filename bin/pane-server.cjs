@@ -5,13 +5,14 @@
 //
 //   On the server:  pane-server serve            (keeps the agents running)
 //   On the laptop:  pane-server connect me@host  (opens Pane from the server)
-const { spawn, execFileSync } = require("node:child_process");
+const { execFileSync } = require("node:child_process");
 const { existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { homedir } = require("node:os");
 
+const { DEFAULT_PORT, portProblem, hostProblem, openLink } = require("./pane-link.cjs");
+
 const ROOT = join(__dirname, "..");
-const DEFAULT_PORT = 7968; // Not 6968, so a Pane on the laptop keeps its own port.
 const HELP = `Pane server: agents that keep working when your laptop is closed.
 
   pane-server serve [--port ${DEFAULT_PORT}]
@@ -33,11 +34,9 @@ function readPort(args) {
   const at = args.indexOf("--port");
   const inline = args.find(arg => arg.startsWith("--port="));
   const value = inline ? inline.slice(7) : at >= 0 ? args[at + 1] : process.env.PANE_SERVER_PORT || String(DEFAULT_PORT);
-  const port = Number(value);
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) fail(`"${value}" is not a usable port. Pick a number from 1024 to 65535.`);
-  return port;
+  if (portProblem(value)) fail(portProblem(value));
+  return Number(value);
 }
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function serve(args) {
   const port = readPort(args);
@@ -85,55 +84,28 @@ RestartSec=5
 WantedBy=default.target`);
 }
 
-async function reachable(port) {
-  try {
-    const response = await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(2500) });
-    return response.ok && /text\/html/.test(response.headers.get("content-type") || "");
-  } catch { return false; }
-}
-
 async function connect(args) {
   const port = readPort(args);
   const portValueAt = args.indexOf("--port") + 1;
   const host = args.find((arg, index) => !arg.startsWith("--") && !(portValueAt > 0 && index === portValueAt));
   if (!host) fail(`Say which computer to connect to, the way you would for ssh:\n\n  pane-server connect me@my-server\n`);
-  // The host goes to ssh as one argument, never through a shell, and can
-  // never be read as an ssh option.
-  if (host.startsWith("-") || !/^[A-Za-z0-9._@:\[\]-]+$/.test(host)) fail(`"${host}" does not look like an ssh host. Use something like me@my-server.`);
-  if (await reachable(port)) fail(`Something on this laptop already answers on port ${port}. Close it, or use another port on both sides with --port.`);
+  if (hostProblem(host)) fail(hostProblem(host));
 
-  let opened = false, everUp = false, stopping = false, child = null, wait = 2000;
-  const stop = () => { stopping = true; child?.kill(); process.exit(0); };
-  process.on("SIGINT", stop); process.on("SIGTERM", stop);
+  let opened = false;
   console.log(`Connecting to Pane on ${host}…`);
-  while (!stopping) {
-    child = spawn(process.env.PANE_SSH || "ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-      "-L", `127.0.0.1:${port}:127.0.0.1:${port}`, "--", host], { stdio: ["inherit", "inherit", "inherit"] });
-    let exited = false;
-    const done = new Promise(resolve => child.once("exit", () => { exited = true; resolve(); }));
-    child.once("error", error => { console.error(error.code === "ENOENT" ? "ssh was not found on this laptop." : error.message); });
-    // SSH is up once Pane answers through it.
-    let up = false;
-    for (let tries = 0; tries < 40 && !exited && !up; tries++) { up = await reachable(port); if (!up) await sleep(500); }
-    if (up) {
-      everUp = true; wait = 2000;
-      const address = `http://localhost:${port}`;
-      console.log(`Connected. Pane from ${host} is at ${address}  (Ctrl+C to disconnect; the agents keep running)`);
-      if (!opened && !args.includes("--no-open")) {
-        opened = true;
-        try { execFileSync(process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open", [address], { stdio: "ignore" }); } catch { /* The address is printed above. */ }
-      }
-    } else if (!exited) {
-      child.kill();
-      if (!everUp) fail(`Reached ${host}, but Pane is not answering there. On that computer, run:\n\n  pane-server serve${port === DEFAULT_PORT ? "" : ` --port ${port}`}\n`);
-    }
-    await done;
-    if (stopping) break;
-    if (!everUp) fail(`Could not connect to ${host}. Check that "ssh ${host}" works, then try again.`);
-    // A closed laptop drops the link. The agents never noticed; just reconnect.
-    console.log(`Connection lost. Trying again in ${Math.round(wait / 1000)}s…`);
-    await sleep(wait); wait = Math.min(wait * 2, 30_000);
-  }
+  // The link itself (the ssh forward and its reconnects) is bin/pane-link.cjs.
+  const link = openLink({ host, port, on: event => {
+    if (event.state === "lost") console.log(`Connection lost. Trying again in ${Math.round(event.retryMs / 1000)}s…`);
+    if (event.state !== "connected") return;
+    console.log(`Connected. Pane from ${host} is at ${event.address}  (Ctrl+C to disconnect; the agents keep running)`);
+    if (opened || args.includes("--no-open")) return;
+    opened = true;
+    try { execFileSync(process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open", [event.address], { stdio: "ignore" }); } catch { /* The address is printed above. */ }
+  } });
+  const stop = () => { link.stop(); process.exit(0); };
+  process.on("SIGINT", stop); process.on("SIGTERM", stop);
+  const failure = await link.closed;
+  if (failure) fail(failure);
 }
 
 const [command, ...rest] = process.argv.slice(2);

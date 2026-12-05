@@ -31,21 +31,34 @@ loginctl enable-linger "$USER"
 
 ## Connect from your laptop
 
+In the Pane app, choose **File → Connect to a Server…**, type the server the
+way you type it after `ssh` (such as `me@my-server`) and press **Connect**.
+Pane from the server opens in its own window, titled **Pane on me@my-server**.
+The app remembers the server for next time.
+
+Example: close the laptop with that window open. Open it later: the window
+says **Connection lost**, then shows your chats again by itself.
+
+Closing the window only disconnects you; the agents keep going. `ssh` to that
+server must already work in Terminal without typing a password, because the
+app has nowhere to ask for one.
+
+Without the app, the same link from a terminal:
+
 ```sh
 node bin/pane-server.cjs connect me@my-server
 ```
 
-Pane from the server opens in your browser at `http://localhost:7968`. Leave
-the command running. After the laptop wakes it reconnects by itself. Ctrl+C
-only disconnects you; the agents keep going.
+That opens Pane from the server in your browser at `http://localhost:7968`.
+Leave the command running. Ctrl+C only disconnects you.
 
-Your laptop's own Pane app is separate and keeps its own chats on port 6968.
+Your laptop's own Pane is separate and keeps its own chats on port 6968.
 
 ## What happens when
 
 | You do this | The agents |
 | --- | --- |
-| Close the laptop, lose Wi-Fi, press Ctrl+C on `connect` | Keep working |
+| Close the laptop, lose Wi-Fi, close the server's window, press Ctrl+C on `connect` | Keep working |
 | Restart the server, or it crashes | Claude and Codex chats that were running start again in the same conversation |
 | Stop an agent yourself | It stays stopped until you press **Resume chat** |
 
@@ -58,11 +71,24 @@ Your laptop's own Pane app is separate and keeps its own chats on port 6968.
   as you can use your agents, exactly as they could use your shell.
 - The agents run with the server's files and logins, not your laptop's. Clone
   the projects you want them to work on onto the server.
+- In the app, the server's window is an ordinary web page. It has no bridge to
+  the app (`window.electronAPI` does not exist there), no Node, and its own
+  cookie jar, so the laptop's sign-in is never sent to the server. It can only
+  show the one forwarded address; other links open in your normal browser.
+  The server's page is never loaded into the app's main window.
+- The server you type is checked the same way in the app and in `connect`,
+  and is handed to `ssh` as one argument, never through a shell.
 
 ## Limits today
 
-- The server's chats open in a browser tab, not inside the Mac app's window.
+- The server's chats open in their own window, not next to the laptop's
+  chats in the main window. One server window at a time.
+- Menu shortcuts such as ⌘N still act on the laptop's own Pane, even while
+  the server's window is in front. Use the buttons in the server's window.
+- The app cannot ask for an ssh password or a new host key. Run
+  `ssh me@my-server` once in Terminal first.
 - Not yet run on a real remote server: `npm run test:server` checks the two
-  commands on one machine with a stand-in for `ssh`.
+  commands and the app's window on one machine with a stand-in for `ssh`.
+  The menu item itself was not clicked in a running app.
 - Gemini does not reopen its conversation after a server restart. It shows
   **Start again**.

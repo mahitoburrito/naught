@@ -48,7 +48,7 @@
     "test:titles": "npm run build:electron && node scripts/test-title-generator.mjs",
     "start": "node bin/openui-desktop.js",
     "server": "node bin/pane-server.cjs serve",
-    "test:server": "npm run build:electron && node --test scripts/test-pane-server.mjs",
+    "test:server": "npm run build:electron && node --test scripts/test-pane-server.mjs && electron scripts/test-server-window.cjs",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
     "prepublishOnly": "npm run build",
@@ -121,6 +121,7 @@
       "resources/**/*",
       "bin/openui-control.js",
       "bin/pane-browser-mcp.cjs",
+      "bin/pane-link.cjs",
       "bin/openui-multiplayer-tools.cjs",
       "bin/openui-multiplayer-mcp.cjs",
       "bin/openui-remote-link.cjs"

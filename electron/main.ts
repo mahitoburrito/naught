@@ -15,6 +15,7 @@ import { initPRBE, cleanupPRBE } from "./prbe";
 import { destroyBrowserView, registerBrowserViewIpc } from "./browserView";
 import { startMacAutoUpdater, installPendingUpdateOnQuit } from "./macUpdater";
 import { keepAwakeEnabled, setKeepAwake, startKeepAwake, stopKeepAwake } from "./keepAwake";
+import { openServerWindow, closeServerWindow, isServerWindow } from "./serverWindow";
 
 // A new display name must not move existing chats, cookies, or saved logins.
 const existingUserData = app.getPath("userData");
@@ -31,6 +32,10 @@ function installPaneMenu() {
     mainWindow.webContents.send("pane:new-agent", agent);
   };
   const shortcut = (action: "focus" | "close-pane" | "delete-chat") => {
+    // In the server's window ⌘W closes that window. Its agents run on the
+    // server, so nothing stops.
+    const front = BrowserWindow.getFocusedWindow();
+    if (action === "close-pane" && isServerWindow(front)) { front!.close(); return; }
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.webContents.send("pane:shortcut", action);
   };
@@ -42,6 +47,9 @@ function installPaneMenu() {
       { label: "New Claude Code Chat", accelerator: "CmdOrCtrl+Shift+1", click: () => startChat("claude") },
       { label: "New Codex Chat", accelerator: "CmdOrCtrl+Shift+2", click: () => startChat("codex") },
       { label: "New Gemini Chat", accelerator: "CmdOrCtrl+Shift+3", click: () => startChat("gemini") },
+      { type: "separator" },
+      // Pane from a computer that stays on, in its own unprivileged window.
+      { label: "Connect to a Server…", click: () => { openServerWindow(); } },
       { type: "separator" },
       { label: "Add to Focus…", accelerator: "CmdOrCtrl+O", click: () => shortcut("focus") },
       // ⌘W closes the chat pane in front, not the window: closing the window
@@ -245,6 +253,8 @@ function createWindow() {
       }
     }
     destroyBrowserView();
+    // Closing this window quits Pane, so the server's window goes with it.
+    closeServerWindow();
     mainWindow = null;
   });
 }
@@ -420,6 +430,7 @@ app.on("window-all-closed", () => {
 
 app.on("will-quit", () => {
   stopKeepAwake();
+  closeServerWindow();
   localSources?.close();
   void localRunners?.close();
   void fileSync?.stop();
