@@ -16,6 +16,7 @@ import { startMultiplayer, multiplayerLocalUrl } from "./multiplayer";
 import { TERMINAL_WS_MAX_PAYLOAD_BYTES } from "./services/multiplayerTransport";
 import { apiRoutes, recordSessionStatuses, restartSession } from "./routes/api";
 import { agentChatRoutes } from "./routes/agentChats";
+import { leaveHostSession } from "./services/hostSession";
 import { workLogRoutes } from "./routes/workLog";
 import { pruneRecordings } from "./services/sessionRecorder";
 import { prbeRoutes } from "./routes/prbe";
@@ -287,6 +288,10 @@ function tryListen(app: Hono, port: number): Promise<{ server: any; port: number
 
 // Start server, auto-resolving port conflicts
 export async function startServer(): Promise<number> {
+  // Before any agent or helper is started: do not pass on another agent
+  // session's settings (see hostSession.ts).
+  const left = leaveHostSession();
+  if (left.length) log(`[server] Opened from inside another agent session; dropped ${left.length} of its settings`);
   restoreLocalSourceFences(join(process.env.OPENUI_MULTIPLAYER_DIR || join(homedir(), ".openui-multiplayer"), "local-sources"));
   restoreDesktopSourceFences(join(process.env.OPENUI_RUNNERS_DIR || join(homedir(), ".openui-runners"), "sources"));
   const wasRunning = await restoreSessions();
