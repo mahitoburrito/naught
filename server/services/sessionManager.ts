@@ -1,4 +1,5 @@
 import { withPaneBrowser } from "./agentModels";
+import { agentPath } from "./agentCli";
 import { exec as execCb } from "child_process";
 import { promisify } from "util";
 import * as pty from "node-pty";
@@ -566,6 +567,8 @@ export async function createSession(params: {
           FORCE_COLOR: "1",
           OPENUI_SESSION_ID: sessionId,
           OPENUI_PORT: String(serverPort),
+          // `pane chats …`: how an agent asks to start and steer other chats.
+          PATH: agentPath(),
         };
       })() as Record<string, string>,
       cols: DEFAULT_PTY_COLS,
@@ -831,6 +834,7 @@ export async function restoreSessions(): Promise<string[]> {
       launchCheckpoint: node.launchCheckpoint,
       claudeSessionId: node.claudeSessionId,
       codexSessionId: node.codexSessionId,
+      parentSessionId: node.parentSessionId,
     };
 
     sessions.set(node.sessionId, session);

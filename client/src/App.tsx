@@ -86,6 +86,18 @@ async function maybeAutoOpenDiff(repo: string | undefined) {
   }
 }
 
+/**
+ * A chat an agent just started opens as a pane beside the chat that asked for
+ * it. With started chats hidden it still joins, and shows once they are shown.
+ */
+function openStartedChat(sessionData: any) {
+  const state = useStore.getState();
+  if (!sessionData?.parentSessionId || !state.sessions.has(sessionData.nodeId) || state.focusedSessionIds.includes(sessionData.nodeId)) return;
+  if (!state.focusedSessionIds.some(id => state.sessions.get(id)?.sessionId === sessionData.parentSessionId)) return;
+  state.setWorkspaceView(sessionData.nodeId, /claude|codex/i.test(sessionData.agentId) ? "chat" : "terminal");
+  state.setFocusedSessions([...state.focusedSessionIds, sessionData.nodeId]);
+}
+
 function restoreServerSessionToCanvas(sessionData: any) {
   if (!sessionData?.nodeId || !sessionData?.sessionId) return;
 
@@ -126,6 +138,8 @@ function restoreServerSessionToCanvas(sessionData: any) {
     worktreePaths: sessionData.worktreePaths,
     launchCheckpoint: sessionData.launchCheckpoint,
     changeSummary: sessionData.changeSummary,
+    parentSessionId: sessionData.parentSessionId,
+    spawnRequest: sessionData.spawnRequest,
   };
 
   addSession(sessionData.nodeId, restoredSession);
@@ -267,6 +281,7 @@ function AppContent() {
               const existing = currentSessions.get(sessionData.nodeId);
               if (!existing && hasRestoredRef.current) {
                 restoreServerSessionToCanvas(sessionData);
+                openStartedChat(sessionData);
                 continue;
               }
               if (existing) {
@@ -288,6 +303,12 @@ function AppContent() {
                 if (existing.lastActivityAt !== sessionData.lastActivityAt) {
                   sessionUpdates.lastActivityAt = sessionData.lastActivityAt;
                 }
+                if (existing.parentSessionId !== sessionData.parentSessionId) {
+                  sessionUpdates.parentSessionId = sessionData.parentSessionId;
+                  // Seen a moment before its starter was recorded: it is still a chat just started.
+                  if (!existing.parentSessionId && Date.now() - Date.parse(existing.createdAt) < 60_000) openStartedChat(sessionData);
+                }
+                if (existing.spawnRequest?.id !== sessionData.spawnRequest?.id) sessionUpdates.spawnRequest = sessionData.spawnRequest;
 
                 if (Object.keys(sessionUpdates).length > 0) {
                   updateSession(sessionData.nodeId, sessionUpdates);
@@ -447,6 +468,8 @@ function AppContent() {
             worktreePaths: session.worktreePaths,
             launchCheckpoint: session.launchCheckpoint,
             changeSummary: session.changeSummary,
+            parentSessionId: session.parentSessionId,
+            spawnRequest: session.spawnRequest,
           });
 
           restoredNodes.push({

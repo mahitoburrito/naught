@@ -81,10 +81,11 @@ export function SessionListPanel() {
   const filtered = useMemo(() => {
     const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     return allEntries.filter(entry => {
+      if (store.hideStartedChats && entry.session.parentSessionId) return false;
       const text = `${titleFor(entry)} ${entry.session.agentName} ${projectFor(entry)} ${entry.session.gitBranch || ""} ${entry.session.sessionId}`.toLocaleLowerCase();
       return words.every(word => text.includes(word));
     });
-  }, [allEntries, query]);
+  }, [allEntries, query, store.hideStartedChats]);
   const groups = useMemo(() => {
     const pinned = filtered.filter(entry => pinnedSessionIds.includes(entry.nodeId));
     const recent = filtered.filter(entry => !pinnedSessionIds.includes(entry.nodeId));
@@ -215,7 +216,7 @@ export function SessionListPanel() {
                 <button type="button" className="chat-list-row" aria-label={`${title} ${statusLabel[session.status]}`} aria-current={selectedNodeId === nodeId ? "page" : undefined} aria-pressed={selectionMode ? selectedIds.has(nodeId) : undefined} title={`${title}\n${session.agentName} · ${projectFor(entry)} · ${statusLabel[session.status]}`} onClick={() => openChat(nodeId)} onDoubleClick={() => { if (!selectionMode) { setRenaming(nodeId); setName(title); } }}>
                   <span className="chat-list-icon" aria-hidden="true"><AgentIcon agentId={session.agentId} iconId={(entry.node?.data?.icon as string) || session.agentId} className="h-[13px] w-[13px]" style={{ color: getAgentAccentColor(session.agentId, session.customColor || session.color) }} /></span>
                   <span className="chat-list-text">
-                    <span className="chat-list-title">{title}</span>
+                    <span className="chat-list-title">{session.parentSessionId && <Codicon name="type-hierarchy-sub" size={11} className="chat-list-started" />}{title}</span>
                     <span className="chat-list-meta" aria-hidden="true"><span>{projectName(entry)}</span>{detail && <em data-tone={attention ? (session.status === "error" ? "error" : "attention") : busy ? "busy" : "done"}>{detail}</em>}</span>
                   </span>
                   {isOpen && <span className="chat-list-open-mark" title="In Focus" aria-hidden="true" />}
@@ -253,6 +254,7 @@ export function SessionListPanel() {
         <button role="menuitemradio" aria-checked={sessionListGrouping === "status"} type="button" onClick={() => { setSessionListGrouping("status"); setMenu(null); }}><Codicon name="pulse" size={14} />Group by status</button>
         <button role="menuitemradio" aria-checked={sessionListGrouping === "recent"} type="button" onClick={() => { setSessionListGrouping("recent"); setMenu(null); }}><Codicon name="history" size={14} />Recent chats</button>
         <button role="menuitemradio" aria-checked={sessionListGrouping === "project"} type="button" onClick={() => { setSessionListGrouping("project"); setMenu(null); }}><Codicon name="folder" size={14} />Group by project</button>
+        {allEntries.some(entry => entry.session.parentSessionId) && <button role="menuitemcheckbox" aria-checked={store.hideStartedChats} type="button" onClick={() => { store.setHideStartedChats(!store.hideStartedChats); setMenu(null); }}><Codicon name={store.hideStartedChats ? "eye" : "eye-closed"} size={14} />{store.hideStartedChats ? "Show chats started by agents" : "Hide chats started by agents"}</button>}
         <button role="menuitem" type="button" onClick={() => { setSelectingForFocus(false); setSelectionMode(true); setMenu(null); }}><Codicon name="checklist" size={14} />Select chats</button>
       </>}
     </div>, document.body)}

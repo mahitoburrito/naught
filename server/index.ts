@@ -15,6 +15,8 @@ import { homedir } from "os";
 import { startMultiplayer, multiplayerLocalUrl } from "./multiplayer";
 import { TERMINAL_WS_MAX_PAYLOAD_BYTES } from "./services/multiplayerTransport";
 import { apiRoutes, recordSessionStatuses, restartSession } from "./routes/api";
+import { agentChatRoutes } from "./routes/agentChats";
+import { workLogRoutes } from "./routes/workLog";
 import { pruneRecordings } from "./services/sessionRecorder";
 import { prbeRoutes } from "./routes/prbe";
 import { probeResearchRoutes } from "./routes/probeResearch";
@@ -221,6 +223,8 @@ app.all("/api/multiplayer/*", async c => {
   return fetch(`http://localhost:${port}${c.req.path}${new URL(c.req.url).search}`, { method, headers, body });
 });
 
+app.route("/api/agent-chats", agentChatRoutes);
+app.route("/api/worklog", workLogRoutes);
 app.route("/api", apiRoutes);
 app.route("/api/prbe", prbeRoutes);
 app.route("/api/probe-research", probeResearchRoutes);

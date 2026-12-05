@@ -87,6 +87,10 @@ export interface AgentSession {
   launchCheckpoint?: CheckpointSummary;
   // Current uncommitted changes in this session's repo
   changeSummary?: AgentChangeSummary;
+  // The chat whose agent started this one (`pane chats start`).
+  parentSessionId?: string;
+  // This chat's agent is asking to start other chats and waits for an answer.
+  spawnRequest?: { id: string; count: number; reason: string };
 }
 
 export interface DeletedSession {
@@ -106,7 +110,7 @@ export interface DeleteToast {
 // value for older callers and means "go home"; the canvas itself is now a
 // side panel (canvasPanelOpen) that floats over the workspace.
 export type ViewMode = "canvas" | "focus" | "markdown" | "diff" | "research";
-export type SidePanelTab = "canvas" | "timeline";
+export type SidePanelTab = "canvas" | "timeline" | "log";
 export type SessionListGrouping = "status" | "recent" | "project";
 export type StatusFilter = AgentStatus | "all";
 
@@ -227,6 +231,9 @@ interface AppState {
   togglePinnedSession: (nodeId: string) => void;
   sessionListGrouping: SessionListGrouping;
   setSessionListGrouping: (grouping: SessionListGrouping) => void;
+  /** Chats that agents started are kept out of the panes and the chat list. */
+  hideStartedChats: boolean;
+  setHideStartedChats: (hide: boolean) => void;
   sessionReadAt: Record<string, number>;
   markSessionRead: (nodeId: string, at?: number) => void;
 
@@ -338,8 +345,9 @@ function loadPersistedUIState(): Partial<AppState> {
         sessionListOpen: parsed.sessionListOpen ?? true,
         pinnedSessionIds: Array.isArray(parsed.pinnedSessionIds) ? [...new Set<string>(parsed.pinnedSessionIds.filter((id: unknown) => typeof id === "string"))].slice(0, 500) : [],
         sessionListGrouping: (["status", "recent", "project"].includes(parsed.sessionListGrouping) ? parsed.sessionListGrouping : "status") as SessionListGrouping,
+        hideStartedChats: parsed.hideStartedChats === true,
         canvasPanelOpen: parsed.canvasPanelOpen === true,
-        sidePanelTab: (parsed.sidePanelTab === "timeline" ? "timeline" : "canvas") as SidePanelTab,
+        sidePanelTab: (["timeline", "log"].includes(parsed.sidePanelTab) ? parsed.sidePanelTab : "canvas") as SidePanelTab,
         canvasPanelWidth: clampCanvasPanelWidth(parsed.canvasPanelWidth),
         canvasPanelWide: parsed.canvasPanelWide !== false,
         sessionReadAt: parsed.sessionReadAt && typeof parsed.sessionReadAt === "object" ? Object.fromEntries(Object.entries(parsed.sessionReadAt).filter(([, at]) => typeof at === "number" && Number.isFinite(at))) as Record<string, number> : {},
@@ -553,6 +561,8 @@ export const useStore = create<AppState>((set) => ({
   }),
   sessionListGrouping: persisted.sessionListGrouping ?? "status",
   setSessionListGrouping: (sessionListGrouping) => set({ sessionListGrouping }),
+  hideStartedChats: persisted.hideStartedChats ?? false,
+  setHideStartedChats: (hideStartedChats) => set({ hideStartedChats }),
   sessionReadAt: persisted.sessionReadAt ?? {},
   markSessionRead: (nodeId, at = Date.now()) => set((state) => at <= (state.sessionReadAt[nodeId] || 0) ? {} : ({ sessionReadAt: { ...state.sessionReadAt, [nodeId]: at } })),
   statusFilter: "all",
@@ -788,6 +798,7 @@ useStore.subscribe((state) => {
         sessionListOpen: state.sessionListOpen,
         pinnedSessionIds: state.pinnedSessionIds,
         sessionListGrouping: state.sessionListGrouping,
+        hideStartedChats: state.hideStartedChats,
         canvasPanelOpen: state.canvasPanelOpen,
         sidePanelTab: state.sidePanelTab,
         canvasPanelWidth: state.canvasPanelWidth,

@@ -155,7 +155,7 @@ it("collapses and reopens the sidebar; the rail holds only places, with search i
   const rail = screen.getByRole("navigation", { name: "Workspace navigation" });
   // Nothing the chat list already offers is repeated on the rail, and
   // arranging panes only appears once there are two of them.
-  expect(within(rail).getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Show chats", "Canvas", "Timeline", "Web preview", "Code editor", "Model training", "People & shared sessions"]);
+  expect(within(rail).getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Show chats", "Canvas", "Timeline", "Work log", "Web preview", "Code editor", "Model training", "People & shared sessions"]);
   expect(rail.querySelector(".workspace-rail-bottom .workspace-rail-brand")).toBeTruthy();
   // With the chats hidden the rail tucks away too, behind a strip at the left edge.
   expect(rail.getAttribute("data-tucked")).toBe("true");

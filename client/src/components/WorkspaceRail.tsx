@@ -1,7 +1,7 @@
 import { FocusLayoutTools } from "./FocusLayoutTools";
 import { agentWorkingDirectory } from "../utils/agentLauncher";
 import type { RefObject } from "react";
-import { Code2, Globe, History, LayoutGrid, LineChart, PanelLeft, Users } from "lucide-react";
+import { BookOpen, Code2, Globe, History, LayoutGrid, LineChart, PanelLeft, Users } from "lucide-react";
 import { useStore } from "../stores/useStore";
 import { useMultiplayerUI } from "./MultiplayerCanvas";
 import { sidePanelShortcutLabel } from "./SidePanel";
@@ -25,7 +25,8 @@ export function WorkspaceRail({ chatsOpen, toggleChats, addChats, triggerRef, tu
   const timelineOn = sideOpen && store.sidePanelTab === "timeline";
   // The side panel floats over the workspace, so opening it from a full view
   // (diff, markdown, training) returns home first.
-  const toggleSide = (tab: "canvas" | "timeline") => {
+  const logOn = sideOpen && store.sidePanelTab === "log";
+  const toggleSide = (tab: "canvas" | "timeline" | "log") => {
     if (sideOpen && store.sidePanelTab === tab) { store.setCanvasPanelOpen(false); return; }
     if (store.viewMode !== "focus") store.setViewMode("focus");
     store.openSidePanel(tab);
@@ -40,6 +41,7 @@ export function WorkspaceRail({ chatsOpen, toggleChats, addChats, triggerRef, tu
     <span className="workspace-rail-divider" />
     <button type="button" aria-label="Canvas" title={`Canvas (${sidePanelShortcutLabel()})`} aria-current={canvasOn ? "page" : undefined} aria-pressed={canvasOn} data-active={canvasOn} onClick={() => toggleSide("canvas")}><LayoutGrid size={18} strokeWidth={1.6} /></button>
     <button type="button" aria-label="Timeline" title="Timeline · everything your agents did" aria-pressed={timelineOn} data-active={timelineOn} onClick={() => toggleSide("timeline")}><History size={18} strokeWidth={1.6} /></button>
+    <button type="button" aria-label="Work log" title="Work log · decisions and past chats" aria-pressed={logOn} data-active={logOn} onClick={() => toggleSide("log")}><BookOpen size={18} strokeWidth={1.6} /></button>
     <button type="button" aria-label="Web preview" title="Browser" data-active={store.browserPanelOpen} onClick={() => store.setBrowserPanelOpen(!store.browserPanelOpen)}><Globe size={18} strokeWidth={1.6} /></button>
     <button type="button" aria-label="Code editor" title="Code editor · /editor" data-active={store.editorOpen} onClick={() => store.editorOpen ? store.setEditorOpen(false) : store.openEditor(agentWorkingDirectory())}><Code2 size={18} strokeWidth={1.6} /></button>
     <div className="workspace-rail-bottom">

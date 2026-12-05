@@ -11,6 +11,7 @@ import { Terminal } from "./Terminal";
 import { WorkspaceIconButton } from "./WorkspaceChrome";
 import { focusGrid } from "../utils/focusLayout";
 import { HomeComposer } from "./HomeComposer";
+import { StartChatsRequest } from "./StartChatsRequest";
 
 // Only Claude and Codex have a chat view. Every other agent opens in its console.
 const hasChat = (agentId: string | undefined) => /claude|codex/i.test(agentId || "");
@@ -41,6 +42,8 @@ export function FocusMode() {
     selectedNodeId,
     sessions,
     nodes,
+    hideStartedChats,
+    setHideStartedChats,
   } = useStore();
 
   const layoutRef = useRef<HTMLDivElement>(null);
@@ -74,8 +77,10 @@ export function FocusMode() {
           session: sessions.get(nodeId),
           node: nodes.find((node) => node.id === nodeId),
         }))
-        .filter((entry) => entry.session != null),
-    [focusedSessionIds, nodes, sessions],
+        .filter((entry) => entry.session != null)
+        // Chats that agents started stay out of the way when asked to.
+        .filter((entry) => !(hideStartedChats && entry.session!.parentSessionId)),
+    [focusedSessionIds, nodes, sessions, hideStartedChats],
   );
 
   useEffect(() => {
@@ -160,6 +165,7 @@ export function FocusMode() {
     const status = statusConfig[info.status] || statusConfig.idle;
     const color = getAgentAccentColor(info.agentId, info.customColor || info.color);
     const title = info.customName || info.agentName;
+    const startedCount = [...sessions.values()].filter(session => session.parentSessionId === info.sessionId).length;
     const paneView = hasChat(info.agentId) ? workspaceViews[entry.nodeId] || "chat" : "terminal";
     if (paneView !== "chat") terminalVisited.current.add(entry.nodeId);
     // In words, not only a dot: what this agent is doing right now.
@@ -240,6 +246,7 @@ export function FocusMode() {
             />
           </span>
           <strong title={title} className="pane-heading min-w-0 flex-1 truncate text-[11px] text-zinc-300">{title}</strong>
+          {startedCount > 0 && <button type="button" className="focus-pane-started titlebar-no-drag" aria-pressed={hideStartedChats} aria-label={`${startedCount} ${startedCount === 1 ? "chat" : "chats"} started by ${title}. ${hideStartedChats ? "Show" : "Hide"} started chats`} title={hideStartedChats ? "Show the chats this agent started" : "Hide the chats this agent started"} onClick={() => setHideStartedChats(!hideStartedChats)}><Codicon name={hideStartedChats ? "eye-closed" : "type-hierarchy-sub"} size={12} />{startedCount}</button>}
           {paneState && <span className="focus-pane-state" aria-hidden="true" data-tone={info.status === "waiting_input" ? "attention" : info.status === "error" ? "error" : info.status === "disconnected" ? "off" : "busy"}>{paneState}</span>}
           <span className="focus-pane-status" role="status" aria-label={status.label} title={status.label} style={{ backgroundColor: status.color }} />
           <button type="button" className="focus-pane-pin titlebar-no-drag" aria-label={`${pinnedSessionIds.includes(entry.nodeId) ? "Unpin" : "Pin"} ${title}`} aria-pressed={pinnedSessionIds.includes(entry.nodeId)} title={pinnedSessionIds.includes(entry.nodeId) ? "Unpin chat" : "Pin chat in Focus"} onClick={() => togglePinnedSession(entry.nodeId)}><Codicon name="pin" size={12} /></button>
@@ -260,6 +267,7 @@ export function FocusMode() {
             iconSize={11}
           />
         </header>
+        {info.spawnRequest && <StartChatsRequest key={info.spawnRequest.id} request={info.spawnRequest} agentName={info.agentName} />}
         <div className="min-h-0 flex-1">{content}</div>
       </section>
     );

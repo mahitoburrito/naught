@@ -79,6 +79,7 @@ export function saveState(sessions: Map<string, Session>) {
       claudeSessionId: session.claudeSessionId,
       codexSessionId: session.codexSessionId,
       running: Boolean(session.pty) && !session.isRestored,
+      parentSessionId: session.parentSessionId,
     });
 
     saveBuffer(sessionId, session.outputBuffer);

@@ -83,6 +83,7 @@ export function HomeComposer() {
       {hasChats && <button type="button" onClick={() => useStore.getState().setFocusPickerOpen(true)}><Codicon name="comment-discussion" size={14} />Open a chat<kbd>{focusPickerShortcutLabel()}</kbd></button>}
       <button type="button" onClick={() => useStore.getState().openSidePanel("canvas")}><Codicon name="layout" size={14} />Canvas<kbd>{sidePanelShortcutLabel()}</kbd></button>
       <button type="button" onClick={() => useStore.getState().openSidePanel("timeline")}><Codicon name="history" size={14} />Timeline</button>
+      <button type="button" onClick={() => useStore.getState().openSidePanel("log")}><Codicon name="book" size={14} />Work log</button>
     </nav>
   </div>;
 }

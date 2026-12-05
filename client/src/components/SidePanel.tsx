@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { History, Map as MapIcon, Maximize2, Minimize2, X } from "lucide-react";
+import { BookOpen, History, Map as MapIcon, Maximize2, Minimize2, X } from "lucide-react";
 import { MAX_CANVAS_PANEL_WIDTH, MIN_CANVAS_PANEL_WIDTH, useStore, type SidePanelTab } from "../stores/useStore";
 import { SessionTimeline } from "./SessionTimeline";
+import { WorkLog } from "./WorkLog";
 
 const tabs: { id: SidePanelTab; label: string; Icon: typeof MapIcon }[] = [
   { id: "canvas", label: "Canvas", Icon: MapIcon },
   { id: "timeline", label: "Timeline", Icon: History },
+  { id: "log", label: "Log", Icon: BookOpen },
 ];
 
 export const sidePanelShortcutLabel = () => (/mac/i.test(navigator.platform) ? "⇧⌘M" : "Ctrl+Shift+M");
 
-/** One side surface over the workspace: the canvas map and the recorded
- *  timeline. It never replaces the panes underneath, and Escape closes it. */
+/** One side surface over the workspace: the canvas map, the recorded
+ *  timeline and the work log. It never replaces the panes underneath, and Escape closes it. */
 export function SidePanel({ children }: { children: ReactNode }) {
   const open = useStore(state => state.canvasPanelOpen);
   const tab = useStore(state => state.sidePanelTab);
@@ -64,7 +66,7 @@ export function SidePanel({ children }: { children: ReactNode }) {
   // Full views (diff, markdown, research) own the whole window.
   if (!open || viewMode !== "focus") return null;
 
-  return <aside ref={panel} className="side-panel" data-wide={wide} data-dragging={dragging} data-tab={tab} aria-label={tab === "canvas" ? "Canvas" : "Timeline"} style={wide ? undefined : { width }}>
+  return <aside ref={panel} className="side-panel" data-wide={wide} data-dragging={dragging} data-tab={tab} aria-label={tab === "canvas" ? "Canvas" : tab === "timeline" ? "Timeline" : "Work log"} style={wide ? undefined : { width }}>
     <div className="side-panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize side panel" aria-valuemin={MIN_CANVAS_PANEL_WIDTH} aria-valuemax={MAX_CANVAS_PANEL_WIDTH} aria-valuenow={width} tabIndex={wide ? -1 : 0} onPointerDown={startResize} onKeyDown={resizeWithKeys} onDoubleClick={() => { if (tab === "canvas") setWide(value => !value); }} />
     <header className="side-panel-header">
       <div className="side-panel-tabs" role="tablist" aria-label="Side panel">
@@ -76,7 +78,7 @@ export function SidePanel({ children }: { children: ReactNode }) {
       </div>
     </header>
     <div className="side-panel-body" role="tabpanel">
-      {tab === "canvas" ? children : <SessionTimeline />}
+      {tab === "canvas" ? children : tab === "timeline" ? <SessionTimeline /> : <WorkLog />}
     </div>
   </aside>;
 }

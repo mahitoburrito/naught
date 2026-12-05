@@ -14,6 +14,9 @@ import { readCodexGoal, goalFields } from "../services/chatGoal";
 import { createHash } from "node:crypto";
 import { findLiveCodexTranscript, type LocalCodexIdentity } from "../services/localCodexIdentity";
 import { localChatBlocked, assertLocalChatWritable } from "../services/localChatFence";
+import { agentPath } from "../services/agentCli";
+import { pendingSpawnRequest } from "../services/agentChats";
+import { archiveChat } from "../services/workLog";
 import { Hono } from "hono";
 import * as pty from "node-pty";
 import {
@@ -1818,7 +1821,7 @@ export function recordSessionStatuses() {
     lastTranscriptAt.set(id, now);
     if (/gemini/i.test(session.agentId)) {
       // Gemini has no chat view here; its own chat file still says what ran.
-      try { const entries = readGeminiEntries(id, session); recordTranscript(id, entries); nameSessionFromTranscript(id, entries); } catch { /* Best-effort, like all recording. */ }
+      try { const entries = readGeminiEntries(id, session); recordTranscript(id, entries); nameSessionFromTranscript(id, entries); archiveChat(id, session, entries); } catch { /* Best-effort, like all recording. */ }
       continue;
     }
     // Reading through the route reuses its transcript lookup and cache.
@@ -1858,7 +1861,10 @@ apiRoutes.get("/sessions", async (c) => {
     cwd: session.cwd,
     originalCwd: session.originalCwd,
     gitBranch: session.gitBranch,
-    status: await observedStatus(id, session),
+    // A chat asking to start others is waiting on its person, whatever its agent shows.
+    status: pendingSpawnRequest(id) ? "waiting_input" : await observedStatus(id, session),
+    parentSessionId: session.parentSessionId,
+    spawnRequest: (request => request ? { id: request.id, count: request.count, reason: request.reason } : undefined)(pendingSpawnRequest(id)),
     customName: session.customName,
     customColor: session.customColor,
     notes: session.notes,
@@ -1963,6 +1969,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
       lastTranscriptAt.set(sessionId, Date.now());
       recordTranscript(sessionId, parsed.messages);
       nameSessionFromTranscript(sessionId, parsed.messages);
+      archiveChat(sessionId, session, parsed.messages);
       return c.json({
         available: true,
         state: "ready",
@@ -2011,6 +2018,7 @@ apiRoutes.get("/sessions/:sessionId/messages", async (c) => {
     lastTranscriptAt.set(sessionId, Date.now());
     recordTranscript(sessionId, messages);
     nameSessionFromTranscript(sessionId, messages);
+    archiveChat(sessionId, session, messages);
     return c.json({
       available: true,
       state: "ready",
@@ -2398,6 +2406,7 @@ export function restartSession(sessionId: string): { error?: string; status?: 40
         TERM: "xterm-256color",
         OPENUI_SESSION_ID: sessionId,
         OPENUI_PORT: String(getServerPort()),
+        PATH: agentPath(),
       } as Record<string, string>,
       cols: DEFAULT_PTY_COLS,
       rows: DEFAULT_PTY_ROWS,

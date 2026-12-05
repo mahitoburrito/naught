@@ -58,6 +58,8 @@ export interface Session {
   icon?: string;
   nodeId: string;
   isRestored?: boolean;
+  /** The chat whose agent started this one, with the user's say-so. */
+  parentSessionId?: string;
   position?: { x: number; y: number };
   // Linear ticket info
   ticketId?: string;
@@ -128,6 +130,8 @@ export interface PersistedNode {
   launchCheckpoint?: CheckpointSummary;
   claudeSessionId?: string;
   codexSessionId?: string;
+  /** The chat whose agent started this one, with the user's say-so. */
+  parentSessionId?: string;
   /** The agent was running at the last save. Such a chat starts again by itself when Pane reopens. */
   running?: boolean;
 }

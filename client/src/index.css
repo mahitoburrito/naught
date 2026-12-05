@@ -1512,3 +1512,34 @@ body:has(.workspace-rail[data-tucked="true"]) .workspace-shell-fullscreen .focus
 .home-chat-links button:focus-visible, .home-chat-agent:focus-visible, .home-chat-folder:focus-visible { outline:2px solid #70aaff; outline-offset:2px; }
 .home-chat-links kbd { margin-left:2px; opacity:.8; }
 
+/* ---- An agent asking to start other chats, and the chats it started ---- */
+.pane-start-request { flex-shrink:0; padding:8px 12px 4px; }
+.pane-start-request .pane-offline-dot { background:var(--accent-orange); opacity:1; }
+.pane-start-request .pane-offline-copy strong { white-space:normal; }
+.pane-start-request .pane-offline-card { flex-wrap:wrap; }
+.pane-start-request .pane-offline-copy { flex:1 1 180px; }
+.pane-start-request .pane-offline-copy small { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.pane-offline-card button.pane-start-deny, [data-theme="light"] .pane-offline-card button.pane-start-deny { background:transparent; color:var(--ink-muted); border:1px solid var(--line-soft); }
+.pane-offline-card button.pane-start-deny:hover:not(:disabled) { color:var(--ink); background:var(--surface-hover); opacity:1; }
+.focus-pane-started { display:flex; align-items:center; gap:4px; flex-shrink:0; height:20px; padding:0 6px; border-radius:10px; font-size:11px; color:var(--ink-muted); }
+.focus-pane-started:hover, .focus-pane-started[aria-pressed="true"] { background:var(--surface-hover); color:var(--ink); }
+.focus-pane-started:focus-visible { outline:2px solid #70aaff; outline-offset:1px; }
+.chat-list-started { flex-shrink:0; margin-right:4px; color:var(--ink-muted); opacity:.8; }
+
+/* ---- The work log: decisions and past chats, searched from one box ---- */
+.worklog { display:flex; flex-direction:column; height:100%; min-height:0; }
+.worklog-search { display:flex; align-items:center; gap:7px; flex:1; min-width:0; height:28px; padding:0 9px; border-radius:8px; background:var(--app-nav-hover); color:var(--ink-muted); }
+.worklog-search input { flex:1; min-width:0; background:transparent; font-size:12px; color:var(--ink); outline:none; }
+.worklog-search:focus-within { box-shadow:0 0 0 1px var(--line-strong); }
+.worklog-search button { display:grid; place-items:center; flex-shrink:0; }
+.worklog-chat { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--ink-muted); }
+.worklog-text { font-size:12px; line-height:1.5; color:var(--ink-soft); overflow-wrap:anywhere; }
+.worklog .timeline-note code { padding:1px 5px; border-radius:4px; background:var(--app-nav-hover); font-size:11px; }
+.worklog-add { display:flex; gap:6px; flex-shrink:0; padding:9px 10px; border-top:1px solid var(--line-soft); }
+.worklog-add input { flex:1; min-width:0; height:30px; padding:0 10px; border:1px solid var(--line-soft); border-radius:8px; background:transparent; font-size:12px; color:var(--ink); outline:none; }
+.worklog-add input:focus { border-color:var(--line-strong); }
+.worklog-add input:disabled { opacity:.55; }
+.worklog-add button { flex-shrink:0; height:30px; padding:0 12px; border-radius:8px; background:#ededed; color:#0a0a0a; font-size:12px; font-weight:500; }
+[data-theme="light"] .worklog-add button { background:#141414; color:#fff; }
+.worklog-add button:disabled { opacity:.4; cursor:default; }
+
