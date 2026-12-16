@@ -2,6 +2,7 @@ export type TerminalOsc52ClipboardAccess = "deny" | "write_only" | "read_write";
 
 export const TERMINAL_OSC52_MAX_SEQUENCE_CHARS = 64 * 1024;
 const OSC_COMMAND_PREFIX_CHARS = 16;
+export const OSC52_SELECTION = /^[cpqs0-7]{0,8}$/;
 
 export interface TerminalOutputPolicyResult {
   displayData: string;
@@ -26,8 +27,11 @@ function emptyResult(): TerminalOutputPolicyResult {
 export function terminalOsc52ClipboardAccess(
   environment: Record<string, string | undefined> = process.env,
 ): TerminalOsc52ClipboardAccess {
+  // Clipboard writes are allowed by default, as in iTerm2, Ghostty, kitty and
+  // WezTerm: a program on an SSH host (a devbox Claude Code, tmux copy-mode)
+  // has no other way to reach the local clipboard. Reads stay opt-in.
   const configured = environment.OPENUI_OSC52_CLIPBOARD_ACCESS?.trim().toLowerCase();
-  return configured === "write_only" || configured === "read_write" ? configured : "deny";
+  return configured === "deny" || configured === "read_write" ? configured : "write_only";
 }
 
 function nextOsc(input: string, start: number): { index: number; introducerLength: number } | null {
@@ -77,7 +81,8 @@ function osc52Operation(
   if (first < 0 || second < 0 || payload.slice(0, first) !== "52") return null;
   const selection = payload.slice(first + 1, second);
   const data = payload.slice(second + 1);
-  if (!/^[cps]$/.test(selection)) return null;
+  // xterm's Pc: zero or more of c,p,q,s,0-7. tmux sends an empty one.
+  if (!OSC52_SELECTION.test(selection)) return null;
   return { read: data === "?" };
 }
 

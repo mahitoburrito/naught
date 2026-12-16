@@ -231,7 +231,8 @@ async function handleOsc52Clipboard(
   if (separator < 0) return true;
   const selection = data.slice(0, separator);
   const payload = data.slice(separator + 1);
-  if (!/^[cps]$/.test(selection)) return true;
+  // xterm's Pc: zero or more of c,p,q,s,0-7. tmux copy-mode sends an empty one.
+  if (!/^[cpqs0-7]{0,8}$/.test(selection)) return true;
 
   if (payload === "?") {
     if (access !== "read_write" || !navigator.clipboard?.readText) return true;

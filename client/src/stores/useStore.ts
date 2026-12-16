@@ -406,7 +406,7 @@ export const useStore = create<AppState>((set) => ({
   setLaunchCwd: (cwd) => set({ launchCwd: cwd }),
   lastPickedDirectory: (persisted.lastPickedDirectory as string) ?? "",
   setLastPickedDirectory: (cwd) => set({ lastPickedDirectory: cwd }),
-  terminalOsc52ClipboardAccess: "deny",
+  terminalOsc52ClipboardAccess: "write_only",
   setTerminalOsc52ClipboardAccess: (access) => set({ terminalOsc52ClipboardAccess: access }),
 
   // Agents

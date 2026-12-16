@@ -1946,11 +1946,11 @@ async function runTerminalOutputPolicyUnitTests() {
   const title = "\x1b]2;OpenUI title\x07";
 
   await assert(
-    loaded.terminalOsc52ClipboardAccess({}) === "deny" &&
-      loaded.terminalOsc52ClipboardAccess({ OPENUI_OSC52_CLIPBOARD_ACCESS: "write_only" }) === "write_only" &&
+    loaded.terminalOsc52ClipboardAccess({}) === "write_only" &&
+      loaded.terminalOsc52ClipboardAccess({ OPENUI_OSC52_CLIPBOARD_ACCESS: "deny" }) === "deny" &&
       loaded.terminalOsc52ClipboardAccess({ OPENUI_OSC52_CLIPBOARD_ACCESS: "READ_WRITE" }) === "read_write" &&
-      loaded.terminalOsc52ClipboardAccess({ OPENUI_OSC52_CLIPBOARD_ACCESS: "allow_all" }) === "deny",
-    "OSC 52 access configuration did not default or fail closed",
+      loaded.terminalOsc52ClipboardAccess({ OPENUI_OSC52_CLIPBOARD_ACCESS: "allow_all" }) === "write_only",
+    "OSC 52 access did not default to write-only or honour an explicit deny/read_write",
   );
 
   const denied = new loaded.TerminalOutputPolicy("deny");
@@ -1979,6 +1979,16 @@ async function runTerminalOutputPolicyUnitTests() {
       writeOnlyResult.recordData === `left${title}right` &&
       writeOnlyResult.blockedReads === 1 && writeOnlyResult.blockedWrites === 0,
     "write-only OSC 52 policy changed ordinary OSC, retained history payloads, or allowed reads",
+  );
+
+  // tmux copy-mode emits an empty selection; some apps send several (e.g. "pc").
+  const tmuxWrite = "\x1b]52;;dG11eA==\x07";
+  const multiWrite = "\x1b]52;pc;bXVsdGk=\x07";
+  const tmuxResult = new loaded.TerminalOutputPolicy("write_only").feed(`a${tmuxWrite}b${multiWrite}c`);
+  await assert(
+    tmuxResult.displayData === `a${tmuxWrite}b${multiWrite}c` && tmuxResult.recordData === "abc" &&
+      tmuxResult.malformed === 0 && tmuxResult.blockedWrites === 0,
+    "empty or multi-selection OSC 52 write (tmux) was rejected under write-only",
   );
 
   const readWrite = new loaded.TerminalOutputPolicy("read_write");

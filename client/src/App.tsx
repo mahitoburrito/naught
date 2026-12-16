@@ -240,10 +240,10 @@ function AppContent() {
       .then((config) => {
         setLaunchCwd(config.launchCwd);
         setTerminalOsc52ClipboardAccess(
-          config.terminalOsc52ClipboardAccess === "write_only" ||
+          config.terminalOsc52ClipboardAccess === "deny" ||
             config.terminalOsc52ClipboardAccess === "read_write"
             ? config.terminalOsc52ClipboardAccess
-            : "deny",
+            : "write_only",
         );
       })
       .catch(console.error);
